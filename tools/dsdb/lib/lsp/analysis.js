@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 // SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 //
-// What a name in a program refers to, read from its syntax tree (lib/ast/):
-// a declaration, a rule's pattern binding, or a slot of the schema a binding
-// or an emit names. Hover and go-to-definition are answers about that.
+// A file's names and where they are, read from its syntax tree (lib/ast/):
+// the declaration a position is in, a rule's pattern bindings, the name under
+// a column; and what hover shows for a declaration, a binding or a slot.
+// What a name refers to, across the files of a program, is references.js's
+// `refAt`.
 //
 // Positions are the tree's: lines 1-based, columns 0-based in code points.
 // The server converts to and from the client's.
@@ -13,11 +15,9 @@
 // name under the cursor is read from the line's text, and the tree says what
 // the enclosing statement makes of it.
 
-import { walk } from "../ast/read.js";
-
 /**
- * @import { Module, PatternBody, Rule, Schema, Slot, decl_t, expr_t, scope_t, type_ref_t, lhs_t, keyword }
- *     from "../ast/nodes.js"
+ * @import { Module, PatternBody, Rule, Schema, Service, ServiceKwarg, Slot, decl_t, expr_t, kwarg_modifier_t, scope_t,
+ *     type_ref_t, lhs_t } from "../ast/nodes.js"
  */
 
 /**
@@ -50,22 +50,6 @@ export function declName(d) {
     default:
         return null;
     }
-}
-
-/**
- * The program's declarations by name; the first of a name, if it has two
- * (the compiler refuses the second).
- * @param {Module} mod
- * @returns {Map<string, decl_t>}
- */
-export function declarations(mod) {
-    /** @type {Map<string, decl_t>} */
-    const out = new Map();
-    for (const d of mod.body) {
-        const name = declName(d);
-        if (name !== null && !out.has(name)) out.set(name, d);
-    }
-    return out;
 }
 
 /**
@@ -113,18 +97,6 @@ export function declAt(mod, line, col) {
         if (next === undefined || line < next.lineno || (line === next.lineno && col < next.col_offset)) return d;
     }
     return null;
-}
-
-/**
- * The rule the position is in.
- * @param {Module} mod
- * @param {number} line
- * @param {number} col
- * @returns {Rule | null}
- */
-export function ruleAt(mod, line, col) {
-    const d = declAt(mod, line, col);
-    return d?._type === "Rule" ? d : null;
 }
 
 /**
@@ -183,79 +155,6 @@ export function wordAt(text, col) {
         qualifier = cps.slice(q, start - 1).join("");
     }
     return { word: cps.slice(start, end).join(""), start, end, qualifier };
-}
-
-/**
- * The schema `name` declares in this program.
- * @param {Map<string, decl_t>} decls
- * @param {string} name
- * @returns {Schema | null}
- */
-function schemaNamed(decls, name) {
-    const d = decls.get(name);
-    return d?._type === "Schema" ? d : null;
-}
-
-/**
- * The emit, publish or record that spans the position, with the keyword
- * arguments it writes slots with.
- * @param {Rule} rule
- * @param {number} line
- * @param {number} col
- * @returns {{ schema: string, args: keyword[] } | null}
- */
-function verbAt(rule, line, col) {
-    /** @type {{ schema: string, args: keyword[] } | null} */
-    let found = null;
-    for (const n of walk(rule)) {
-        if ((n._type === "Emit" || n._type === "Publish" || n._type === "RecordEvent") && spans(n, line, col))
-            found = { schema: typeName(n.schema), args: [...n.args, ...n.block] };
-    }
-    return found;
-}
-
-/**
- * What the name at a position refers to, or null for nothing the program
- * declares: a keyword, a builtin, a literal.
- * @param {Module} mod
- * @param {string} text  the position's line
- * @param {number} line
- * @param {number} col
- * @returns {Target | null}
- */
-export function resolve(mod, text, line, col) {
-    const w = wordAt(text, col);
-    if (w === null) return null;
-    const decls = declarations(mod);
-    const rule = ruleAt(mod, line, col);
-    if (w.qualifier !== null) {
-        // `b.slot`: a slot of the schema b's pattern names.
-        const body = rule === null ? undefined : bindings(rule).get(w.qualifier);
-        const schema = body === undefined ? null : schemaNamed(decls, typeName(body.type));
-        const slot = schema?.slots.find((s) => s.name === w.word);
-        return schema && slot ? { kind: "slot", schema, slot } : null;
-    }
-    if (rule !== null) {
-        const body = bindings(rule).get(w.word);
-        if (body !== undefined)
-            return { kind: "binding", name: w.word, body, schema: schemaNamed(decls, typeName(body.type)) };
-        // `emit Alert sensor: …`: `sensor` is a slot of Alert.
-        const verb = verbAt(rule, line, col);
-        const schema = verb === null ? null : schemaNamed(decls, verb.schema);
-        if (verb !== null && schema !== null && verb.args.some((k) => k.arg === w.word && spans(k, line, w.start))) {
-            const slot = schema.slots.find((s) => s.name === w.word);
-            if (slot) return { kind: "slot", schema, slot };
-        }
-    }
-    const decl = decls.get(w.word);
-    if (decl !== undefined) return { kind: "decl", decl, name: w.word };
-    // A slot's own declaration.
-    const d = declAt(mod, line, col);
-    if (d?._type === "Schema") {
-        const slot = d.slots.find((s) => s.lineno === line && s.name === w.word);
-        if (slot) return { kind: "slot", schema: d, slot };
-    }
-    return null;
 }
 
 /**
@@ -322,8 +221,41 @@ function exprText(e) {
     case "Quantity": return e.raw ?? `${e.magnitude}_${e.unit}`;
     case "Constant": return e.raw ?? String(e.value);
     case "Name": return e.id;
+    case "UnaryOp": return e.op._type === "USub" ? `-${exprText(e.operand)}` : "…";
     default: return "…";
     }
+}
+
+/**
+ * A kwarg modifier as written ([LGRA.23.1]).
+ * @param {kwarg_modifier_t} m
+ */
+function modifierText(m) {
+    switch (m._type) {
+    case "Required": return "required";
+    case "Literal": return "literal";
+    case "Default": return `default ${exprText(m.value)}`;
+    }
+}
+
+/**
+ * A kwarg as declared, after `kwarg`: its name, type and modifiers.
+ * @param {ServiceKwarg} k
+ */
+export function kwargText(k) {
+    return [`${k.name}: ${k.type}`, ...k.modifiers.map(modifierText)].join(" ");
+}
+
+/**
+ * A service as declared: its header, its kwargs, and what it answers with.
+ * @param {string} name  its dotted name
+ * @param {Service} s
+ */
+function serviceText(name, s) {
+    const out = [`service ${name}:`, ...s.kwargs.map((k) => `    kwarg ${kwargText(k)}`)];
+    if (s.response !== null)
+        out.push(s.response._type === "ResponseSchema" ? `    response ${s.response.name}` : "    no response");
+    return out.join("\n");
 }
 
 /** @param {Slot} s */
@@ -369,7 +301,7 @@ export function hoverText(t) {
             const raw = v._type === "Constant" || v._type === "Quantity" ? v.raw : null;
             return block(`const ${d.name}${raw === null ? "" : " = " + raw}`, null);
         }
-        if (d._type === "Service") return block(`service ${t.name}`, d.docstring);
+        if (d._type === "Service") return block(serviceText(t.name, d), d.docstring);
         return block(`${t.name}  # ${d._type}`, null);
     }
     }

@@ -220,6 +220,19 @@ def platform_identity() -> str:
 
 STORE_ENV = "DS_VENDOR_STORE"
 DEFAULT_STORE = Path("/ds-cache/vendor")
+# Where a build host keeps the cache itself: build.ini mounts it into every step
+# container as /ds-cache, and a step that runs bare on the host (the NetBSD row)
+# finds it here, since nothing mounts /ds-cache there.
+HOST_CACHE = Path("/ci/ds-ci/cache")
+
+
+def cache_root() -> Path | None:
+    """The cache this build sees: /ds-cache where a container mounts it, else
+    the build host's own, else None."""
+    for root in (DEFAULT_STORE.parent, HOST_CACHE):
+        if root.is_dir():
+            return root
+    return None
 # The image's INHERITED native set, named separately so a cross step can shadow
 # `STORE_ENV` without shadowing this. See `native_store_dir`.
 NATIVE_STORE_ENV = "DS_VENDOR_NATIVE_STORE"
@@ -276,7 +289,7 @@ CROSS_ORDER = tuple(d for d in ORDER if d != "protobuf")
 # Which lineages are built by a cross toolchain. A lineage NOT listed here is
 # held to the native ORDER and NEEDS, so adding a cross lineage without adding
 # it here fails the pins rather than silently taking the native expectation.
-CROSS_LINEAGES = ("wasm",)
+CROSS_LINEAGES = ("wasm", "armv6hf")
 
 
 def needs_for(name: str) -> tuple[str, ...]:
@@ -364,7 +377,8 @@ def store_dir() -> Path | None:
     env = os.environ.get(STORE_ENV)
     if env:
         return Path(env)
-    return DEFAULT_STORE if DEFAULT_STORE.parent.is_dir() else None
+    root = cache_root()
+    return root / DEFAULT_STORE.name if root is not None else None
 
 
 def native_store_dir() -> Path | None:
@@ -575,8 +589,8 @@ def prefix_for(name: str, row: configparser.SectionProxy,
     sitting in the shared `/ds-cache/vendor`, the wasm rows took the native
     Abseil and RE2 and failed their smoke link on `re2::RE2::~RE2()`. A cross
     build derives its key instead, which `tool_identity` makes follow `$CC`;
-    `protoc_c` is the one cross consumer of a native manifest, and it reads the
-    native store by name."""
+    the generator (`protoc` and `protoc_gen_c`) is the one cross consumer of a
+    native manifest, and it reads the native store by name."""
     store = store or store_dir() or Path("vendor-out")
     entry = None if cross_toolchain() else (_manifest(store) or {}).get(name)
     if entry is not None:
@@ -585,8 +599,8 @@ def prefix_for(name: str, row: configparser.SectionProxy,
         # which hashes them, so without this an image built before a change to
         # them answers with the prefixes compiled the old way: the first
         # `fleet` run linked ds-deps' unhardened set into the wheels.
-        # `protoc_c`, a cross build's reader of the native set, takes a
-        # generator, whose flags ship in nothing.
+        # The generator, a cross build's reader of the native set, takes a
+        # build-host tool, whose flags ship in nothing.
         want = compile_flags(name)
         if entry["built_with"] != want:
             raise SystemExit(
@@ -623,6 +637,62 @@ def verify(blob: Path, expected: str) -> str:
     return got
 
 
+# ── the source store: each pinned file fetched once ─────────────────────────
+#
+# A pinned file is fetched once into the source store, beside the build store
+# under /ds-cache, before the build runs, and read
+# from there by every build that mounts the store. Each file sits under its
+# row's pinned digest, by its name: a tarball and the signature bundle published
+# beside it share their row's directory. `obtain` takes a file from the store
+# before it would fetch one. A build that sets DS_VENDOR_OFFLINE=1 fetches
+# nothing: a file the store does not hold stops it, naming where the file
+# belongs.
+SOURCES_ENV = "DS_VENDOR_SOURCES"
+SOURCES_DEFAULT = "/ds-cache/vendor-src"
+OFFLINE_ENV = "DS_VENDOR_OFFLINE"
+
+
+def sources() -> Path:
+    """The source store's root: `SOURCES_ENV`, else `vendor-src` in the cache
+    this build sees (`cache_root`), else `SOURCES_DEFAULT`."""
+    env = os.environ.get(SOURCES_ENV)
+    if env:
+        return Path(env)
+    root = cache_root()
+    return root / Path(SOURCES_DEFAULT).name if root is not None else Path(SOURCES_DEFAULT)
+
+
+def offline() -> bool:
+    """Whether this build may fetch nothing."""
+    return os.environ.get(OFFLINE_ENV, "") == "1"
+
+
+def stored(row_sha: str, url: str) -> Path:
+    """Where the source store keeps one pinned file: under its row's digest,
+    by the file's name."""
+    return sources() / row_sha / url.rsplit("/", 1)[-1]
+
+
+def obtain(url: str, row_sha: str, blob: Path, want: str | None) -> None:
+    """Put the pinned file at `blob`: kept from an earlier run, copied from the
+    source store, or, where the build may fetch, fetched. `want` is the file's
+    pinned digest, or None for a file the lock pins no digest for (a
+    signature bundle, which its verification judges)."""
+    if blob.exists() and (want is None or digest(blob) == want):
+        return
+    src = stored(row_sha, url)
+    if src.is_file():
+        shutil.copyfile(src, blob)
+        print(f"vendor: {blob.name} from the source store ({src})", flush=True)
+        return
+    if offline():
+        raise SystemExit(
+            f"vendor: {blob.name} is not in the source store: {src}. This build "
+            f"fetches nothing ({OFFLINE_ENV}=1): fetch each file vendor/deps.lock "
+            f"pins into the store first, or build with {OFFLINE_ENV} unset.")
+    subprocess.run(["curl", "-fsSL", url, "-o", str(blob)], check=True)
+
+
 TRUST_ROW = "sigstore-trust-root"
 
 
@@ -646,8 +716,7 @@ def trust_root(dest: Path, cp: configparser.ConfigParser | None = None) -> Path:
     row = cp[TRUST_ROW]
     dest.mkdir(parents=True, exist_ok=True)
     blob = dest / "trusted_root.json"
-    if not blob.exists() or digest(blob) != row["sha256"]:
-        subprocess.run(["curl", "-fsSL", row["url"], "-o", str(blob)], check=True)
+    obtain(row["url"], row["sha256"], blob, row["sha256"])
     verify(blob, row["sha256"])
     return blob
 
@@ -692,9 +761,7 @@ def verify_signature(name: str, blob: Path, dest: Path,
             f"run in the world can satisfy. Refusing to call that verified.")
 
     bundle = dest / (row["sig_url"].rsplit("/", 1)[-1])
-    if not bundle.exists():
-        subprocess.run(["curl", "-fsSL", row["sig_url"], "-o", str(bundle)],
-                       check=True)
+    obtain(row["sig_url"], row["sha256"], bundle, None)
     root = trust_root(dest, cp)
 
     argv = ["cosign", "verify-blob", "--bundle", str(bundle),
@@ -727,8 +794,7 @@ def fetch(name: str, dest: Path, cp: configparser.ConfigParser | None = None) ->
     row = cp[name]
     dest.mkdir(parents=True, exist_ok=True)
     blob = dest / row["url"].rsplit("/", 1)[-1]
-    if not blob.exists() or digest(blob) != row["sha256"]:
-        subprocess.run(["curl", "-fsSL", row["url"], "-o", str(blob)], check=True)
+    obtain(row["url"], row["sha256"], blob, row["sha256"])
     verify(blob, row["sha256"])
     signer = verify_signature(name, blob, dest, cp)
     print(f"vendor: {name} "
@@ -946,10 +1012,20 @@ def gnu_make() -> str:
 # DS_VENDOR_STORE — one key, two different Abseils.
 CROSS_ENV = "DS_VENDOR_TOOLCHAIN_FILE"
 
-# `--host` for the one autotools row. wasm32-unknown-emscripten is what
-# emconfigure passes, and autotools only needs it to stop running its test
-# binaries on a host that cannot execute them.
-CROSS_HOST = os.environ.get("DS_VENDOR_CROSS_HOST", "wasm32-unknown-emscripten")
+# `--host` for the one autotools row, and the name of the cross lineage. A
+# cross build states its target by this triple: wasm32-unknown-emscripten is
+# what emconfigure passes, arm-linux-gnueabihf the armv6hf row's GNU triple.
+# Autotools needs it to stop running its test binaries on a host that cannot
+# execute them; `lineage` reads the lineage from it. A cross build naming a
+# triple no lineage has is refused, never guessed.
+CROSS_HOST_ENV = "DS_VENDOR_CROSS_HOST"
+CROSS_HOST_DEFAULT = "wasm32-unknown-emscripten"
+CROSS_HOSTS = {"wasm32-unknown-emscripten": "wasm", "arm-linux-gnueabihf": "armv6hf"}
+
+
+def cross_host() -> str:
+    """The triple a cross build targets."""
+    return os.environ.get(CROSS_HOST_ENV, "").strip() or CROSS_HOST_DEFAULT
 
 
 def cross_toolchain() -> str:
@@ -998,6 +1074,12 @@ LINEAGE_HARDENING = {
     "musl-rv64gc": ("musl", "none"),
     "netbsd-amd64": ("portable", "none"),
     "wasm": ("none", "none"),
+    # The Raspberry Pi OS armv6hf row (glibc 2.41): the portable set, as
+    # armv6hf-libds builds libds there, and no control-flow protection, which
+    # 32-bit ARM has neither as CET nor as BTI. clang ignores
+    # -fstack-clash-protection for this target, as it does for libds's own
+    # compiles there.
+    "armv6hf": ("portable", "none"),
 }
 
 # platform.machine()'s answers, Linux's and NetBSD's, to a lineage's arch word.
@@ -1029,7 +1111,12 @@ def lineage() -> str:
     platform. DERIVED, NEVER DEFAULTED: a platform no lineage names is refused,
     since a guess would harden the set for another target or not at all."""
     if cross_toolchain():
-        return CROSS_LINEAGES[0]
+        host = cross_host()
+        if host not in CROSS_HOSTS:
+            raise SystemExit(
+                f"vendor: a cross build for {host} ({CROSS_HOST_ENV}), which no "
+                f"lineage in CROSS_HOSTS targets; say which lineage it builds")
+        return CROSS_HOSTS[host]
     arch = _LINEAGE_ARCH.get(platform.machine())
     system = platform.system()
     if arch is not None and system == "NetBSD":
@@ -1053,10 +1140,29 @@ def hardening() -> str:
                                 "" if cfi == "none" else cfi) if f)
 
 
+# What a lineage's compiler needs to write its compile switches into each
+# unit's DW_AT_producer, by lineage. gcc writes them unasked; clang writes only
+# its version unless `-grecord-command-line` asks for the command line, and
+# scripts/release/hardening_check.py reads a row's mitigations from there.
+# It changes DWARF alone, which the shipped archive's strip removes and its
+# debug pack keeps. libds's own compiles on the row take it too
+# (scripts/release/libds_row.py), so both parts of the archive record theirs.
+LINEAGE_RECORD = {
+    "armv6hf": "-grecord-command-line",
+}
+
+
+def record_flags() -> str:
+    """The switch this lineage's compiler needs to record its own flags in
+    DWARF, or "" where it records them unasked."""
+    return LINEAGE_RECORD.get(lineage(), "")
+
+
 def compile_flags(name: str) -> str:
     """What `build` adds to a dependency's CFLAGS and CXXFLAGS: the hardening,
     `-g` so a hardening check can read each unit's flags from the debug
-    pack's DWARF, and `-O2` for protobuf-c. Its configure keeps autoconf's
+    pack's DWARF (with `record_flags()` where the compiler records none
+    unasked), and `-O2` for protobuf-c. Its configure keeps autoconf's
     `-g -O2` default only while CFLAGS is unset, and FORTIFY does nothing
     without optimisation. The cmake rows keep their build type's own `-O3`,
     which comes after these. "" for a lineage that is not hardened, so wasm's
@@ -1066,9 +1172,10 @@ def compile_flags(name: str) -> str:
     libds, and [IERR.1.5] allows it no assert. Spelling `-g -O2` where the
     lineage is not hardened keeps what setting CFLAGS would otherwise drop."""
     harden = hardening()
+    record = record_flags()
     if name == "protobuf-c":
-        return " ".join(f for f in (harden, "-g -O2 -DNDEBUG") if f)
-    return f"{harden} -g" if harden else ""
+        return " ".join(f for f in (harden, "-g -O2 -DNDEBUG", record) if f)
+    return " ".join(f for f in (harden, "-g", record) if f) if harden else ""
 
 
 # What one C++ compile of these dependencies may hold at its peak. protobuf's
@@ -1229,7 +1336,7 @@ def recipe(name: str, src: Path, prefix: Path, deps: list[Path]) -> list[list[st
         if cross:
             # `--host` is what tells autotools it is cross-compiling; without it
             # configure runs its test binaries and they cannot execute here.
-            configure.append(f"--host={CROSS_HOST}")
+            configure.append(f"--host={cross_host()}")
             # `--disable-protoc` IS NOT AN OPTIMISATION. protoc-gen-c is a C++
             # HOST tool that links protobuf and emits the `.pb-c.c` the loader
             # includes; a cross copy of it could not run where code is
@@ -1446,15 +1553,17 @@ def split_link_flags(flags: list[str]) -> tuple[list[Path], list[str]]:
     return sorted(set(ours)), rest
 
 
-def protoc_c(cp: configparser.ConfigParser | None = None,
-             store: Path | None = None) -> str:
-    """The GENERATOR — a build-host TOOL, so it comes from the NATIVE set.
+def _generator_tool(dep: str, tool: str, cp: configparser.ConfigParser | None,
+                    store: Path | None) -> str:
+    """A tool of the GENERATOR — a build-host TOOL, so it comes from the NATIVE set.
 
-    `protoc-c` runs where code is GENERATED, not where the code it generates is
-    compiled to. A cross lineage's protobuf-c is configured `--disable-protoc`
-    and ships no binary at all — that is `CROSS_ORDER`'s argument seen from the
-    other end — so asking the cross prefix for it asks for something that cannot
-    exist there:
+    The generator is protobuf's `protoc` running protobuf-c's `protoc-gen-c`
+    plugin (`protoc` and `protoc_gen_c`, below). It runs where code is
+    GENERATED, not where the code it generates is compiled to. A cross
+    lineage's protobuf-c is configured `--disable-protoc` and ships no binary
+    at all, and a cross lineage builds no protobuf — that is `CROSS_ORDER`'s
+    argument seen from the other end — so asking the cross prefix for either
+    asks for something that cannot exist there:
 
         error: '…/protobuf-c-1.5.2-af325b1d479f39ea/bin/protoc-c' not on PATH
 
@@ -1463,7 +1572,8 @@ def protoc_c(cp: configparser.ConfigParser | None = None,
     set (`libprotobuf_c`, below). "Generator and runtime must come from one
     place" is a VERSION constraint and deps.lock pins one protobuf-c that
     both lineages build; it is not an architecture constraint, because the
-    generator emits portable C.
+    generator emits portable C. Both tools come from one native set, so the
+    parser and the plugin it runs stay on one protobuf.
 
     Read through the MANIFEST rather than by deriving a key, because no key can
     be derived here: `store_key` folds the local compiler, which in this step is
@@ -1476,18 +1586,31 @@ def protoc_c(cp: configparser.ConfigParser | None = None,
     cp = cp or lock()
     native = native_store_dir()
     if cross_toolchain() and native is not None:
-        entry = (_manifest(native) or {}).get("protobuf-c")
+        entry = (_manifest(native) or {}).get(dep)
         if entry is None:
             raise SystemExit(
                 f"vendor: this is a cross build and {NATIVE_STORE_ENV}={native} "
-                f"has no manifest row for protobuf-c. The cross set cannot "
-                f"supply a generator — it is built --disable-protoc — so the "
-                f"native set the image inherited is the only source for one, "
-                f"and it is absent or half-built."
+                f"has no manifest row for {dep}. The cross set cannot supply "
+                f"the generator's {tool} — it builds no protobuf and its "
+                f"protobuf-c is --disable-protoc — so the native set the image "
+                f"inherited is the only source for one, and it is absent or "
+                f"half-built."
             )
-        return str(_prefix_from_manifest("protobuf-c", cp["protobuf-c"],
-                                         entry, native) / "bin" / "protoc-c")
-    return str(prefixes(cp, store)["protobuf-c"] / "bin" / "protoc-c")
+        return str(_prefix_from_manifest(dep, cp[dep], entry, native) / "bin" / tool)
+    return str(prefixes(cp, store)[dep] / "bin" / tool)
+
+
+def protoc(cp: configparser.ConfigParser | None = None,
+           store: Path | None = None) -> str:
+    """The generator's `protoc`, from the native set's protobuf."""
+    return _generator_tool("protobuf", "protoc", cp, store)
+
+
+def protoc_gen_c(cp: configparser.ConfigParser | None = None,
+                 store: Path | None = None) -> str:
+    """The generator's plugin, `protoc-gen-c`, from the native set's protobuf-c.
+    protobuf-c deprecates its `protoc-c` wrapper; protoc runs the plugin."""
+    return _generator_tool("protobuf-c", "protoc-gen-c", cp, store)
 
 
 def libprotobuf_c(cp: configparser.ConfigParser | None = None,

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 // SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 //
-// Schema sha256 (first 16): af29e1c6057eaf2f.
+// Schema sha256 (first 16): 051bdba0b4d3794f.
 //
 // ds_ast's nodes for JavaScript (tools/ds_ast/DESIGN.md section 3). A node
 // is a plain object, as `dsc dump-ast` writes it, whose `_type` names its
@@ -152,9 +152,8 @@
 /** @typedef {{ _type: "Publish", schema: type_ref_t, args: keyword_t[], block: keyword_t[], lineno: number, col_offset: number, end_lineno: number | null, end_col_offset: number | null, comments_before: comment_t[], comment_after: comment_t | null, blank_lines_before: number }} Publish */
 /** @typedef {{ _type: "Cache", args: keyword_t[], block: keyword_t[], lineno: number, col_offset: number, end_lineno: number | null, end_col_offset: number | null, comments_before: comment_t[], comment_after: comment_t | null, blank_lines_before: number }} Cache */
 /** @typedef {{ _type: "CacheDelete", args: keyword_t[], block: keyword_t[], lineno: number, col_offset: number, end_lineno: number | null, end_col_offset: number | null, comments_before: comment_t[], comment_after: comment_t | null, blank_lines_before: number }} CacheDelete */
-/** @typedef {{ _type: "RecordEvent", schema: type_ref_t, args: keyword_t[], block: keyword_t[], lineno: number, col_offset: number, end_lineno: number | null, end_col_offset: number | null, comments_before: comment_t[], comment_after: comment_t | null, blank_lines_before: number }} RecordEvent */
 /** @typedef {{ _type: "Withdraw", binding: string, args: keyword_t[], lineno: number, col_offset: number, end_lineno: number | null, end_col_offset: number | null, comments_before: comment_t[], comment_after: comment_t | null, blank_lines_before: number }} Withdraw */
-/** @typedef {Log | ServiceCall | Emit | Publish | Cache | CacheDelete | RecordEvent | Withdraw} action_t */
+/** @typedef {Log | ServiceCall | Emit | Publish | Cache | CacheDelete | Withdraw} action_t */
 
 /** @typedef {{ _type: "LogDebug" }} LogDebug */
 /** @typedef {{ _type: "LogInfo" }} LogInfo */
@@ -293,7 +292,7 @@
 /** @typedef {{ _type: "IsTag", tag: string }} IsTag */
 /** @typedef {IsNull | IsBool | IsInf | IsNaN | IsTag} is_subject_t */
 
-/** @typedef {Module | Use | Setting | Import | ImportFrom | Schema | Rule | Const | Series | Service | UnitDimension | UnitScalar | UnitSymbol | UnitFormula | UnitFxPair | Opaque | Test | InitialBlock | Initial | Inputs | Responses | Produces | Until | InitialFact | CacheSeed | CacheBlock | Seed | Fact | At | ForCall | Reply | NoResponse | Assertion | Activated | Emitted | Published | Retracted | Recorded | Called | Cached | CacheDeleted | Logged | WmHas | WmCount | WmEmpty | alias | comment | ResponseSchema | NoServiceResponse | Explicit | Activation | Logical | Ttl | Unprefixed | BareAmbient | Slot | Key | Mutable | Sampled | Retained | Cooldown | RateKey | PatternClause | ThenClause | Simple | Negated | Sequence | PatternBody | Then | TypeName | QualifiedType | Let | LetName | LetCapture | Annotation | Log | ServiceCall | Emit | Publish | Cache | CacheDelete | RecordEvent | Withdraw | LogDebug | LogInfo | LogWarning | LogError | LogCritical | LogUnknown | keyword | OnResponse | OnTimeout | OnError | After | Persist | By | Capacity | Nulls | SeriesLine | AllTime | Sliding | Tumbling | Sample | Exact | Tolerance | Confidence | Delta | BoundDeterministic | GapHold | GapZero | GapSkip | ServiceKwarg | Default | Literal | Required | Hydrates | MaxWindow | MaxLimit | FilterFields | FilterField | BaseUnit | Affine | Tier2 | Inverting | Implicit | FormulaLine | BoolOp | UnaryOp | BinOp | Compare | Is | Match | Call | Cast | Attribute | Subscript | Name | QualifiedName | Constant | Quantity | JoinedStr | FormattedValue | And | Or | Add | Sub | Mult | Div | FloorDiv | Mod | Pow | BitOr | BitXor | BitAnd | LShift | RShift | Coalesce | In | Contains | Overlaps | Range | Not | UAdd | USub | Invert | Eq | NotEq | Lt | LtE | Gt | GtE | IsNull | IsBool | IsInf | IsNaN | IsTag} Node  every node */
+/** @typedef {Module | Use | Setting | Import | ImportFrom | Schema | Rule | Const | Series | Service | UnitDimension | UnitScalar | UnitSymbol | UnitFormula | UnitFxPair | Opaque | Test | InitialBlock | Initial | Inputs | Responses | Produces | Until | InitialFact | CacheSeed | CacheBlock | Seed | Fact | At | ForCall | Reply | NoResponse | Assertion | Activated | Emitted | Published | Retracted | Recorded | Called | Cached | CacheDeleted | Logged | WmHas | WmCount | WmEmpty | alias | comment | ResponseSchema | NoServiceResponse | Explicit | Activation | Logical | Ttl | Unprefixed | BareAmbient | Slot | Key | Mutable | Sampled | Retained | Cooldown | RateKey | PatternClause | ThenClause | Simple | Negated | Sequence | PatternBody | Then | TypeName | QualifiedType | Let | LetName | LetCapture | Annotation | Log | ServiceCall | Emit | Publish | Cache | CacheDelete | Withdraw | LogDebug | LogInfo | LogWarning | LogError | LogCritical | LogUnknown | keyword | OnResponse | OnTimeout | OnError | After | Persist | By | Capacity | Nulls | SeriesLine | AllTime | Sliding | Tumbling | Sample | Exact | Tolerance | Confidence | Delta | BoundDeterministic | GapHold | GapZero | GapSkip | ServiceKwarg | Default | Literal | Required | Hydrates | MaxWindow | MaxLimit | FilterFields | FilterField | BaseUnit | Affine | Tier2 | Inverting | Implicit | FormulaLine | BoolOp | UnaryOp | BinOp | Compare | Is | Match | Call | Cast | Attribute | Subscript | Name | QualifiedName | Constant | Quantity | JoinedStr | FormattedValue | And | Or | Add | Sub | Mult | Div | FloorDiv | Mod | Pow | BitOr | BitXor | BitAnd | LShift | RShift | Coalesce | In | Contains | Overlaps | Range | Not | UAdd | USub | Invert | Eq | NotEq | Lt | LtE | Gt | GtE | IsNull | IsBool | IsInf | IsNaN | IsTag} Node  every node */
 
 /**
  * Every constructor, by name: the ASDL type it belongs to, its fields
@@ -462,8 +461,6 @@ export const NODES = new Map([
     ["Cache", { type: "action", fields: [{ name: "args", type: "keyword", kind: "*" }, { name: "block", type: "keyword", kind: "*" }],
               attributes: [{ name: "lineno", type: "int", kind: "" }, { name: "col_offset", type: "int", kind: "" }, { name: "end_lineno", type: "int", kind: "?" }, { name: "end_col_offset", type: "int", kind: "?" }, { name: "comments_before", type: "comment", kind: "*" }, { name: "comment_after", type: "comment", kind: "?" }, { name: "blank_lines_before", type: "int", kind: "" }] }],
     ["CacheDelete", { type: "action", fields: [{ name: "args", type: "keyword", kind: "*" }, { name: "block", type: "keyword", kind: "*" }],
-              attributes: [{ name: "lineno", type: "int", kind: "" }, { name: "col_offset", type: "int", kind: "" }, { name: "end_lineno", type: "int", kind: "?" }, { name: "end_col_offset", type: "int", kind: "?" }, { name: "comments_before", type: "comment", kind: "*" }, { name: "comment_after", type: "comment", kind: "?" }, { name: "blank_lines_before", type: "int", kind: "" }] }],
-    ["RecordEvent", { type: "action", fields: [{ name: "schema", type: "type_ref", kind: "" }, { name: "args", type: "keyword", kind: "*" }, { name: "block", type: "keyword", kind: "*" }],
               attributes: [{ name: "lineno", type: "int", kind: "" }, { name: "col_offset", type: "int", kind: "" }, { name: "end_lineno", type: "int", kind: "?" }, { name: "end_col_offset", type: "int", kind: "?" }, { name: "comments_before", type: "comment", kind: "*" }, { name: "comment_after", type: "comment", kind: "?" }, { name: "blank_lines_before", type: "int", kind: "" }] }],
     ["Withdraw", { type: "action", fields: [{ name: "binding", type: "identifier", kind: "" }, { name: "args", type: "keyword", kind: "*" }],
               attributes: [{ name: "lineno", type: "int", kind: "" }, { name: "col_offset", type: "int", kind: "" }, { name: "end_lineno", type: "int", kind: "?" }, { name: "end_col_offset", type: "int", kind: "?" }, { name: "comments_before", type: "comment", kind: "*" }, { name: "comment_after", type: "comment", kind: "?" }, { name: "blank_lines_before", type: "int", kind: "" }] }],
@@ -688,7 +685,7 @@ export const TYPES = new Map([
     ["let", ["Let"]],
     ["let_binding", ["LetName", "LetCapture"]],
     ["annotation", ["Annotation"]],
-    ["action", ["Log", "ServiceCall", "Emit", "Publish", "Cache", "CacheDelete", "RecordEvent", "Withdraw"]],
+    ["action", ["Log", "ServiceCall", "Emit", "Publish", "Cache", "CacheDelete", "Withdraw"]],
     ["log_level", ["LogDebug", "LogInfo", "LogWarning", "LogError", "LogCritical", "LogUnknown"]],
     ["keyword", ["keyword"]],
     ["continuation", ["OnResponse", "OnTimeout", "OnError"]],

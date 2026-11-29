@@ -34,8 +34,8 @@
         "name": "iret_22_6__at_or_after_deadline",
         "tag": "derives",
         "role": "theorem",
-        "verdict": "partial",
-        "note": "FACT RETRACTED AT OR AFTER ITS DEADLINE, AT THE FIRST BOUNDARY WHOSE CLOCK REACHES IT. After the sweep at clock c every live fact with a deadline has it after c: whatever had expired is gone, in one batch. The clause places that retraction in the next pump's TTL sweep ([IRET.19.3]); this model sweeps as each input is consumed (RARC.5.6.3's placement, `rarc_5_6_3__sweep`'s partial), so the fact is gone by the next pump, as the clause requires, and earlier than the clause places it. LESS than the clause on where."
+        "verdict": "proven",
+        "note": "FACT RETRACTED AT OR AFTER ITS DEADLINE BY THE NEXT PUMP'S TTL SWEEP. After the sweep at clock c every live fact with a deadline has it after c: whatever had expired is gone, in one batch. The sweep runs at a pump's entry and nowhere else (`rarc_5_6_6__pump_ttl`), which is where the clause places the retraction; `lfst_9_2_1__boundary_ttl_inv` is the statement across an input and its pump."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -51,7 +51,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "FACT NOT RETRACTED BEFORE ITS DEADLINE. A live TTL fact whose deadline is after the clock is live after the sweep: the sweep skips it, and the cascade retracts only `logical` facts, which a TTL fact is not [LFAC.1.3.5]."
+        "note": "FACT NOT RETRACTED BEFORE ITS DEADLINE. A live TTL fact whose deadline is after the clock is live after the sweep: the sweep skips it, and the cascade retracts only `logical` facts, which a TTL fact is not [LFAC.1.3.5]. Stated from the between-pumps state the sweep runs in, where other facts' deadlines may have passed and theirs is the retraction."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -60,6 +60,14 @@
         "role": "lemma",
         "verdict": "proven",
         "note": "A fact whose deadline row is after the clock is not among the sweep's retractions, its row being unique."
+      },
+      {
+        "path": "formal/idris/Rete/TtlSweep.idr",
+        "name": "lfst_9_2_1__boundary_ttl_inv",
+        "tag": "derives",
+        "role": "theorem",
+        "verdict": "proven",
+        "note": "'Retracted at or after deadline by the next pump's TTL sweep', across an input and its pump: for a certified positive program, after the pump every live fact's deadline is after the clock, whatever the input's clock move had expired."
       }
     ],
     "tla": [

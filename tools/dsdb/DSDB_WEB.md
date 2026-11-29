@@ -27,11 +27,15 @@ lib/api/     NEW: the typed operations, results as JSON, their schemas; no Node
 lib/cli/     the dsdb command                          Node, either target
 lib/mcp/     MCP over stdio, on lib/api                Node, either target
 lib/serve/   NEW: JSON-RPC over a WebSocket, on lib/api Node, either target
+lib/lsp/     `ds lsp`: session.js and browser.js no Node; server.js, ports.js and
+             framing.js its stdio front under Node
 ```
 
 `lib/core` and `lib/text` import nothing from Node. `lib/api` keeps that rule, and a test enforces it for all three:
 no `node:` import, no `process`, no `Buffer`, and nothing from `cli`, `mcp` or
-`serve`.
+`serve`. `lib/lsp/browser.js` and every module it reaches keep it too:
+`test/lsp-browser.test.mjs` scans them, and runs the language server with
+Node's own modules taken away from everything under `lib/`.
 
 ## 3. The API (`lib/api/`)
 
@@ -100,8 +104,9 @@ round trip. That is the richest source for graphics.
 
 - **`lib/cli`, `lib/mcp` and `lib/serve` are never imported from `lib/api` or
   `lib/core`.** The node-free test (§2) holds this.
-- **The package's `exports`:** `dsdb/api` (node-free) is the entry for pages;
-  `dsdb` (the CLI) and the transports are Node's.
+- **The package's `exports`:** `dsdb/api` (node-free) is the entry for pages,
+  and `dsdb/lsp/browser` (node-free) the language server's; `dsdb` (the CLI)
+  and the transports are Node's.
 - **The wasm lane runs `lib/api`'s tests and not the transports'**, as it
   already skips `mcp.test.mjs`.
 

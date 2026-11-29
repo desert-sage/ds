@@ -59,13 +59,12 @@
                     % What `binding.NAME` may name, by binding.
                 im_qualified_surface :: map(string, list(string)),
 
-                    % Each whole-library import's schemas, keyed
-                    % `binding;Schema`.
-                im_qualified_schemas :: map(string, ast_schema),
+                    % Each whole-library import's schemas, by binding and NAME.
+                im_qualified_schemas :: map(qualified_member, ast_schema),
 
-                    % Each whole-library import's constants, keyed
-                    % `binding;NAME`.
-                im_qualified_consts :: map(string, ast_const),
+                    % Each whole-library import's constants, by binding and
+                    % NAME.
+                im_qualified_consts :: map(qualified_member, ast_const),
 
                     % Every schema of every library this file imports, whatever
                     % it took: the libraries leaves first ([RDSC.4.7]), each one's
@@ -77,7 +76,17 @@
                 im_library_types :: list(pair(string, list(ast_decl))),
 
                     % Every library's scope for its constants, by library.
-                im_const_scopes :: map(string, library_const_scope)
+                im_const_scopes :: map(string, library_const_scope),
+
+                    % Each `unit formula` an import names, whose functions the
+                    % file may call ([LGRA.9.8.11]): a formula is imported by its
+                    % formula name ([LIMP.7.7]), and a unit of its library brings
+                    % none.
+                im_formulas :: list(ast_unit),
+
+                    % The library each qualifier names, by qualifier
+                    % ([LIMP.5.2.4]): a qualifier names one library.
+                im_qualified_origin :: map(string, string)
             ).
 
     % What a name in a library's `const` resolves against ([LIMP.1.5]): that
@@ -88,7 +97,7 @@
 :- type library_const_scope
     --->    library_const_scope(
                 lcs_consts    :: map(string, ast_const),
-                lcs_qualified :: map(string, ast_const),
+                lcs_qualified :: map(qualified_member, ast_const),
                 lcs_surface   :: map(string, list(string)),
                 lcs_ast       :: ast_file
             ).
@@ -174,7 +183,7 @@
 
 no_imports = imports(map.init, map.init, map.init, [], map.init, map.init,
     map.init, map.init, map.init, map.init, map.init, map.init, map.init, [],
-    [], map.init).
+    [], map.init, [], map.init).
 
 limp_3_3_4_builtin_module("math").
 limp_3_3_4_builtin_module("distance").
@@ -406,9 +415,26 @@ limp_1_5_unit(Libs, Name, Ast, U) =
     else if U = au_symbol(Symbol, Dim, Body, Label, Aliases, Pos, _, _) then
         au_symbol(Symbol, Dim, Body, Label, Aliases, Pos, Name,
             limp_1_5_dimension_ref(Libs, Name, Ast, Dim ^ id_name))
+    else if U = au_formula(_, _, Lines, _) then
+        U ^ auf_lines := list.map(limp_1_5_formula_line(Libs, Name, Ast), Lines)
     else
         U
     ).
+
+    % A formula line's types and its body's unit suffixes, resolved in the
+    % library declaring it: a formula an importer reads bridges the dimensions its
+    % library means, whatever the importer binds those names to.
+    %
+    %@spec [LIMP.1.5]
+    %@spec [LUNI.4.5]
+:- func limp_1_5_formula_line(library_env, string, ast_file, ast_formula_line)
+    = ast_formula_line.
+
+limp_1_5_formula_line(Libs, Name, Ast, Line) =
+    Line ^ afl_units :=
+        list.filter_map(limp_1_5_const_unit(Libs, Name, Ast),
+            [Line ^ afl_param_type ^ id_name, Line ^ afl_return ^ id_name
+                | limp_1_5_expr_suffixes(Line ^ afl_body)]).
 
     %@helper
 :- func limp_1_5_dimension_ref(library_env, string, ast_file, string) = decl_ref.
@@ -937,33 +963,67 @@ library_where(pos(Line, Col)) =
     % A rule is not taken here: `dsc.driver`'s `limp_7_5_library_rules` compiles
     % every rule of the import DAG, whichever form the import took.
     %
+    % A qualifier bound to a second library is refused at that import, and the
+    % second library's surface is not taken under it: `q.` stays the first
+    % library's, so nothing else is refused for the mixture. The same library
+    % again is one binding ([LIMP.5.2.3]).
+    %
     %@spec [LIMP.9.8]
     %@spec [LIMP.7.1]
     %@spec [LIMP.2.1.2]
     %@spec [LIMP.7.3]
+    %@spec [LIMP.5.2.4]
 :- pred limp_7_1_take(library_env::in, ast_file::in, ast_import::in, string::in,
                       list(ast_unit)::in, imports::in, imports::out,
                       list(diagnostic)::in, list(diagnostic)::out) is det.
 
 limp_7_1_take(Libs, Library, Import, LibName, Group, !Imports, !Diagnostics) :-
     Form = Import ^ ai_form,
+    ( if
+        Form = aif_qualified(_, Bound),
+        map.search(!.Imports ^ im_qualified_origin, Bound, Prior),
+        Prior \= LibName
+    then
+        !:Diagnostics = [with_hint(error_at(dv_import_name_collision,
+            Import ^ ai_pos,
+            "the qualifier `" ++ Bound ++ "` already names library `" ++ Prior
+                ++ "`, and this import binds it to `" ++ LibName
+                ++ "`: a qualifier names one library ([LIMP.5.2.4])"),
+            "give one of them another alias: `import " ++ LibName
+                ++ " as <other>`") | !.Diagnostics]
+    else
+        limp_7_1_take_form(Libs, Library, Import, LibName, Group, !Imports,
+            !Diagnostics)
+    ).
+
+    %@helper
+:- pred limp_7_1_take_form(library_env::in, ast_file::in, ast_import::in,
+                           string::in, list(ast_unit)::in,
+                           imports::in, imports::out,
+                           list(diagnostic)::in, list(diagnostic)::out) is det.
+
+limp_7_1_take_form(Libs, Library, Import, LibName, Group, !Imports,
+        !Diagnostics) :-
+    Form = Import ^ ai_form,
     (
         % No service is taken: a service is not reached through a library
         % ([LIMP.4.1.1]).
         Form = aif_qualified(_, QualifiedBinding),
+        !Imports ^ im_qualified_origin := map.set(
+            !.Imports ^ im_qualified_origin, QualifiedBinding, LibName),
         !Imports ^ im_qualified_surface := map.set(
             !.Imports ^ im_qualified_surface, QualifiedBinding,
             list.filter((pred(N::in) is semidet :- not limp_7_1_underscore(N)),
                 list.condense(list.map(surface_names, Library ^ af_decls)))),
         !Imports ^ im_qualified_schemas := list.foldl(
             (func(S, M) = map.set(M,
-                QualifiedBinding ++ ";" ++ S ^ as_name ^ id_name, S)),
+                qualified_member(QualifiedBinding, S ^ as_name ^ id_name), S)),
             list.filter_map(schema_of_decl, Library ^ af_decls),
             limp_4_4_1_qualified(Libs, LibName, Library, QualifiedBinding,
                 !.Imports ^ im_qualified_schemas)),
         !Imports ^ im_qualified_consts := list.foldl(
             (func(C, M) = map.set(M,
-                QualifiedBinding ++ ";" ++ C ^ acn_name ^ id_name, C)),
+                qualified_member(QualifiedBinding, C ^ acn_name ^ id_name), C)),
             list.filter(
                 (pred(C::in) is semidet :-
                     not limp_7_1_underscore(C ^ acn_name ^ id_name)),
@@ -997,11 +1057,12 @@ limp_4_4_1_schema(Libs, Chain, LibName, Library, Spelling, Origin, Schema) :-
             Schema)
     ).
 
-    % What a library re-exports, under `binding;NAME`.
+    % What a library re-exports, by binding and NAME.
     %
     %@spec [LIMP.4.4.1]
 :- func limp_4_4_1_qualified(library_env, string, ast_file, string,
-                             map(string, ast_schema)) = map(string, ast_schema).
+                             map(qualified_member, ast_schema))
+    = map(qualified_member, ast_schema).
 
 limp_4_4_1_qualified(Libs, LibName, Library, QualifiedBinding, Schemas0) =
     list.foldl(
@@ -1011,7 +1072,7 @@ limp_4_4_1_qualified(Libs, LibName, Library, QualifiedBinding, Schemas0) =
                 limp_4_4_1_schema(Libs, [LibName], LibName, Library, Spelling,
                     _, S)
             then
-                map.set(M, QualifiedBinding ++ ";" ++ Spelling, S)
+                map.set(M, qualified_member(QualifiedBinding, Spelling), S)
             else
                 M
             )
@@ -1132,7 +1193,12 @@ limp_7_7_take_item(Libs, Library, LibName, Group, Item, !Imports,
         ),
         !Imports ^ im_unit_origin :=
             map.set(!.Imports ^ im_unit_origin, Wanted, LibName),
-        !Imports ^ im_units := !.Imports ^ im_units ++ [Unit] ++ Group
+        !Imports ^ im_units := !.Imports ^ im_units ++ [Unit] ++ Group,
+        ( if Unit = au_formula(_, _, _, _) then
+            !Imports ^ im_formulas := !.Imports ^ im_formulas ++ [Unit]
+        else
+            true
+        )
     else if find_services(Decls, Wanted, _) then
         % It binds nothing: a service is callable under its own name
         % ([LGRA.10.1.6]).
@@ -1150,12 +1216,29 @@ limp_7_7_take_item(Libs, Library, LibName, Group, Item, !Imports,
                 ++ "of its functions")
             | !.Diagnostics]
     else
+        % A builtin module's functions are [LEXP.17.2] rows, not source
+        % declarations ([LIMP.3.3.4]), so they join what its file declares.
+        ( if limp_3_3_4_builtin_module(LibName) then
+            Functions = limp_3_3_4_module_functions(LibName)
+        else
+            Functions = []
+        ),
+        Exported = list.negated_filter(limp_7_1_underscore,
+            list.sort_and_remove_dups(
+                list.condense(list.map(declared_names, Decls)) ++ Functions)),
+        ( if near_miss(Wanted, Exported) = yes(Slip) then
+            Hint = "did you mean `" ++ Slip ++ "`?"
+        else if Exported = [] then
+            Hint = "`" ++ LibName ++ "` exports nothing"
+        else
+            Hint = "`" ++ LibName ++ "` exports "
+                ++ string.join_list(", ",
+                    list.map(( func(N) = "`" ++ N ++ "`" ), Exported))
+        ),
         !:Diagnostics = [with_hint(error_at(dv_unknown_import_name,
             Item ^ aii_pos,
             "`" ++ Wanted ++ "` is not declared at the top level of `"
-                ++ LibName ++ "` ([LIMP.7.7])"),
-            "the lookup tables consulted: schema / const / rule / domain / "
-                ++ "flat-service / unit / unit formula")
+                ++ LibName ++ "` ([LIMP.7.7])"), Hint)
             | !.Diagnostics]
     ).
 
@@ -1220,6 +1303,53 @@ surface_names(ad_import(I)) = Names :-
 
 declares([D | Ds], Name) :-
     ( if declared_name(D, Name) then true else declares(Ds, Name) ).
+
+    % Every name `declared_name` admits for one declaration: what an import
+    % of it may name.
+    %
+    %@helper
+:- func declared_names(ast_decl) = list(string).
+
+declared_names(D) = Names :-
+    (
+        D = ad_schema(S),
+        Names = [S ^ as_name ^ id_name]
+    ;
+        D = ad_rule(R),
+        Names = [R ^ ar_name ^ id_name]
+    ;
+        D = ad_const(C),
+        Names = [C ^ acn_name ^ id_name]
+    ;
+        D = ad_opaque(O),
+        Names = [O ^ aop_name ^ id_name]
+    ;
+        D = ad_service(V),
+        ( if service_surface(V ^ asv_name, N) then
+            Names = [N]
+        else
+            Names = []
+        )
+    ;
+        D = ad_unit(U),
+        Names = [unit_declared_name(U)]
+    ;
+        D = ad_import(I),
+        I ^ ai_form = Form,
+        (
+            Form = aif_qualified(_, Binding),
+            Names = [Binding]
+        ;
+            Form = aif_selective(Items),
+            Names = list.map(( func(It) = It ^ aii_binding ), Items)
+        )
+    ;
+        ( D = ad_series(_)
+        ; D = ad_test(_)
+        ; D = ad_initial(_)
+        ),
+        Names = []
+    ).
 
     %@helper
 :- pred declared_name(ast_decl::in, string::in) is semidet.

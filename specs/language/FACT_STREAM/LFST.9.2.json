@@ -5,11 +5,19 @@
   "parent": "LFST.9",
   "seq": 525,
   "depth": 2,
-  "kind": "heading",
-  "heading": "What replay does with each event kind",
-  "text": "### What replay does with each event kind [LFST.9.2]\n\n| Kind class | Replay action |\n|---|---|\n| Inputs | Inject into the engine exactly as the original recorded them. `FactAssert` asserts; `ClockAdvance` restores both clocks; etc. |\n| Engine internals | Do not drive. The engine produces these itself as it processes the inputs. Compare the replay-produced event to the recorded event; divergence = determinism failure. |\n| Engine-initiated actions | Intercept. The engine \"produces\" these as it fires rules, but they're captured by the replayer and compared against the recorded events. **Do not actually execute externally**: no real adapter calls, no real cache persistence, no real storage writes. `CacheGet` is **not** among these — a cache read is a pure internal read of the engine's own cache ([LSTO.4.7]), re-derived on replay, where the rules that wrote the cache fire again, never injected. Which of these a recording carries is [RFCS.3.6]'s. |\n\n",
+  "kind": "normative",
+  "heading": "What replay does",
+  "text": "### What replay does [LFST.9.2]\n\n[LFST.9.2] **Replay is one rule, the same for every atom.** To replay an event\ntrace, the runtime **must** load the recorded rule set ([LDET.2.6], [RFCS.4.5])\ninto an engine configured as the recording engine was ([LDET.2.7]), apply the\nprelude's cache seeds ([RFCS.26.2]), and then read the trace's events once, in\n`seq` order:\n\n- where an atom records a host call or a clock sample the engine took, the\n  runtime makes that call, or supplies that sample, again;\n- every other event atom records something the engine produced, and the runtime\n  checks each atom the engine produces against the next such recorded atom as the\n  engine produces it ([LFST.9.3]).\n\nWhat an atom records is its own clause's and its [RFCS.3.1] row's to state, and\nno atom carries a replay rule of its own. The atoms the runtime makes again are\nnot checked, since the trace supplied them. Every atom the engine produces is\nchecked, and the check has no exclusion list ([LFST.9.3.1]). Replay is one pass\nover the trace.\n\n**Nothing leaves the engine during replay.** The runtime **must** hand no call to\nthe call callback, and no cache write, delete or expiry to the cache persistence\ncallbacks ([NDET.8.2]). A call's answer reached the engine as a host call, which\nthe trace records, so the runtime makes it again where the trace holds it. A\ncache read records nothing: the engine re-derives it from the writes before it\n([LFST.5.1]).\n\n**A status a re-made call returns is an outcome.** A call the runtime makes again\nreturns the status the run's call returned, a refusal or a halt included. The\nruntime **must not** end the replay on a status [RFCS.6.7] names as an outcome:\nthe check of what the engine produces decides whether the replay reproduced the\nrun.\n\n",
   "refs": [
-    "LSTO.4.7",
-    "RFCS.3.6"
+    "LDET.2.6",
+    "LDET.2.7",
+    "LFST.5.1",
+    "LFST.9.3",
+    "LFST.9.3.1",
+    "NDET.8.2",
+    "RFCS.26.2",
+    "RFCS.3.1",
+    "RFCS.4.5",
+    "RFCS.6.7"
   ]
 }

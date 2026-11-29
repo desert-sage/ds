@@ -2,8 +2,9 @@
 /* SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later */
 /*
  * The bits DS's Float `**` gives. `builtin_pow`'s Float path (builtins.c)
- * calls ds_cm_pow, CORE-MATH's correctly rounded `pow` compiled into libds.a
- * ([LEXP.3.9.2]); this file calls the same symbol.
+ * calls ds_pow, which hands every pair here (|y| < 2^1014) to ds_cm_pow,
+ * CORE-MATH's correctly rounded `pow` compiled into libds.a ([LEXP.3.9.2],
+ * [IARC.7.16]); this file calls ds_cm_pow itself.
  *
  * Each expected value is the correctly rounded result, so changing one
  * changes what DS promises. The inputs are where `pow` implementations

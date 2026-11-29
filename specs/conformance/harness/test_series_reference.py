@@ -69,7 +69,7 @@ def test_admitted_types_are_the_matrix_of_the_applicability_clause():
             parsed[name] = types
     assert parsed, "no table rows read from the clause"
     assert parsed == sr.ADMITTED_TYPES
-    sampled = re.search(r"The sampled types are(.*?)an opaque type", text, re.S)
+    sampled = re.search(r"The sampled types are(.*?)a unit-typed slot", text, re.S)
     assert sampled is not None
     assert tuple(_names(sampled.group(1))) == sr.SAMPLED_TYPES
     assert set(sr.ADMITTED_TYPES) == set(sr.EXACT_CELLS)

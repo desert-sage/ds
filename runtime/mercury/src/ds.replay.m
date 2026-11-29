@@ -7,7 +7,7 @@
 % [RFCS.6a.1]), a host retract, a clock sample, and a pump boundary ([RFCS.22]),
 % where replay pumps and nowhere else. Everything else is re-derived.
 %
-% Every compare-class atom is compared by its bytes ([LFST.9.6], [LFST.9.3.1]): a
+% Every atom the engine produces is checked by its bytes ([LFST.9.2], [LFST.9.3.1]): a
 % recorder on the replaying engine (`ds.rfcs.capture_step`) writes the atoms the
 % replay re-derives onto a queue, each recorded one is compared against its head
 % where the file holds it, and one left over at the end diverges. Bytes, since a
@@ -50,7 +50,7 @@
             %   - the `ExternalAssert` with this `seq` did not reproduce
             %     (RFCS.24.2): its delivery was refused, or asserted other facts
             %     than its `fact_ids`;
-            %   - the compare-class atom with this `seq` is not the next one the
+            %   - the recorded engine atom with this `seq` is not the next one the
             %     replay re-derived ([LFST.9.3.1]);
             %   - one past the last `seq`: the replay re-derived an atom the
             %     recording does not hold;
@@ -219,7 +219,7 @@ capture(First, Effects, E, !V) :-
     !V ^ vf_capture := C,
     !V ^ vf_pending := !.V ^ vf_pending ++ Atoms.
 
-    % The recorded compare-class atom against the next one the replay re-derived.
+    % The recorded engine atom against the next one the replay re-derived.
     %
     %@spec [LFST.9.3.1]
 :- pred lfst_9_3_1_match(recorded_compare::in, bool::out,
@@ -308,7 +308,7 @@ rbnd_5_1_refusal(Meta, H, Refusal) :-
         Refusal = binding_refused(Code, Detail)
     ).
 
-    % The events, `ExternalAssert`s and compare-class atoms, in the file's order. `N`
+    % The events, `ExternalAssert`s and checked engine atoms, in the file's order. `N`
     % events and `K` ExternalAsserts have been delivered; the `re_after`,
     % `rcm_events` and `rcm_external` counts place the others among them.
     %

@@ -161,7 +161,7 @@ makes. Its header says how the three fit together.
   Each hook is shown to fire on every run: Boehm's by `test_cli.m`'s
   `cases_internal_error` in the `compiler` gate, under a 2 MB heap cap, with
   an uncapped control that must compile; the exit hook by
-  `scripts/private/lanes/js_dsc_gate.mjs`'s `overflow` case, on the wasm32 build past its
+  `scripts/release/js_dsc_gate.mjs`'s `overflow` case, on the wasm32 build past its
   fixed heap, which also fails when the heap comes to hold the program. The
   `try_io` exception arm has no fixture: no phase of `dsc` throws.
 

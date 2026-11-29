@@ -1,0 +1,10 @@
+{
+    "id": "LGRA.9.8.11_call_form_not_an_aggregation",
+    "category": "compiler",
+    "scenario": "[LGRA.9.8.11]: a call names a builtin, or it is DS_VALIDATE_UNKNOWN_FUNCTION. `wibble(t.state)` takes a series cursor as its argument, but `wibble` is no aggregation ([LSER.17.2]) and no builtin, so it is not a series read: it is a call of an unknown function. The schema and series are `LSER.6.9.4_call_form_undeclared`'s, where `mean(t.state)`, an aggregation the series does not declare, is DS_VALIDATE_NO_SERIES_FOR_COMPANION_SLOT instead. A compiler that read every call on a cursor as a series read reports DS_VALIDATE_NO_SERIES_FOR_COMPANION_SLOT here. PATH PINNED: dsc.typecheck `lser_16_1_cursor_call` fails at `lser_17_2_aggregation`, and the call falls to `lgra_9_8_11_builtin_call`.",
+    "rules_ds": "schema Sensor scope logical:\n    entity_id: String key\n    state: Float mutable\n\nseries Sensor.state (by: entity_id):\n    max sliding 1_h\n\nrule r:\n    Sensor t\n->\n    let m = wibble(t.state)\n    log info \"{m}\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_UNKNOWN_FUNCTION"
+    }
+}

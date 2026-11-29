@@ -35,7 +35,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "The pump: Rete/NetworkTimed.idr's re-time at entry, then the called run."
+        "note": "The pump: Rete/NetworkTimed.idr's entry -- the TTL sweep (step 2), then the re-time (step 3) -- then the called run (step 4)."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -67,7 +67,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "A PUMP: the input prepared, then Rete/NetworkTtl.idr's run to quiescence (step 4), with its halt and its number of firings."
+        "note": "A PUMP AFTER ITS INPUT: the input and the pump's entry (`rarc_5_6_3__prepare_clocked`: the sweep of step 2 and, after a tick, the re-time of step 3), then Rete/NetworkTtl.idr's run to quiescence (step 4), with its halt and its number of firings."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -91,7 +91,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "A HISTORY PUMPED: every input prepared and run in turn, returning the state the history leaves and one count per pump. The one fold the state (`lfst_9_2_1__after_clocked`) and the counts (`iret_19_5__counts_clocked`) are read off; the clock after the history is the state's."
+        "note": "A HISTORY PUMPED: every input pumped in turn -- the input, the pump's entry, the run -- returning the state the history leaves and one count per pump. The one fold the state (`lfst_9_2_1__after_clocked`) and the counts (`iret_19_5__counts_clocked`) are read off; the clock after the history is the state's."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -171,7 +171,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "THE TICK ON THE CLOCKED NETWORK, in the clause's order: advance the clock and sweep what has expired, one fact at a time in [LDTL.6.1]'s order, then the cascade (steps 1 and 2, Rete/NetworkTtl.idr's prepare), then the re-time stage (steps 3 and the cascade after it). The tick fact itself is not modelled ([LDET.5.8]): its effect is."
+        "note": "THE CLOCK CYCLE ON THE CLOCKED NETWORK, in the clause's order: the clock takes the sample (step 1; Rete/NetworkTtl.idr's prepare of the tick, which retracts nothing); the sweep of what has expired, one fact at a time in [LDTL.6.1]'s order, then the cascade (step 2; Rete/NetworkTtl.idr's `rarc_5_6_3__sweep_net`); then the re-time stage (step 3 by its effect, and the cascade after it). One function for a tick and the entry of the pump after it, this module pumping every input. The tick fact itself is not modelled ([LDET.5.8]): its effect is."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -179,7 +179,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "A2. THE COMPOSED TICK KEEPS THE VIEW: after any tick on the clocked network every alpha memory and every terminal are what the recompute over working memory gives, none twice -- Rete/NetworkDispatch.idr's view theorem across ticks that sweep, re-time and cascade. The sweep and the cascade are retractions, which keep the view; the re-time keeps it chain by chain by Tick's `iret_19_5__retime_consistent`."
+        "note": "A2. THE COMPOSED TICK KEEPS THE VIEW: after any tick and the entry of the pump after it on the clocked network every alpha memory and every terminal are what the recompute over working memory gives, none twice -- Rete/NetworkDispatch.idr's view theorem across the clock's move, the sweep, the re-time and the cascades. The sweep and the cascade are retractions, which keep the view; the re-time keeps it chain by chain by Tick's `iret_19_5__retime_consistent`."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -523,7 +523,15 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "partial",
-        "note": "THE PUMP: the re-time at entry (steps 1 to 3, by their effect), then the run (step 4). LESS than the clause as `ltim_2_4_3__retime_at_entry` is."
+        "note": "THE PUMP: its entry (`ltim_2_4_3__enter_timed`: the sweep of step 2, then the re-time of step 3 by its effect), then the run (step 4). LESS than the clause as `ltim_2_4_3__retime_at_entry` is."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "ltim_2_4_3__enter_timed",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "partial",
+        "note": "THE PUMP'S ENTRY, in the clause's order: step 2, the TTL sweep against the held monotonic sample; then step 3 by its effect (`ltim_2_4_3__retime_at_entry`); both before step 4. LESS than the clause as that element is: no `$ClockTick` fact, and step 1's sample is the one the last tick or input left."
       },
       {
         "path": "formal/idris/Rete/NetworkTimed.idr",
@@ -531,7 +539,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "partial",
-        "note": "The consumption loop's steps 1 to 3 by their effect: Rete/NetworkClocked.idr's re-time stage with the sample the state holds. LESS than the clause: no `$ClockTick` fact (its effect, not its representation); the sample is the last tick's or input's, which the Idris model's cadence makes the pump's; the sweep is at the tick."
+        "note": "The consumption loop's step 3 by its effect, run after the sweep of step 2 (`ltim_2_4_3__enter_timed`): Rete/NetworkClocked.idr's re-time stage with the sample the state holds. LESS than the clause: no `$ClockTick` fact (its effect, not its representation); the sample is the last tick's or input's, which the Idris model's cadence makes the pump's."
       },
       {
         "path": "formal/idris/Rete/NetworkTimed.idr",
@@ -539,7 +547,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "The re-time at entry after the tick's advance and sweep is Rete/NetworkClocked.idr's composed tick, by definition, and the run is its run."
+        "note": "The pump's entry -- the sweep of step 2, then the re-time of step 3 -- after the tick's clock move is Rete/NetworkClocked.idr's composed tick, by definition, and the run is its run."
       },
       {
         "path": "formal/idris/Rete/NetworkTwoClocks.idr",
@@ -627,7 +635,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "partial",
-        "note": "The re-time at the pump's entry (steps 1 to 3 by their effect) under two wall samples is one network when every test is monotonic, and step 4 from one network is one run. LESS than the clause as Rete/NetworkTimed.idr's `ltim_2_4_3__retime_at_entry` is."
+        "note": "The pump's entry under two wall samples is one network when every test is monotonic -- the sweep of step 2 reads no wall sample, and the re-time of step 3, by its effect, is the same at both -- and step 4 from one network is one run. LESS than the clause as Rete/NetworkTimed.idr's `ltim_2_4_3__retime_at_entry` is."
       }
     ]
   }

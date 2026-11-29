@@ -5,11 +5,13 @@
  *   - ds_rete_pool_init / alloc / free / destroy
  *   - Pool exhaustion returns NULL
  *   - Free and re-alloc within same pool
+ *   - Every object aligned for an int64_t and a double, at any stride
  *   - ds_rete_engine_init_rt_pools populates fact/token/act pools
  *   - Pool-backed facts are returned to pool on retract
  *   - Pool-backed tokens embed their facts array
  *   - A non-RT engine allocates facts outside any pool
  */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -128,6 +130,32 @@ static int test_pool_objects_distinct(void)
         }
     }
     for (int i = 0; i < 8; i++) ds_rete_pool_free(&pool, ptrs[i]);
+    ds_rete_pool_destroy(&pool);
+    return 0;
+}
+
+/* Every object starts aligned for an int64_t and a double, whatever the stride
+   asked for. 12 bytes is 4 mod 8, so without the pool's rounding every second
+   object here is misaligned on any target; a token's stride is 4 mod 8 on a
+   32-bit one whenever its fact capacity is odd. The alignment wanted is
+   computed here, apart from the pool's own. */
+struct align_want { char c; union { int64_t i; double d; void *p; } w; };
+
+static int test_pool_objects_aligned_for_an_odd_stride(void)
+{
+    const uintptr_t want = (uintptr_t)offsetof(struct align_want, w);
+    ds_rete_pool_t pool = {0};
+    if (expect_ok("pool_init 12", ds_rete_pool_init(&pool, 12, 5))) return 1;
+    for (int i = 0; i < 5; i++) {
+        void *p = ds_rete_pool_alloc(&pool);
+        if (!p) return fail("alloc should succeed");
+        if ((uintptr_t)p % want != 0) {
+            fprintf(stderr, "FAIL: object %d at %p is not %u-aligned\n",
+                    i, p, (unsigned)want);
+            return 1;
+        }
+    }
+    if (pool.obj_size < 12) return fail("obj_size shrank below the request");
     ds_rete_pool_destroy(&pool);
     return 0;
 }
@@ -322,6 +350,7 @@ int main(void)
 
         RUN(test_pool_basic_alloc_free);
         RUN(test_pool_objects_distinct);
+        RUN(test_pool_objects_aligned_for_an_odd_stride);
         RUN(test_pool_zero_base_not_initialised);
         RUN(test_init_rt_pools_sets_ready);
         RUN(test_init_rt_pools_requires_rt_mode);

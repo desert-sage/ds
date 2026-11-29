@@ -27,7 +27,8 @@
 % -- Diagnostics --------------------------------------------------------------
 
 :- include_module validate_codes. % GENERATED: the DS_VALIDATE_* registry
-:- include_module diag.      % the diagnostic carrier, over that registry
+:- include_module parse_codes. % GENERATED: the DS_LEX_* / DS_PARSE_* registry
+:- include_module diag.      % the diagnostic carrier, over both registries
 
 % -- The middle ---------------------------------------------------------------
 

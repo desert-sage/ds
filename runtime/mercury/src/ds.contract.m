@@ -259,9 +259,14 @@ line(Name, V) = string.append_list([Name, "=", u64_str(V), "\n"]).
 
 u64(V) = uint32.cast_to_uint64(V).
 
+    % Unsigned decimal, as libds's `emit_canonical` writes it. Never through
+    % `int`: that is 32 bits on wasm32's grade, where the compiler hashes a
+    % `cache_bytes_cap` up to 2^63 - 1, and signed on every grade, where a
+    % decoded cap of 2^63 or more would print negative.
+    %
 :- func u64_str(uint64) = string.
 
-u64_str(V) = string.from_int(uint64.cast_to_int(V)).
+u64_str(V) = string.uint64_to_string(V).
 
 :- func nodes_line(contract) = string.
 

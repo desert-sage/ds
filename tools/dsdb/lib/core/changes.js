@@ -289,15 +289,22 @@ export class Changes {
             return [error(`cannot fork here: ${err.message}`)];
         }
         if (got.refused) return got.refused;
-        const { run, h, upto } = got;
-        const out = [...got.results];
+        const { run, h, upto, settle } = got;
         const before = run.tl.length;
+        // A change not made leaves the session as it was: no fork opened for
+        // it, no hypothesis rebuilt, and nothing said of either.
         try {
-            if (act(run) === false) return [...out, error("nothing to withdraw")];
+            if (act(run) === false) {
+                settle.undo();
+                return [error("nothing to withdraw")];
+            }
         } catch (err) {
+            settle.undo();
             if (!refusal(err)) throw err;
-            return [...out, error(`refused: ${err.message}`)];
+            return [error(`refused: ${err.message}`)];
         }
+        settle.commit();
+        const out = [...got.results];
         if (h !== null) h.changes.push([kind, text, before, redo === null ? null : { ...redo, at }]);
         if (withdrawn !== null) {
             for (const r of run.tl.records.slice(before))

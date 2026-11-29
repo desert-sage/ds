@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.22.7_bare_underscore_read_is_unknown",
+    "category": "compiler",
+    "scenario": "[LGRA.22.7]: an expression `NAME` resolves in-scope binding, then constant, then builtin function, and an unresolved one is `DS_VALIDATE_UNKNOWN_BINDING` where it is not called. `_` alone is a `NAME` ([LLEX.10.4]) that [LLEX.9.5] reserves with no meaning: \"Nothing declares it, so a read of it is a read of an undeclared name.\" A `where` reads `_`, so it is refused with DS_VALIDATE_UNKNOWN_BINDING. A compiler that refused `_` in the lexer answers a lex code instead. PATH PINNED: `dsc.typecheck.lgra_22_7_value_name`, its last arm.",
+    "rules_ds": "schema Trig scope logical:\n    k: Int key\n\nrule r:\n    Trig t where t.k > _\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_UNKNOWN_BINDING",
+        "expected_line": 5
+    }
+}

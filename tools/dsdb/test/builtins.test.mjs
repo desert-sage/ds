@@ -9,7 +9,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { builtinAt, builtinHover, builtinNamed, docsBase } from "../lib/lsp/builtins.js";
 
@@ -53,11 +53,12 @@ test("with the documentation's place, each defining clause links to its page in 
     }
 });
 
-test("the documentation's place: a URL as given, a path as a file: URL", () => {
-    assert.equal(docsBase("https://ds.example/docs"), "https://ds.example/docs/");
-    assert.equal(docsBase("/opt/ds/docs"), "file:///opt/ds/docs/");
-    assert.equal(docsBase(""), null);
-    assert.equal(docsBase(undefined), null);
+test("the documentation's place: a URL as given, a path as the host's URL for it", () => {
+    const pathUri = (/** @type {string} */ p) => pathToFileURL(p).href;
+    assert.equal(docsBase("https://ds.example/docs", pathUri), "https://ds.example/docs/");
+    assert.equal(docsBase("/opt/ds/docs", pathUri), "file:///opt/ds/docs/");
+    assert.equal(docsBase("", pathUri), null);
+    assert.equal(docsBase(undefined, pathUri), null);
 });
 
 test("the builtin a name calls: bare, through an import's qualifier, through a from-import", () => {

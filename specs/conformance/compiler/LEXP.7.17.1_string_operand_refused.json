@@ -1,0 +1,10 @@
+{
+    "id": "LEXP.7.17.1_string_operand_refused",
+    "category": "compiler",
+    "scenario": "[LEXP.7.17.1]: a distance function takes numeric operands, `Int` or `Float`, and the compiler refuses an operand of any other type with DS_VALIDATE_TYPE_MISMATCH. Pin: `distance.euclidean(p.s, p.x, p.x, p.x)` with `s: String`. `LUNI.8.9_distance_refused` is the dimensioned case, refused as DS_VALIDATE_DIM_MISMATCH ahead of this one. PATH PINNED: `dsc.typecheck.lexp_5_3_plain_call` through `lexp_7_17_1_numeric_operands`, on a name `lexp_7_17_1_distance_fn` admits, for an argument whose known leaf is neither `Int`, `Float` nor `Json`.",
+    "rules_ds": "import distance\n\nschema P scope logical:\n    id: String key\n    s: String mutable\n    x: Float mutable\n\nrule r:\n    P p where distance.euclidean(p.s, p.x, p.x, p.x) > 1.0\n->\n    log info \"far\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_TYPE_MISMATCH"
+    }
+}

@@ -35,6 +35,16 @@ It carries no `bin/dsc` and no standard library. The compiler comes from a nativ
 
 *(Spec: [NGST.1.4])*
 
+## armv6hf tarball
+
+**`ds-libds-<version>-linux-glibc-armv6hf.tar.gz`**
+
+The libds archive for Raspberry Pi OS (32-bit) on the ARM1176.
+
+It carries no `bin/dsc` and no standard library. The `.dsc` artefacts it loads are compiled on another machine.
+
+*(Source: runtime/docker/release.build, scripts/release/release_dsc.py, scripts/release/build_libds_tarball.py, Release: ds-libds-<version>-linux-glibc-armv6hf.tar.gz)*
+
 ## `libds.h`
 
 The one public header of libds, and the whole of its stable surface.
@@ -82,6 +92,6 @@ Link with a C++ driver: `libds.a` carries C++ objects, and a C driver leaves the
 
 The generated `runtime/src/libds/Makefile` builds `runtime/src/libds/libds.a`, the archive a tarball ships as `lib/libds.a`.
 
-Run it from that directory, with a C compiler, a C++17 compiler and `protoc-c` on the path and RE2's headers available. It takes its version from the tree's `VERSION` file, and the archive loads artefacts compiled by the same release.
+Run it from that directory, with a C compiler, a C++17 compiler, and `protoc` with protobuf-c's `protoc-gen-c` plugin on the path, and RE2's headers available. `PROTOC_GEN_C` names the plugin by absolute path; unset, `protoc` finds it on the path. It takes its version from the tree's `VERSION` file, and the archive loads artefacts compiled by the same release.
 
 *(Spec: [NGST.1.2])*

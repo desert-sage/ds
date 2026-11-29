@@ -12,8 +12,10 @@
  *     NetBSD amd64, wasm32), and a row that is not fails here rather than
  *     testing with the reference's words reversed;
  *   - a 128-bit integer: SoftFloat's fast path where the compiler has one
- *     (`__SIZEOF_INT128__`), and its portable code where it does not
- *     (wasm32). Either computes the same reference; only its speed differs.
+ *     (`__SIZEOF_INT128__`, every 64-bit row and wasm32), and its portable
+ *     code where it does not (armv6hf: s_mul64To128.c, which vendor/
+ *     source.lock carries for it). Either computes the same reference; only
+ *     its speed differs.
  *
  * SoftFloat's own sources are compiled with DS_TESTFLOAT_SOFTFLOAT, which
  * pulls in its GCC options header, as upstream's SoftFloat platform.h does;

@@ -34,9 +34,9 @@ describes.
 
 **The wasm target** builds its own `libds.a`, so it needs what that takes:
 emsdk 3.1.74, activated; `cmake`, GNU `make`, `curl`, `pkg-config` and
-`cosign`, which verifies RE2's signature; and a native `protoc-c`
-(protobuf-c 1.x), by `--protoc-c PATH`, else `PROTOC_C`, else `protoc-c` on
-`PATH`.
+`cosign`, which verifies RE2's signature; and a native `protoc` with
+protobuf-c 1.x's `protoc-gen-c` plugin, by `--protoc PATH` and
+`--protoc-gen-c PATH`, else `PROTOC` and `PROTOC_GEN_C`, else each on `PATH`.
 
 The script, in order:
 

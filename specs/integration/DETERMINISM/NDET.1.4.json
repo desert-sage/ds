@@ -7,15 +7,28 @@
   "depth": 2,
   "kind": "normative",
   "heading": null,
-  "text": "[NDET.1.4] **Only admitted double arithmetic carries the guarantee.** A\ntarget's double arithmetic — a hardware FPU, a coprocessor, an SDK's routines or\na library — is part of a release row only once it has been shown correct on that\ntarget, against the archive that row ships. Acceleration is not excluded;\nunshown acceleration is. A build that uses double arithmetic not admitted for its\ntarget is outside the guarantee.\n\n",
+  "text": "[NDET.1.4] **Only admitted double arithmetic carries the guarantee.** A\ntarget's double arithmetic — a hardware FPU, a coprocessor, an SDK's routines or\na library — is part of a release row only once it has been shown correct on that\ntarget, against the archive that row ships. Acceleration is not excluded;\nunshown acceleration is. A build that uses double arithmetic not admitted for its\ntarget is outside the guarantee.\n\nCorrect means that each operation gives, for every operand DS can present to it,\nthe result IEEE 754 defines for it, or, for a function [LEXP.3.9.2] governs, its\ncorrectly rounded value. The exception flags an operation raises are not part of\nits result ([LDET.3.6.2]). An operand DS cannot present is one that no source the\nlanguage admits produces, as no source produces a signalling NaN ([RDSC.9.10]),\nor one the engine must refuse before the operation, as it refuses a `Float` with\nno `Int` before converting it to `Int` ([LCST.4.5.4], [LEXP.3.2.1]). The release\nbuild must not leave an operand out of an admission unless it shows that no such\noperand reaches the operation.\n\n",
+  "refs": [
+    "LCST.4.5.4",
+    "LDET.3.6.2",
+    "LEXP.3.2.1",
+    "LEXP.3.9.2",
+    "RDSC.9.10"
+  ],
   "checks": {
     "alloy": [
+      {
+        "path": "formal/alloy/float_sources.als",
+        "name": "ndet_1_4__admitted_sources",
+        "tag": "spec",
+        "note": "'No source the language admits produces' one: the sources of a Float operand as the language admits them, each under the clause that gates it -- [LEXP.4.2], [NFCT.1.4.6], [LCST.4.5.8], [LGRA.5.8.10], [LDET.3.6.2] and [RDSC.9.10]. It is what the check assumes, and all it assumes."
+      },
       {
         "path": "formal/alloy/float_sources.als",
         "name": "ndet_1_4__no_signalling_operand",
         "tag": "derives",
         "verdict": "proven",
-        "note": "The admission's one exclusion made sound: under [LEXP.4.2], [LCST.4.5.8], [LGRA.5.8.10], [LDET.3.6.2] and [RDSC.9.10]'s refusal of a NaN in an artefact's `double` fields, no Float operand either runtime computes on is a signalling NaN, so TestFloat's signalling-NaN inputs are inputs DS cannot present. Bounded at ten operands; the derivation is finite, so the scope is one of depth, not of kind. No hypothesis outside the spec remains: [RDSC.9.10] gates the artefact's fields, and `probe__lying_artefact` runs the refuted branch without it."
+        "note": "The first of the clause's two kinds of operand DS cannot present, for the signalling NaN: under [LEXP.4.2], [NFCT.1.4.6], [LCST.4.5.8], [LGRA.5.8.10], [LDET.3.6.2] and [RDSC.9.10], no Float operand either runtime computes on is a signalling NaN, so 'no source produces a signalling NaN' follows from the clauses that gate each source. Bounded at ten operands; the derivation is finite, so the scope is one of depth, not of kind. No hypothesis outside the spec remains, and each of the six clauses is needed: a `__dropped_admits_signalling` run per clause finds a signalling operand without it. The clause's second kind, an operand the engine refuses before the operation, is float_to_int.als's. Not modelled: whether the code has a source the spec does not name."
       },
       {
         "path": "formal/alloy/float_sources.als",
@@ -26,6 +39,46 @@
         "path": "formal/alloy/float_sources.als",
         "name": "ndet_1_4__source",
         "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "ndet_1_4__answer",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "ndet_1_4__construct",
+        "tag": "spec",
+        "note": "Where the language turns a Float into an Int or an Int-stored value: the cast, a rounding builtin, a `Duration` scaled by a Float, a `Duration?` series read, a tier-2 unit of an integer-stored dimension, a `unit formula` into integer storage, a Float of an integer-stored dimension landing in a field, a host's call on a slot's conversion. No clause enumerates them: the list is the model's reading of [LCST.4.5.2], [LEXP.3.2], [LTIM.4.1.1], [LSER.17.2], [LUNI.7.2] and [NFCT.1.4.6], and its own premise."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "ndet_1_4__converts",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "ndet_1_4__engine",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "ndet_1_4__no_float_without_an_int_is_converted",
+        "tag": "derives",
+        "verdict": "proven",
+        "note": "The second of the clause's two kinds of operand DS cannot present, for the conversion of a Float to an Int: under [LCST.4.5.2], [LEXP.3.2.1], [LTIM.4.1.1], [LSER.17.2], [LUNI.7.2] and [NFCT.1.4.6], no construct of the language converts a Float with no Int, so the engine refuses one before the operation wherever the language reaches it. The model is finite and the check exhaustive over it. Each clause is needed: a `dropped_converts_without_an_int` run per predicate finds the conversion without it. Not modelled: what a refusal is, what becomes of a Float that has an Int, [LUNI.13.5]'s currency rounding, which is deferred, and whether the code converts where the spec names no construct."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "ndet_1_4__one_answer",
+        "tag": "spec",
+        "note": "The model's premise beside the clauses: at a construct a Float is converted or refused, never both, so a refusal is in place of the operation and not after it."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "ndet_1_4__refusals",
+        "tag": "spec",
+        "note": "The refusal before the operation, at every construct: each under the clause that governs it -- [LCST.4.5.2], [LEXP.3.2.1], [LTIM.4.1.1], [LSER.17.2], [LUNI.7.2] and [NFCT.1.4.6]. It is what the check assumes, and all it assumes."
       }
     ]
   }

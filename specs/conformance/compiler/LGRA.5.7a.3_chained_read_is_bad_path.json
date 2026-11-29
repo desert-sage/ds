@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.5.7a.3_chained_read_is_bad_path",
+    "category": "compiler",
+    "scenario": "[LGRA.5.7a.3]: \"Chained dotted access on schema-typed slots produces `DS_VALIDATE_BAD_PATH` with a denormalize hint.\" `Reading`'s `sensor` is a slot typed by the schema `Sensor` (a fact-reference slot, `compiler/IDAT.5.3`), and the `where` reads `rd.sensor.level` through it, so it is refused. A compiler that types the read leaves the rule unlowered and answers DS_VALIDATE_RULE_NOT_LOWERED. Its control is `LGRA.5.7a.3_read_in_a_pattern_of_its_own_compiles`. PATH PINNED: `dsc.typecheck.luni_7_1_access_type`, its `lgra_5_7a_3_chained` arm.",
+    "rules_ds": "schema Sensor scope logical:\n    id: Int key\n    level: Float mutable\n\nschema Reading scope logical:\n    k: Int key\n    sensor: Sensor mutable\n\nrule hot:\n    Reading rd where rd.sensor.level > 1.0\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_BAD_PATH",
+        "expected_line": 10
+    }
+}

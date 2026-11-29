@@ -40,12 +40,11 @@
             % `rf_library_modules` name, or "" for the importing file, so the
             % caller names it as [RCLI.1.9] says.
 
-    % In source order, with `hydrated_corr` supplied to each schema the list
-    % names.
+    % In source order. Each schema is lowered with the slots its author
+    % declared and no other.
     %
     %@helper
-:- pred lower_schemas(resolved_file::in, list(string)::in, lower_result::out)
-    is det.
+:- pred lower_schemas(resolved_file::in, lower_result::out) is det.
 
 %-----------------------------------------------------------------------------%
 :- implementation.
@@ -78,7 +77,7 @@
 % The pass
 %-----------------------------------------------------------------------------%
 
-lower_schemas(RF, HydrationTargets, Result) :-
+lower_schemas(RF, Result) :-
     Decls = RF ^ rf_ast ^ af_decls,
     Storage = RF ^ rf_unit_storage,
     Local = ast_schemas(Decls),
@@ -89,11 +88,7 @@ lower_schemas(RF, HydrationTargets, Result) :-
         1u32, FileClip, [], RevLibrary, [], LibraryClips),
     Schemas = list.reverse(RevLibrary)
         ++ list.map((func(S) = FileClip - S), Local),
-    lower_each(RF, Storage, LibraryClips,
-        list.map(
-            ( func(Clip - S) = Clip - rhim_2_1_hydrated_corr(HydrationTargets, S)
-            ), Schemas),
-        1u32, init_interns, IT,
+    lower_each(RF, Storage, LibraryClips, Schemas, 1u32, init_interns, IT,
         [], RevOut, [], RevErrors),
     (
         RevErrors = [],
@@ -170,35 +165,6 @@ rdsc_4_7_module(Library - Schemas, !Seen, !Clip, !Acc, !Clips) :-
             )
         ), Schemas, !Seen, !Acc),
     !:Clip = !.Clip + 1u32.
-
-    % Added to the schema the lowering sees, not to the file: validation has run
-    % over the author's declaration, and everything downstream sees a real slot.
-    %
-    %@spec [RHIM.2.1]
-    %@spec [RHIM.2.3]
-:- func rhim_2_1_hydrated_corr(list(string), ast_schema) = ast_schema.
-
-rhim_2_1_hydrated_corr(Targets, S) = Supplied :-
-    Fields = S ^ as_fields,
-    ( if
-        list.member(S ^ as_own, Targets),
-        not (
-            list.member(F, Fields),
-            F ^ af_name ^ id_name = "hydrated_corr"
-        )
-    then
-        Pos = S ^ as_pos,
-        ( if S ^ as_lifecycle = al_logical(_) then
-            Markers = [am_mutable(Pos)]
-        else
-            Markers = []
-        ),
-        Slot = ast_field(ident("hydrated_corr", Pos), ident("String", Pos),
-            non_null, no, Markers, no, no, Pos, no),
-        Supplied = (S ^ as_fields := Fields ++ [Slot])
-    else
-        Supplied = S
-    ).
 
     %@helper
 :- func ast_schemas(list(ast_decl)) = list(ast_schema).
@@ -558,31 +524,34 @@ logical_slots(RF, [FS | FSs], Slots, !Errors) :-
                 ++ "numeric literal ([LGRA.5.9.1])") | !.Errors]
     ).
 
-    % The last marker wins.
+    % The slot's one identity marker: `dsc.validate.lgra_5_10_slot` refuses a
+    % `logical` slot with none or with more than one ([LGRA.5.10]), so the
+    % first is the only one. Fails when there is none.
     %
     %@helper
 :- pred identity_role_of(list(ast_marker)::in, identity_role::out) is semidet.
 
 identity_role_of(Markers, Role) :-
-    list.foldl(keep_identity, Markers, no, Found),
-    Found = yes(Role).
+    list.find_first_map(marker_identity_role, Markers, Role).
 
+    % `key` and `mutable` are identity roles; `sampled` and `retained` are not.
+    %
     %@helper
-:- pred keep_identity(ast_marker::in, maybe(identity_role)::in,
-                      maybe(identity_role)::out) is det.
+:- pred marker_identity_role(ast_marker::in, identity_role::out) is semidet.
 
-keep_identity(M, !Found) :-
+marker_identity_role(M, Role) :-
     Kind = kind_of(M),
     (
         Kind = mk_key,
-        !:Found = yes(role_key)
+        Role = role_key
     ;
         Kind = mk_mutable,
-        !:Found = yes(role_mutable)
+        Role = role_mutable
     ;
         ( Kind = mk_sampled
         ; Kind = mk_retained
-        )
+        ),
+        fail
     ).
 
     % A classifier: `list.member(am_key(_), Markers)` would be nondet.
@@ -622,8 +591,10 @@ has_marker(Kind, [M | Ms]) :-
 % Tolerance -- [LFAC.2.5.1]
 %-----------------------------------------------------------------------------%
 
-    % `dsc.validate.lstr_11_1_capacity` has refused an `N` below 1. One above a
-    % `uint32`, the wire field's width, is unbounded.
+    % `dsc.validate.lstr_11_1_capacity` has refused an `N` outside
+    % [1, 4294967295], the wire field's `uint32`, so the range test here only
+    % keeps the function total. The conversion goes through `uint64`, never
+    % `int`, which is 32 bits on wasm32.
     %
     %@spec [LSTR.11.1]
 :- func lstr_11_1_capacity(ast_field) = capacity.
@@ -635,7 +606,7 @@ lstr_11_1_capacity(F) = Cap :-
         I >= 1i64,
         I =< 4294967295i64
     then
-        Cap = at_most(uint32.det_from_int(int64.cast_to_int(I)))
+        Cap = at_most(uint32.cast_from_uint64(uint64.cast_from_int64(I)))
     else
         Cap = unbounded
     ).
@@ -719,13 +690,10 @@ rdsc_5_5_4_slot_kind(RF, Storage, Name, Pos, Entry, Result, !IT, !Errors) :-
         then
             Result = yes(Kind)
         else
-            Result = no,
-            !:Errors = [with_hint(error_at(dv_bad_unit_dimension, Pos,
-                "`" ++ Name ++ "` resolves to the unit group `" ++ Group ^ dr_name
-                    ++ "`, which declares no storage type this slot can take"),
-                "`unit dimension " ++ Group ^ dr_name
-                    ++ " storage int64` (or `int32` / "
-                    ++ "`float64`)") | !.Errors]
+            % `dsc.validate.luni_4_1_1_storage` refuses a group whose
+            % `storage` is not one of the two, at its declaration.
+            unexpected($pred, "the unit group `" ++ Group ^ dr_name
+                ++ "` reached the lowering with no storage type a slot takes")
         )
     ;
         Entry = te_opaque(Opaque),
@@ -790,9 +758,8 @@ builtin_slot_kind(bt_time) = yes(k_time).
     %@helper
 :- pred storage_slot_kind(string::in, slot_kind::out) is semidet.
 
-storage_slot_kind("int64", k_int).
-storage_slot_kind("int32", k_int).
-storage_slot_kind("float64", k_float).
+storage_slot_kind("Int", k_int).
+storage_slot_kind("Float", k_float).
 
     %@helper
 :- func unit_group(unit_kind, decl_ref) = decl_ref.

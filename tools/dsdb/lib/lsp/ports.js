@@ -7,9 +7,14 @@
 // own runner, so its command line is the one every host builds; @ds-lang/ds has
 // no `dump-ast`, so that one is run here, through the same compiler: the
 // binary natively, @ds-lang/ds's `runDscUnderWasm` under wasm.
+//
+// The standard library is where that compiler finds it ([RCLI.1.11]):
+// `<its directory>/../share/ds/stdlib`, its directory being the binary's
+// once every link is followed natively, and ds_dsc's under wasm.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { delimiter, dirname, join, resolve } from "node:path";
 
 /** @import { LspPorts } from "./server.js" */
 /** @import { Binding, BoundDs } from "../cli/open.js" */
@@ -45,6 +50,22 @@ export function lspPorts(binding, ds) {
                 return null;
             }
         },
+        stdlib() {
+            const compiler = ds.target === "wasm"
+                ? binding.installed().wasmCompiler
+                : onPath(process.env.DS_MERCURY_DSC || "dsc");
+            if (compiler === null) return null;
+            /** @type {string} */
+            let real;
+            try {
+                real = ds.target === "wasm" ? resolve(compiler) : realpathSync(compiler);
+            } catch {
+                // A link that ends nowhere: the compiler finds no library either ([RCLI.1.11]).
+                return null;
+            }
+            const dir = join(dirname(real), "..", "share", "ds", "stdlib");
+            return existsSync(dir) ? dir : null;
+        },
         async compile(text, file, search) {
             // A directory that is not there finds no import, and `dsc` refuses
             // the whole compile over it: a buffer not saved yet, or a library
@@ -59,4 +80,20 @@ export function lspPorts(binding, ds) {
             }
         },
     };
+}
+
+/**
+ * The file a command runs: a name holding a `/` is that path, and any other
+ * is the first `PATH` entry that has it, as the shell finds it.
+ * @param {string} command
+ * @returns {string | null}
+ */
+function onPath(command) {
+    if (command.includes("/")) return existsSync(command) ? resolve(command) : null;
+    for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+        if (dir === "") continue;
+        const p = join(dir, command);
+        if (existsSync(p)) return p;
+    }
+    return null;
 }

@@ -1,0 +1,12 @@
+{
+    "id": "RCLI.5.4_cooldown_with_an_operator_does_not_parse",
+    "category": "compiler",
+    "clauses": ["RCLI.5.4", "LGRA.6.1", "LGRA.2.8.1"],
+    "scenario": "[RCLI.5.4]: a source that lexes and does not parse is DS_PARSE_GENERIC. [LGRA.6.1]'s `rate_mod ::= 'cooldown' time_expr`, and a `time_expr` is one UNIT_LIT or one NAME ([LGRA.2.8.1]), so `rule r cooldown 5_s +:` does not parse, as `within 5_s +` and `scope ttl 5_s +` do not. A parser that takes the `cooldown` span whole and never checks its shape leaves it to the lowering, which refuses the rule with DS_VALIDATE_RULE_NOT_LOWERED, so the code is wrong and `dump-ast` meets the span unparsed. PATH PINNED: `dsc.parse.lgra_6_1_take_modifiers`'s `cooldown` arm, through `lgra_2_8_1_time_expr`.",
+    "rules_ds": "schema Trig scope logical:\n    v: Int key\n\nrule r cooldown 5_s +:\n    Trig\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_PARSE_GENERIC",
+        "expected_line": 4
+    }
+}

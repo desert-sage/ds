@@ -12,7 +12,7 @@
 # `tool` are root-relative, and the argv is relative to the step's directory.
 #
 # The libds half:
-#   1. a protoc-c generation per body set (the Proto table) -> *.pb-c.{c,h},
+#   1. a protobuf-c generation per body set (the Proto table) -> *.pb-c.{c,h},
 #   2. a cc compile per source (per-group -I flags carried in the Obj fact),
 #   3. an `ld -r` partial link per group (one .o each, avoiding the GNU ar
 #      basename collision),
@@ -76,7 +76,14 @@ param re2           = re2
 param ld            = ld
 param ar            = ar
 param ar_flags      = rcs
-param protoc_c      = protoc-c
+# The protobuf-c generator runs as protoc's plugin: `protoc` with
+# `--plugin=protoc-gen-c=<path>`, protobuf-c's own spelling now that it
+# deprecates the `protoc-c` wrapper. Unset, `protoc_gen_c` adds nothing and
+# protoc finds `protoc-gen-c` on PATH. A build that pins the plugin names it by
+# absolute path, since protoc runs a plugin it is given exactly as named and
+# looks a bare name up nowhere.
+param protoc        = protoc
+param protoc_gen_c  = "" prefix "--plugin=protoc-gen-c="
 param cflags_extra  = ""
 # Every libds compile, CORE-MATH's and musl's objects included, carries the
 # exploit mitigations. `harden` is the portable set, on by default, so the
@@ -85,13 +92,39 @@ param cflags_extra  = ""
 # (sanitizers, valgrind, coverage, the alloc and fuzz lanes, whose findings
 # zero-initialised locals and FORTIFY would hide) set it empty. `harden_cfi` is
 # the architecture's control-flow protection, which gcc refuses on another
-# architecture, so it is empty by default and each row, and
-# scripts/private/gate/gate.py from the machine it runs on, names it: a linker
+# architecture, so it is empty by default and each row, or each gate from the
+# machine it runs on, names it: a linker
 # ANDs the CET and BTI notes of every object, so one object without them strips
 # them from the whole program. No flag here touches a Float result, and
 # -ffp-contract=off stays on every line.
 param harden        = "-fstack-protector-strong -D_FORTIFY_SOURCE=3 -fstack-clash-protection -ftrivial-auto-var-init=zero"
 param harden_cfi    = ""
+# What a row states about its 128-bit integer, and how CORE-MATH's seven
+# functions that compute in 128 bits (`CoreMath`'s `wide` rows) are built for
+# it. `u128` is one of:
+#   native  the compiler has a 128-bit integer, and the seven compile from
+#           vendor/core-math as C, exactly as every other CORE-MATH function;
+#   none    it has none (32-bit ARM, Xtensa), and they compile from the
+#           portable layer, vendor/core-math-u128, as C++ over `cr_u128`;
+#   forced  it has one, and the row builds the portable layer anyway: a test
+#           row, which shows the layer on a host that can also build native.
+# `u128_lang` and `u128_src` are how: for native, `-std=gnu11` and
+# vendor/core-math/src/binary64; for none and forced, the layer's C++ flags
+# and prelude and vendor/core-math-u128/binary64, with `cc` a clang, which is
+# the only compiler that builds the layer (vendor/core-math-u128/README.md):
+#   -D u128=forced -D cc=clang -D cxx=clang++
+#   -D "u128_lang=-x c++ -std=gnu++20 -fno-exceptions -fno-rtti
+#       -fno-threadsafe-statics -Wno-error=reserved-user-defined-literal
+#       -I../../../vendor/core-math-u128
+#       -include ../../../vendor/core-math-u128/cr_u128_prelude.h"
+#   -D u128_src=vendor/core-math-u128/binary64
+# `u128_statement.o` holds the three to each other and to the compiler, and
+# refuses the build naming what is false: a `native` compiler with no 128-bit
+# integer, a `none` compiler with one, flags that do not match the statement,
+# or the layer built with anything but clang.
+param u128          = native
+param u128_lang     = "-std=gnu11"
+param u128_src      = vendor/core-math/src/binary64
 param alloc_mode    = "" prefix "-DDS_ALLOC_MODE="
 # The quotes are escaped because the command is split by POSIX shell rules
 # (`shlex.split` in build-unit, `/bin/sh` in a Make recipe). Unescaped, the
@@ -109,10 +142,9 @@ param alloc_header  = "" prefix "-DDS_ALLOC_HEADER=\\\"" suffix "\\\""
 # per-node `ds_rete_beta_check` libds runs at every pump's quiescence, compiled
 # under DS_DEBUG alone. Off by default, so a release row, the projected
 # Makefile and a build from a source bundle carry none of them: the pump walk
-# costs more than linear in what each node holds.
-# scripts/private/gate/gate.py's `_libds_defines` sets it on every
-# call, archive and impl suite alike, so the tests that call the checks see
-# the archive that defines them.
+# costs more than linear in what each node holds. The test gates set it on
+# every call, archive and impl suite alike, so the tests that call the checks
+# see the archive that defines them.
 param debug_checks  = "" prefix "-DDS_DEBUG="
 
 # ── the rows the archive is built for ────────────────────────────────────────
@@ -140,15 +172,15 @@ param debug_checks  = "" prefix "-DDS_DEBUG="
 # header that states it, and names that header in LibdsVersionInput, so the
 # commit is in no build-wide `-D` and reaches that one compile alone.
 #
-# What a row does not vary: the protoc-c steps, one per set on the coordinator,
+# What a row does not vary: the protoc steps, one per set on the coordinator,
 # whose bodies build-unit stages to a row's host because every compile reads
 # them; `alloc_mode`, `alloc_header` and `debug_checks`, which are the build's; and everything
 # after the archive (the suites, the alloc lanes, lint and the completeness
 # guard), which reads CI's runtime/src/libds/libds.a.
 table LibdsRow
-  """One build of libds.a: `id` prefixes every step id, `out` is the directory its objects and archive are written to, `require` places its steps (empty: the coordinator), and the rest is its toolchain. `re2` is "re2" or "stub" and selects which side of the RE2 seam it compiles. `version` is the whole DS_LIBDS_VERSION flag, or empty."""
-  id  out:mutable        require:mutable  cc:mutable  cxx:mutable  ld:mutable  ar:mutable  ar_flags:mutable  cflags_extra:mutable  harden:mutable  harden_cfi:mutable  re2:mutable  version:mutable  cc_tool:mutable  cxx_tool:mutable  ld_tool:mutable  ar_tool:mutable
-  ""  runtime/src/libds  ""               {cc}        {cxx}        {ld}        {ar}        {ar_flags}        {cflags_extra}        {harden}        {harden_cfi}        {re2}        {version}        {cc}             {cxx}             {ld}             {ar}
+  """One build of libds.a: `id` prefixes every step id, `out` is the directory its objects and archive are written to, `require` places its steps (empty: the coordinator), and the rest is its toolchain. `re2` is "re2" or "stub" and selects which side of the RE2 seam it compiles. `version` is the whole DS_LIBDS_VERSION flag, or empty. `u128` is "native", "none" or "forced", what the row states about its 128-bit integer, and `u128_lang` and `u128_src` how CORE-MATH's wide functions build for it (the `u128` param says what each means)."""
+  id  out:mutable        require:mutable  cc:mutable  cxx:mutable  ld:mutable  ar:mutable  ar_flags:mutable  cflags_extra:mutable  harden:mutable  harden_cfi:mutable  re2:mutable  version:mutable  cc_tool:mutable  cxx_tool:mutable  ld_tool:mutable  ar_tool:mutable  u128:mutable  u128_lang:mutable  u128_src:mutable
+  ""  runtime/src/libds  ""               {cc}        {cxx}        {ld}        {ar}        {ar_flags}        {cflags_extra}        {harden}        {harden_cfi}        {re2}        {version}        {cc}             {cxx}             {ld}             {ar}             {u128}        {u128_lang}        {u128_src}
 
 # A file every compile of a row reads beside its sources: a compiler
 # wrapper, the modules it imports, the row's vendor stamp. Read, so a change to
@@ -256,13 +288,13 @@ table Proto
 # root-relative input names; `{{inputs}}` would give a leaf's absolute path,
 # which would put the checkout's location into the step key.
 step dsc-protoc
-  run {protoc_c} --proto_path=proto --c_out={{outputs:dir}} {{objs}}
+  run {protoc} {protoc_gen_c} --proto_path=proto --c_out={{outputs:dir}} {{objs}}
 
 step rfcs-protoc
-  run {protoc_c} --proto_path=proto --c_out={{outputs:dir}} {{objs}}
+  run {protoc} {protoc_gen_c} --proto_path=proto --c_out={{outputs:dir}} {{objs}}
 
 step reader-protoc
-  run {protoc_c} --proto_path=proto --c_out={{outputs:dir}} {{objs}}
+  run {protoc} {protoc_gen_c} --proto_path=proto --c_out={{outputs:dir}} {{objs}}
 
 # ── the derived views of a proto set. Each fires once per Proto row, so a stem
 #    added to a set above produces all of them or none — they cannot disagree.
@@ -353,7 +385,7 @@ table Obj
   dsc/dsrt_loader.o    dsc/dsrt_loader.c    -I../libds          ""
   dsc/ds_pb_alloc.o    dsc/ds_pb_alloc.c    "-I../libds -Idsc"  ""
   dsc/pbf_reader.o     dsc/pbf_reader.c     -I../libds          ""
-  # Generated by scripts/private/gen/gen_atom_registry.py with its header. A
+  # Generated from the atom registry, with its header. A
   # unit of its own so the table has one definition: `ds_pbf_lookup` returns
   # pointers into it.
   dsc/atom_registry.o  dsc/atom_registry.c  -I../libds          ""
@@ -420,7 +452,7 @@ each glob runtime/src/libds/port/ds_re2_stub.c m
 # snapshot sits under src/libds, so each has its own compile here. ci.build's
 # `vendor-digests` holds the snapshots to their recorded digests, not this
 # graph: libds.a's closure is projected into the source bundle's Makefile,
-# which cannot carry a stamp (scripts/private/makefile/gen_libds_makefile.py
+# which cannot carry a stamp (scripts/release/gen_libds_makefile.py
 # refuses one).
 #
 # Both units are C++ rows, not glob matches, because the top-level `*.cc` glob
@@ -454,13 +486,11 @@ each LibdsRow r
 # CORE-MATH, the correctly rounded transcendentals ([LEXP.3.9.1]) and `**`
 # ([LEXP.7.3a]), from unmodified upstream files committed under
 # vendor/core-math/, the set vendor/source.lock pins. vendor/DIGESTS (the
-# `vendor-digests` check) and scripts/private/tests/pins/test_vendor_source.py
-# hold the committed bytes to the lock.
+# `vendor-digests` check) holds the committed bytes to the lock.
 #
 # The flags are the lock's, written out because a buildfile cannot read a
-# file: `-O2 -std=gnu11 -ffp-contract=off` ([IARC.7.10]).
-# scripts/private/tests/pins/test_vendor_source.py fails if this line and the
-# lock part. What libds adds changes no result: the section flags, -g, -fPIC,
+# file: `-O2 -std=gnu11 -ffp-contract=off` ([IARC.7.10]), and they must match
+# it. What libds adds changes no result: the section flags, -g, -fPIC,
 # the hardening flags and a lane's {r.cflags_extra}. Not -std=c99 or
 # -D_POSIX_C_SOURCE: the 128-bit integer needs gnu11.
 #
@@ -471,8 +501,7 @@ each LibdsRow r
 # unreachable worst-case branch: to the libds-private
 # `ds_cm_unreachable_report` and `ds_cm_unreachable_exit`
 # (core_math_unreachable.c). No member libds.build makes calls printf
-# ([IARC.1.16]); scripts/private/release/printf_check.py holds each shipped
-# archive to it.
+# ([IARC.1.16]).
 #
 # `-U_FORTIFY_SOURCE` comes last, after the hardening. Under FORTIFY, glibc
 # defines `printf` as an always-inline wrapper around `__printf_chk`, so the
@@ -482,31 +511,35 @@ each LibdsRow r
 #
 # Objects are `cm_<fn>.o`, never `<fn>.o`: an archive member is its basename,
 # and a `log.o` beside libds's own objects would replace one.
+#
+# `wide` marks the seven that compute in 128-bit integers, which a row with no
+# 128-bit integer builds from the portable layer (the `u128` param). The other
+# eight compile as C on every row, from vendor/core-math.
 table CoreMath
-  """One CORE-MATH function libds compiles: its directory and file stem under src/binary64/ (`fn`), which is also the stem of the entry point `cr_<fn>`. The functions of [LEXP.3.9.1], and pow ([LEXP.7.3a]). FN_LN is `log`."""
-  fn
-  acos
-  asin
-  atan
-  atan2
-  cos
-  cosh
-  exp
-  log
-  log10
-  log2
-  pow
-  sin
-  sinh
-  tan
-  tanh
+  """One CORE-MATH function libds compiles: its directory and file stem under src/binary64/ (`fn`), which is also the stem of the entry point `cr_<fn>`. The functions of [LEXP.3.9.1], and pow ([LEXP.7.3a]). FN_LN is `log`. `wide` is "yes" for a function that computes in 128-bit integers, which a row builds as its `u128` says."""
+  fn     wide
+  acos   no
+  asin   no
+  atan   no
+  atan2  yes
+  cos    yes
+  cosh   no
+  exp    no
+  log    yes
+  log10  yes
+  log2   no
+  pow    yes
+  sin    yes
+  sinh   no
+  tan    yes
+  tanh   no
 
 # The objects sit at the top of src/libds, where the projected Makefile's
 # recipes run: a directory of their own would exist in no checkout, and Make
 # does not create an output's directory. No source there is named `cm_*.c`,
 # so the top-level glob compiles none of them twice.
 each CoreMath c
-  with LibdsRow r
+  with LibdsRow r where c.wide == "no"
   step {r.id}cm_{c.fn}.o
     cwd     runtime/src/libds
     tool    {r.cc_tool}
@@ -517,17 +550,65 @@ each CoreMath c
   extend {r.id}libds.a
     reads {r.out}/cm_{c.fn}.o
 
-# The local headers each one includes, so editing the pin re-keys its object.
+# The wide seven: the same compile, with the language and the source tree the
+# row's `u128` gives. A `native` row's `u128_lang` is `-std=gnu11` and its
+# `u128_src` vendor/core-math/src/binary64, so its objects are the ones the
+# line above would make; a `none` or `forced` row's compile C++ from
+# vendor/core-math-u128 with its prelude force-included, under the same
+# renames, the same fenv header and the same flags otherwise. The fenv header
+# is force-included first, ahead of the prelude `u128_lang` names: under C++
+# it reads the standard headers with the renames lifted (core_math_fenv.h
+# says why), and the prelude reads them too. A native row has the one
+# force-include, so its order changes nothing.
+each CoreMath c
+  with LibdsRow r where c.wide == "yes"
+  step {r.id}cm_{c.fn}.o
+    cwd     runtime/src/libds
+    tool    {r.cc_tool}
+    require {r.require}
+    run     {r.cc} -include core_math_fenv.h -O2 {r.u128_lang} -ffp-contract=off -ffunction-sections -fdata-sections -g -fPIC -Dcr_{c.fn}=ds_cm_{c.fn} -Dprintf=ds_cm_unreachable_report -Dexit=ds_cm_unreachable_exit {r.harden} {r.harden_cfi} -U_FORTIFY_SOURCE {r.cflags_extra} -c -o {{outputs}} ../../../{r.u128_src}/{c.fn}/{c.fn}.c
+    reads   {r.u128_src}/{c.fn}/{c.fn}.c runtime/src/libds/core_math_fenv.h
+    makes   {r.out}/cm_{c.fn}.o
+  extend {r.id}libds.a
+    reads {r.out}/cm_{c.fn}.o
+
+# The layer's own headers, read by a row that builds it.
+each CoreMath c
+  with LibdsRow r where c.wide == "yes" and r.u128 != "native"
+  extend {r.id}cm_{c.fn}.o
+    reads vendor/core-math-u128/cr_u128_prelude.h vendor/core-math-u128/cr_u128.hpp
+
+# The local headers each one includes, so editing the pin re-keys its object:
+# from the tree the row compiles.
 each LibdsRow r
   extend {r.id}cm_log.o
-    reads vendor/core-math/src/binary64/log/dint.h
+    reads {r.u128_src}/log/dint.h
   extend {r.id}cm_log10.o
-    reads vendor/core-math/src/binary64/log10/dint.h
+    reads {r.u128_src}/log10/dint.h
   extend {r.id}cm_atan2.o
-    reads vendor/core-math/src/binary64/atan2/tint.h
+    reads {r.u128_src}/atan2/tint.h
   extend {r.id}cm_pow.o
-    reads vendor/core-math/src/binary64/pow/pow.h vendor/core-math/src/binary64/pow/dint.h
-          vendor/core-math/src/binary64/pow/qint.h
+    reads {r.u128_src}/pow/pow.h {r.u128_src}/pow/dint.h
+          {r.u128_src}/pow/qint.h
+
+# The row's statement about its 128-bit integer, held to the compiler and to
+# the wide functions' flags (u128_statement.c): compiled with exactly the
+# `u128_lang` they are, so flags that do not match the statement fail here,
+# naming it, before any of the seven is built. In the archive, so no build of
+# it skips the check. In port/, which no glob compiles: compiled any other way
+# it states nothing, and refuses. The rest of the line is the wide compile's,
+# so the archive's hardening and fp-contract checks hold it as they hold every
+# member.
+each LibdsRow r
+  step {r.id}u128_statement.o
+    cwd     runtime/src/libds
+    tool    {r.cc_tool}
+    require {r.require}
+    run     {r.cc} -O2 {r.u128_lang} -ffp-contract=off -ffunction-sections -fdata-sections -g -fPIC -DDS_U128_{r.u128} {r.harden} {r.harden_cfi} {r.cflags_extra} -c -o {{outputs}} port/u128_statement.c
+    reads   runtime/src/libds/port/u128_statement.c
+    makes   {r.out}/u128_statement.o
+  extend {r.id}libds.a
+    reads {r.out}/u128_statement.o
 
 # [IARC.7.14] — libds's own `fma`, on every row: musl's, from the files
 # vendor/source.lock pins under [musl], committed under vendor/musl/ and
@@ -538,9 +619,8 @@ each LibdsRow r
 # calls it.
 #
 # The flags are the lock's [musl] cflags, written out for CoreMath's reason:
-# `-O2 -std=gnu11 -ffp-contract=off -fno-builtin`.
-# scripts/private/tests/pins/test_vendor_source.py fails if this line and the
-# lock part. What libds adds changes no result: the section flags, -g, -fPIC,
+# `-O2 -std=gnu11 -ffp-contract=off -fno-builtin`, and they must match it.
+# What libds adds changes no result: the section flags, -g, -fPIC,
 # the hardening flags, and a lane's {r.cflags_extra}, which on a
 # microcontroller row is the row's target.
 #
@@ -638,10 +718,8 @@ each Obj o
 #    ds_alloc.h includes it through `#include DS_ALLOC_HEADER`, which
 #    gen-header-deps.py cannot follow, so the generated block below never lists
 #    it. Its one value in this tree is alloc-conformance's macro leg's,
-#    ds_probe_macros.h (scripts/private/gate/gate.py), which includes
-#    alloc_probe.h. scripts/private/tests/pins/test_libds_alloc_header.py holds
-#    the pair to gate.py's value. A build that names another header declares it
-#    here.
+#    ds_probe_macros.h, which includes alloc_probe.h. A build that names
+#    another header declares it here.
 each Obj o when alloc_header
   with LibdsRow r where o.seam == "" or o.seam == r.re2
   extend {r.id}{o.obj}
@@ -686,6 +764,11 @@ each Libm l
   with LibdsRow r
   with LibdsRowInput i where i.row == r.id
   extend {r.id}libm_{l.fn}.o
+    reads {i.path}
+
+each LibdsRow r
+  with LibdsRowInput i where i.row == r.id
+  extend {r.id}u128_statement.o
     reads {i.path}
 
 # ── partial-link each subdir group into one object (ld -r), per row ───────────
@@ -830,6 +913,8 @@ each LibdsRow r
           runtime/src/libds/telemetry.h runtime/src/libds/wm.h
   extend {r.id}copyright.o
     reads runtime/include/libds.h
+  extend {r.id}core_math_pow.o
+    reads runtime/src/libds/core_math.h
   extend {r.id}core_math_unreachable.o
     reads runtime/src/libds/core_math.h
   extend {r.id}dispatcher.o
@@ -1582,6 +1667,7 @@ table ImplTest
   test_rete4_alloc            "-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc"  no  no
   test_recorder_defer_oom     "-Wl,--wrap=realloc"  no  no
   test_ndbg_5_1_justifiers_oom "-Wl,--wrap=realloc,--wrap=strdup,--wrap=free"  no  no
+  test_nlfc_8_1_clone_ids_oom "-Wl,--wrap=strdup"  no  no
   test_rete4_wcet             ""    yes  no
   test_rete5_lazy_rt          ""    yes  no
   test_rete7_index_presz      ""    yes  no
@@ -1614,6 +1700,7 @@ table ImplTest
   # these tests ask which bits.
   test_ulp_envelope           ""    no   no
   test_ulp_pow                ""    no   no
+  test_iarc_7_16_pow_settled  ""    no   no
   test_pbf_reader             ""    yes  no
   test_pbf_writer             ""    yes  no
   test_rete_presz             ""    yes  no
@@ -1662,6 +1749,7 @@ table ImplTest
   test_series_builtin_registered ""  yes  no
   test_series_backend_internal ""    yes  no
   test_series_no_backing      ""    yes  no
+  test_series_ring_int_extremes ""  yes  no
   test_series_read_held_sample "-Wl,--wrap=clock_gettime"  yes  no
   test_slot_ownership         ""    yes  no
   test_slot_type_mapping      ""    yes  no

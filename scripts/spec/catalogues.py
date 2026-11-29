@@ -613,7 +613,7 @@ def _left_out(live: tuple[str, ...] = (), deferred: tuple[str, ...] = (),
     return len(rows), dropped, unnamed
 
 
-_UNITS_HEAD = "unit dimension length storage float64 base meter\nunit meter: length\n"
+_UNITS_HEAD = "unit dimension length storage Float base meter\nunit meter: length\n"
 
 
 def _units_with(*lines: str) -> Rows:
@@ -630,9 +630,9 @@ def _every_unit_form() -> Rows:
         "    to_base:   2.0 ** ((x - 40.0) / 10.0)",
         "",
         "    from_base: 10.0 * log2(x) + 40.0  # a comment",
-        "unit scalar angle storage float64",
+        "unit scalar angle storage Float",
         "unit radian: angle",
-        'unit scalar dB storage float64 label "generic decibel"',
+        'unit scalar dB storage Float label "generic decibel"',
         "unit formula f inverting implicit:",
         "    a(x: meter): meter = x",
         "unit scalar: length",
@@ -747,7 +747,7 @@ NEGATIVE: list[tuple[str, Callable[[], object]]] = [
     ("a to_base after a tier-1 unit",
      lambda: _units_with("unit foot: length = x", "    to_base: x")),
     ("an alias list with a hole", lambda: _units_with("unit foot: length alias f,")),
-    ("a form word with no name", lambda: _units_with("unit scalar storage float64")),
+    ("a form word with no name", lambda: _units_with("unit scalar storage Float")),
     ("a dimension with no storage", lambda: _units_with("unit dimension area base m")),
     ("a formula with no body's colon", lambda: _units_with("unit formula f")),
     ("an fx_pair outside units.currency", lambda: _units_with("unit fx_pair A_to_B: a to b")),

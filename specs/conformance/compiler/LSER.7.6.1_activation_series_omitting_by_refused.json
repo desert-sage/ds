@@ -1,0 +1,11 @@
+{
+    "id": "LSER.7.6.1_activation_series_omitting_by_refused",
+    "category": "compiler",
+    "scenario": "[LSER.7.6.1]: a `scope activation` schema carries no identity markers ([LFAC.1.7.6]), so an omitted `by:` has no default and is refused with `DS_VALIDATE_SERIES_NO_IDENTITY_SLOT`. A `mean sliding 10_min` over an `activation` schema with no `by:` is refused at the declaration. PATH PINNED: `dsc.series.lser_7_6_1_identity`'s `al_activation` arm. A compiler that leaves the arm silent compiles this as one global series.",
+    "rules_ds": "use default\n\nschema Job scope activation:\n    site: String\n    load: Float\n\nseries Job.load:\n    mean sliding 10_min\n\nrule r:\n    Job j where j.mean > 5.0\n->\n    log info \"high mean\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_SERIES_NO_IDENTITY_SLOT",
+        "expected_line": 7
+    }
+}

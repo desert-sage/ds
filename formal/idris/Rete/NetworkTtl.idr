@@ -14,7 +14,11 @@
 ||| deadline, earliest first, and facts that share a deadline by when each
 ||| entered working memory (`ldtl_6_1__order`); then the cascade. Advance, a
 ||| data event, a pump, a boundary and a canonical replay with ticks are
-||| Rete/TtlSweep.idr's, on the network.
+||| Rete/TtlSweep.idr's, on the network, and the sweep is where that module
+||| has it: at a pump's entry, before anything fires (RARC.5.6.3). An input
+||| -- a tick or a data event -- retracts nothing, so an expired fact stays
+||| in working memory and in the network's memories until the next pump,
+||| and an event applied meanwhile joins against it (RARC.7.15).
 |||
 ||| WHAT IS PROVED.
 |||
@@ -37,15 +41,20 @@
 |||     deadline table is well-formed on the network's working memory and
 |||     every live fact's deadline is after the clock
 |||     (`iret_22_6__network_deadlines`, [IRET.22.6]).
-|||   * A TICK THAT EXPIRES NOTHING MOVES ONLY THE CLOCK, on both sides
-|||     (`ldet_5_8__quiet_tick_net`): no fact, token, `fired` flag or row
-|||     changes, so no activation re-fires on it -- [LDET.5.8]'s "cycling
-|||     the tick is not a change to the LHS", for the tick-free tests the
-|||     model has.
+|||   * THE PUMP AGREES (`rlow_4_2_1__pump_ttl_agree`):
+|||     `rarc_5_6_6__pump_ttl_net`, the sweep and then the run as RARC.5.6.3
+|||     orders a pump, against Rete/TtlSweep.idr's `rarc_5_6_6__pump_ttl`,
+|||     from agreeing states and under any fuel. The boundary and the replay
+|||     above are an input and then this pump.
+|||   * A TICK THAT EXPIRES NOTHING MOVES ONLY THE CLOCK, the sweep of the
+|||     pump after it included (`ldet_5_8__quiet_tick_net`): no fact, token,
+|||     `fired` flag or row changes, so no activation re-fires on it --
+|||     [LDET.5.8]'s "cycling the tick is not a change to the LHS", for the
+|||     tick-free tests the model has.
 |||
 ||| NOT HERE. `__ClockTick__` [IRET.19.5] as a fact: [LDET.5.8]
 ||| forbids a synthesised tick from being a working-memory fact, so the
-||| model has none, and a tick is the clock advance and the sweep alone.
+||| model has none, and a tick is the clock advance alone.
 ||| Time-dependent tests (`now()`, `within`): the tests of THIS engine are
 ||| predicates of facts, which is why `ldet_5_8__quiet_tick_net` is
 ||| `partial`. Rete/NetworkTick.idr carries a test that reads the clock
@@ -315,27 +324,38 @@ rarc_5_6_4__apply_ttl_net pg ttl (Assert k key pay) (MkClockedNet (MkTmsNet eng 
 rarc_5_6_4__apply_ttl_net pg ttl (Retract i) (MkClockedNet s dl c) = MkClockedNet (rarc_5_6_4__apply_tms_net pg (Retract i) s) dl c
 
 --@spec [RARC.5.6.3]
-||| The loop's steps before firing on the network, in Rete/TtlSweep.idr's
-||| order: a tick advances and sweeps, a data event is swept for and
-||| applied. The clause sweeps at the pump's entry instead (Rete/TtlSweep.idr's
-||| header); the agreement with FireLoop below is between
-||| two models that place it alike.
+--@spec [RARC.7.15]
+||| AN INPUT, CONSUMED, on the network, as Rete/TtlSweep.idr's
+||| `rarc_5_6_3__prepare`: a tick moves the clock to its sample, a data
+||| event is applied, and neither retracts an expired fact. A fact whose
+||| deadline has passed stays in working memory, and in every memory of the
+||| network it reached, until the next pump (`rarc_5_6_6__pump_ttl_net`).
 public export
 rarc_5_6_3__prepare_net : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Rarc_5_6_2__input -> Iret_19_3__clocked_net -> Iret_19_3__clocked_net
-rarc_5_6_3__prepare_net pg ttl (Tick t) cs = rarc_5_6_3__sweep_net pg (rarc_5_6_3__advance_net t cs)
-rarc_5_6_3__prepare_net pg ttl (Data ev) cs = rarc_5_6_4__apply_ttl_net pg ttl ev (rarc_5_6_3__sweep_net pg cs)
+rarc_5_6_3__prepare_net pg ttl (Tick t) cs = rarc_5_6_3__advance_net t cs
+rarc_5_6_3__prepare_net pg ttl (Data ev) cs = rarc_5_6_4__apply_ttl_net pg ttl ev cs
+
+--@spec [RARC.5.6.6]
+--@spec [RARC.5.6.3]
+--@spec [RARC.7.15]
+||| ONE PUMP ON THE NETWORK, AS THE CLAUSES ORDER IT, Rete/TtlSweep.idr's
+||| `rarc_5_6_6__pump_ttl` here: the sweep at its entry and before anything
+||| fires, then the firing loop.
+public export
+rarc_5_6_6__pump_ttl_net : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Nat -> Iret_19_3__clocked_net -> (Iret_19_3__clocked_net, Iret_11_4__halt, Nat)
+rarc_5_6_6__pump_ttl_net pg ttl fuel cs = iret_11_4__run_ttl_net pg ttl fuel (rarc_5_6_3__sweep_net pg cs)
 
 --@spec [LFST.9.2.1]
 public export
 lfst_9_2_1__boundary_ttl_net : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Nat -> Rarc_5_6_2__input -> Iret_19_3__clocked_net -> Iret_19_3__clocked_net
-lfst_9_2_1__boundary_ttl_net pg ttl fuel inp cs = fst (iret_11_4__run_ttl_net pg ttl fuel (rarc_5_6_3__prepare_net pg ttl inp cs))
+lfst_9_2_1__boundary_ttl_net pg ttl fuel inp cs = fst (rarc_5_6_6__pump_ttl_net pg ttl fuel (rarc_5_6_3__prepare_net pg ttl inp cs))
 
 --@spec [LFST.9.2.1]
 ||| A canonical replay with ticks on the network.
 public export
 data Lfst_9_2_1__canonical_ttl_net : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Iret_19_3__clocked_net -> List Rarc_5_6_2__input -> Iret_19_3__clocked_net -> Type where
   CanonTtlNetNil  : Lfst_9_2_1__canonical_ttl_net pg ttl cs [] cs
-  CanonTtlNetStep : (fuel : Nat) -> fst (snd (iret_11_4__run_ttl_net pg ttl fuel (rarc_5_6_3__prepare_net pg ttl inp cs))) = Quiescent ->
+  CanonTtlNetStep : (fuel : Nat) -> fst (snd (rarc_5_6_6__pump_ttl_net pg ttl fuel (rarc_5_6_3__prepare_net pg ttl inp cs))) = Quiescent ->
                     Lfst_9_2_1__canonical_ttl_net pg ttl (lfst_9_2_1__boundary_ttl_net pg ttl fuel inp cs) inps cs' ->
                     Lfst_9_2_1__canonical_ttl_net pg ttl cs (inp :: inps) cs'
 
@@ -645,8 +665,8 @@ rlow_4_2_1__apply_ttl_agree pg ttl (Retract i) wm net toks rows dl c ag =
 
 --@derives [RLOW.4.2.1]
 --@derives [RARC.5.6.3]
-||| THE LOOP'S STEPS BEFORE FIRING AGREE: a tick advances both clocks
-||| alike and sweeps alike; a data event is swept for and applied alike.
+||| AN INPUT AGREES: a tick moves both clocks alike and touches nothing
+||| else; a data event is applied alike.
 export
 rlow_4_2_1__prepare_agree : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (inp : Rarc_5_6_2__input) ->
                             (wm : Rarc_5_6_4__wm) -> (net : Rarc_5_3_1__network) -> (toks : List (List Iret_11__tok)) -> (rows : Iret_12_4__table) ->
@@ -656,36 +676,54 @@ rlow_4_2_1__prepare_agree : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) 
                               , rarc_5_6_3__prepare pg ttl inp (MkClocked (MkTms (MkState wm toks) rows) dl c) = MkClocked (MkTms (MkState wm' toks') rows') dl' c'
                               , Rlow_4_2_1__agree pg wm' net' toks' ))
 rlow_4_2_1__prepare_agree pg ttl (Tick t) wm net toks rows dl c ag =
-  let (wm' ** net' ** toks' ** rows' ** (sN, sF, ag')) = rlow_4_2_1__sweep_agree pg wm net toks rows dl (rarc_5_6_3__next_clock c t) ag
-  in (wm' ** net' ** toks' ** rows' ** dl ** rarc_5_6_3__next_clock c t ** (sN, sF, ag'))
+  (wm ** net ** toks ** rows ** dl ** rarc_5_6_3__next_clock c t ** (Refl, Refl, ag))
 rlow_4_2_1__prepare_agree pg ttl (Data ev) wm net toks rows dl c ag =
+  let (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** (aN, aF, ag2)) = rlow_4_2_1__apply_ttl_agree pg ttl ev wm net toks rows dl c ag
+  in (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** c ** (aN, aF, ag2))
+
+--@derives [RLOW.4.2.1]
+--@derives [RARC.5.6.6]
+--@derives [RARC.5.6.3]
+||| THE PUMP AGREES: from agreeing states the network's pump and FireLoop's
+||| -- the sweep at the entry, then the run -- end in agreeing states with
+||| one deadline table and one clock, the same halt and the same count of
+||| firings, under any fuel.
+export
+rlow_4_2_1__pump_ttl_agree : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (fuel : Nat) ->
+                             (wm : Rarc_5_6_4__wm) -> (net : Rarc_5_3_1__network) -> (toks : List (List Iret_11__tok)) -> (rows : Iret_12_4__table) ->
+                             (dl : Iret_4_3__deadlines) -> (c : Nat) -> Rlow_4_2_1__agree pg wm net toks ->
+                             (wm' ** net' ** toks' ** rows' ** dl' ** h ** n **
+                               ( rarc_5_6_6__pump_ttl_net pg ttl fuel (MkClockedNet (MkTmsNet (MkEngine wm net) rows) dl c) = (MkClockedNet (MkTmsNet (MkEngine wm' net') rows') dl' c, h, n)
+                               , rarc_5_6_6__pump_ttl pg ttl fuel (MkClocked (MkTms (MkState wm toks) rows) dl c) = (MkClocked (MkTms (MkState wm' toks') rows') dl' c, h, n)
+                               , Rlow_4_2_1__agree pg wm' net' toks' ))
+rlow_4_2_1__pump_ttl_agree pg ttl fuel wm net toks rows dl c ag =
   let (wm1 ** net1 ** toks1 ** rows1 ** (sN, sF, ag1)) = rlow_4_2_1__sweep_agree pg wm net toks rows dl c ag
-  in let (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** (aN, aF, ag2)) = rlow_4_2_1__apply_ttl_agree pg ttl ev wm1 net1 toks1 rows1 dl c ag1
-     in (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** c **
-          ( trans (cong (rarc_5_6_4__apply_ttl_net pg ttl ev) sN) aN
-          , trans (cong (rarc_5_6_4__apply_ttl pg ttl ev) sF) aF
+  in let (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** h ** n ** (rN, rF, ag2)) = rlow_4_2_1__run_ttl_agree pg ttl fuel wm1 net1 toks1 rows1 dl c ag1
+     in (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** h ** n **
+          ( trans (cong (iret_11_4__run_ttl_net pg ttl fuel) sN) rN
+          , trans (cong (iret_11_4__run_ttl pg ttl fuel) sF) rF
           , ag2 ))
 
 --@derives [RLOW.4.2.1]
 --@derives [LFST.9.2.1]
-||| AN INPUT PUMPED agrees: the loop's steps before firing, then the run,
-||| with the same halt and count.
+||| AN INPUT PUMPED agrees: the input, then the pump -- its sweep and its
+||| run -- with the same halt and count.
 export
 rlow_4_2_1__boundary_ttl_agree : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (fuel : Nat) -> (inp : Rarc_5_6_2__input) ->
                                  (wm : Rarc_5_6_4__wm) -> (net : Rarc_5_3_1__network) -> (toks : List (List Iret_11__tok)) -> (rows : Iret_12_4__table) ->
                                  (dl : Iret_4_3__deadlines) -> (c : Nat) -> Rlow_4_2_1__agree pg wm net toks ->
                                  (wm' ** net' ** toks' ** rows' ** dl' ** c' ** h ** n **
-                                   ( iret_11_4__run_ttl_net pg ttl fuel (rarc_5_6_3__prepare_net pg ttl inp (MkClockedNet (MkTmsNet (MkEngine wm net) rows) dl c))
+                                   ( rarc_5_6_6__pump_ttl_net pg ttl fuel (rarc_5_6_3__prepare_net pg ttl inp (MkClockedNet (MkTmsNet (MkEngine wm net) rows) dl c))
                                        = (MkClockedNet (MkTmsNet (MkEngine wm' net') rows') dl' c', h, n)
-                                   , iret_11_4__run_ttl pg ttl fuel (rarc_5_6_3__prepare pg ttl inp (MkClocked (MkTms (MkState wm toks) rows) dl c))
+                                   , rarc_5_6_6__pump_ttl pg ttl fuel (rarc_5_6_3__prepare pg ttl inp (MkClocked (MkTms (MkState wm toks) rows) dl c))
                                        = (MkClocked (MkTms (MkState wm' toks') rows') dl' c', h, n)
                                    , Rlow_4_2_1__agree pg wm' net' toks' ))
 rlow_4_2_1__boundary_ttl_agree pg ttl fuel inp wm net toks rows dl c ag =
   let (wm1 ** net1 ** toks1 ** rows1 ** dl1 ** c1 ** (pN, pF, ag1)) = rlow_4_2_1__prepare_agree pg ttl inp wm net toks rows dl c ag
-  in let (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** h ** n ** (rN, rF, ag2)) = rlow_4_2_1__run_ttl_agree pg ttl fuel wm1 net1 toks1 rows1 dl1 c1 ag1
+  in let (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** h ** n ** (rN, rF, ag2)) = rlow_4_2_1__pump_ttl_agree pg ttl fuel wm1 net1 toks1 rows1 dl1 c1 ag1
      in (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** c1 ** h ** n **
-          ( trans (cong (iret_11_4__run_ttl_net pg ttl fuel) pN) rN
-          , trans (cong (iret_11_4__run_ttl pg ttl fuel) pF) rF
+          ( trans (cong (rarc_5_6_6__pump_ttl_net pg ttl fuel) pN) rN
+          , trans (cong (rarc_5_6_6__pump_ttl pg ttl fuel) pF) rF
           , ag2 ))
 
 --@derives [RLOW.4.2.1]
@@ -787,21 +825,23 @@ iret_12_2__phase_n_net_quiet (S n) pg eng rows h =
 
 --@derives [LDET.5.8]
 --@derives [RARC.5.6.3]
-||| A TICK THAT EXPIRES NOTHING MOVES ONLY THE CLOCK. From a state between
-||| actions (no activation ended and not yet cascaded), when no deadline
-||| is at or before the new clock, the tick's advance and sweep leave the
+||| A TICK THAT EXPIRES NOTHING MOVES ONLY THE CLOCK, the sweep of the pump
+||| after it included. The tick itself is the clock's move and nothing else
+||| (`rarc_5_6_3__prepare_net`, by definition). From a state between actions
+||| (no activation ended and not yet cascaded), when no deadline is at or
+||| before the new clock, the sweep at the next pump's entry leaves the
 ||| network's working memory, its terminals -- tokens and `fired` flags --
 ||| its dependency table and its deadline table as they were: no
-||| activation is created, ended or re-armed by it. Cycling the clock is
-||| not a change to the LHS, [LDET.5.8]'s requirement, for the tests the
-||| model has (predicates of facts).
+||| activation is created, ended or re-armed by the tick or by that sweep.
+||| Cycling the clock is not a change to the LHS, [LDET.5.8]'s requirement,
+||| for the tests the model has (predicates of facts).
 export
 ldet_5_8__quiet_tick_net : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (t : Nat) ->
                            (wm : Rarc_5_6_4__wm) -> (net : Rarc_5_3_1__network) -> (rows : Iret_12_4__table) ->
                            (dl : Iret_4_3__deadlines) -> (c : Nat) ->
                            iret_12_2__ended_net (MkEngine wm net) rows = [] ->
                            iret_19_3__expired (rarc_5_6_3__next_clock c t) dl = [] ->
-                           rarc_5_6_3__prepare_net pg ttl (Tick t) (MkClockedNet (MkTmsNet (MkEngine wm net) rows) dl c)
+                           rarc_5_6_3__sweep_net pg (rarc_5_6_3__prepare_net pg ttl (Tick t) (MkClockedNet (MkTmsNet (MkEngine wm net) rows) dl c))
                              = MkClockedNet (MkTmsNet (MkEngine wm net) rows) dl (rarc_5_6_3__next_clock c t)
 ldet_5_8__quiet_tick_net pg ttl t wm net rows dl c noEnd noExp =
   rewrite noExp in

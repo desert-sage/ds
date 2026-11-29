@@ -15,6 +15,10 @@
 %
 % A pole is ±inf and an argument outside the domain NaN, CORE-MATH's own answers
 % ([LEXP.3.9.3]).
+%
+% `pow` calls libds's `ds_pow`, as libds's `**` does, never CORE-MATH's entry
+% point: `ds_pow` settles an exponent CORE-MATH's analysis leaves out
+% ([IARC.7.16]).
 %-----------------------------------------------------------------------------%
 
 :- module ds.core_math.
@@ -102,7 +106,7 @@
     "DS_CM_RN(ds_cm_tanh(X), R);").
 :- pragma foreign_proc("C", pow(X::in, Y::in) = (R::out),
     [will_not_call_mercury, promise_pure, thread_safe],
-    "DS_CM_RN(ds_cm_pow(X, Y), R);").
+    "DS_CM_RN(ds_pow(X, Y), R);").
 :- pragma foreign_proc("C", fma(X::in, Y::in, Z::in) = (R::out),
     [will_not_call_mercury, promise_pure, thread_safe],
     "DS_CM_RN(ds_libm_fma(X, Y, Z), R);").

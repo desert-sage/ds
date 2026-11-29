@@ -593,7 +593,7 @@ the import as ambiguous, naming both ([LIMP.3.1.3]). So a file's own copy
 shadows nothing: remove one copy, or keep the two apart.
 
 **`dsc compile` differs:** it searches its `-L` directories only
-([RCLI.1.4]), then its standard library. So a program beside its library
+([RCLI.1.2]), then its standard library. So a program beside its library
 needs `-L <its directory>` under `dsc`, and nothing under dsdb's tools.
 
 Why dsdb adds the directory:

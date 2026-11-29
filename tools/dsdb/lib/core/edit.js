@@ -214,6 +214,11 @@ export class Edit {
         try {
             dsc = await compileFiles(this.#staged(text), this.#entry());
         } catch (err) {
+            // dsc stopped before it finished ([RCLI.3.1]'s exit 3): no verdict
+            // on the program, so no line of it to point at.
+            if (err instanceof Error && err.name === "InternalCompilerError")
+                return [error(`the program with ${what} was not compiled; nothing changed`),
+                        ...err.message.split("\n").map(error)];
             if (!(err instanceof Error && err.name === "CompileRefused")) throw err;
             return [error(`the program with ${what} does not compile; nothing changed`),
                     ...err.message.split("\n").map(error),

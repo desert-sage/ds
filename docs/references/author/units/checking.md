@@ -83,11 +83,11 @@ A same-dimension value written to it converts to the base unit. A dimension name
 
 A unit-typed slot is stored in its dimension's base unit, whichever unit it declares.
 
-`temp: fahrenheit` stores kelvin as `float64`, and `duration: millisecond` stores nanoseconds as `int64`. A `float64` value that lands in `int64` storage, a `unit formula` result included, casts by `roundTiesToEven`.
+`temp: fahrenheit` stores kelvin, a `Float`, and `duration: millisecond` stores nanoseconds, an `Int`. A `Float` value that lands in a slot whose dimension declares `storage Int`, a `unit formula` result included, casts as `round` does, by `roundTiesToEven`. A value that is not finite, or whose rounding lies outside `Int`, raises as `round` does, and nothing is stored. On the `time` dimension a negative result is `0`.
 
 What a host asserts into a slot typed by a unit or a dimension, and reads from it, is the slot's stored number ([Asserting](inv:integrator:std:doc#facts/asserting), [Schemas](inv:integrator:std:doc#facts/schemas)). An author whose host holds a number in another unit may instead declare the slot `Float` and assert the unit in the rule with [`::<unit>`](#assertion-and-strip).
 
-*(Spec: [LUNI.7.2], [LUNI.17.5], [LUNI.7.6], [LUNI.8.5])*
+*(Spec: [LUNI.7.2], [LUNI.7.6], [LUNI.8.5])*
 
 ### Aliases in slots
 
@@ -200,7 +200,7 @@ math.sqrt(r.level::meter)
 
 The assertion applies the unit's conversion: the result is the value the number names, held in the base unit. `35.0::celsius` is 35 `celsius`, and `5::second` is 5 seconds. The strip is an identity at runtime, and yields the stored base-unit number, of a unit-typed and a [dimension-typed](#dimension-typed-slots) value alike. A strip and an assertion into the base unit are inverses. A strip followed by an assertion into any other unit reads the base-unit number as a number in that unit.
 
-Both are total. The number is `Float` for a `float64` dimension and `Int` for an `int64` or `int32` one. Any other source is an [undefined pair](../values/conversions.md#refused-conversions). Assigning a number to a unit-typed slot without the assertion is a compile error.
+Both are total. The number is of the kind the unit's dimension stores, `Float` or `Int`. Any other source is an [undefined pair](../values/conversions.md#refused-conversions). A bare number written into a unit-typed slot without the assertion is refused with `DS_VALIDATE_DIM_MISMATCH`.
 
 ```ds expression
 r.level::kelvin
@@ -221,7 +221,7 @@ The cast contributes the dimension and not the scale, so `r.a::celsius + r.b::ke
 
 A unit-typed slot read and a `::<unit>` cast report two independent facets: the storage's leaf kind and the unit's dimension.
 
-The leaf kind is `Float` for `float64` and `Int` for `int64` or `int32`, and drives the numeric and [bitwise](../values/numbers.md#bitwise-operators) operand checks. A quantity in an `int64` dimension is an `Int` with a dimension, and its arithmetic is `Int` arithmetic. A value of the `time` dimension is a [`Duration`](../time/types.md#duration). The dimension drives the checks on this page.
+The leaf kind is `Float` for `storage Float` and `Int` for `storage Int`, and drives the numeric and [bitwise](../values/numbers.md#bitwise-operators) operand checks. A quantity in an `Int`-stored dimension, such as `data` or a currency, is an `Int` with a dimension, and its arithmetic is `Int` arithmetic. A value of the `time` dimension is a [`Duration`](../time/types.md#duration). The dimension drives the checks on this page.
 
 *(Spec: [LUNI.8.7.3])*
 

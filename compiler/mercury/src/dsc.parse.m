@@ -70,9 +70,13 @@
     ;       pe_action_block(string)
             % An indented block under a head that takes none ([LGRA.10.8]).
 
-    ;       pe_test_match_both(string).
+    ;       pe_test_match_both(string)
             % `emitted S a: 1 t where t.b > 0` ([LGRA.21.1]). The string is the
             % head's keyword.
+
+    ;       pe_misspelt_action(string, string).
+            % A rule body's line that begins with a name one slip from an
+            % action keyword ([LGRA.10.1]): the name written, and the keyword.
 
     %@helper
 :- type parse_result
@@ -100,12 +104,15 @@
 %-----------------------------------------------------------------------------%
 :- implementation.
 
+:- import_module dsc.diag.
+
 :- import_module assoc_list.
 :- import_module bool.
 :- import_module int.
 :- import_module int64.
 :- import_module maybe.
 :- import_module pair.
+:- import_module solutions.
 
 %-----------------------------------------------------------------------------%
 % Primitives
@@ -693,7 +700,19 @@ ltsl_8_2_assertion(Toks, Result) :-
         Never = no,
         T2 = Toks
     ),
-    ltsl_8_2_head(T2, HeadRes),
+    ( if
+        % [LTSL.8.3]: a `wm` head observes a state at the end of the run and
+        % carries no polarity, so `never` before one is refused, as `exactly`
+        % after one is: as no assertion this grammar reads.
+        Never = yes,
+        take_kw("wm", T2, _)
+    then
+        HeadRes = tp_error(pe_expected("a head that observes occurrences "
+            ++ "after `never`; a `wm` head observes the end state and takes no "
+            ++ "polarity ([LTSL.8.3])", peek(T2)), peek_pos(T2, P))
+    else
+        ltsl_8_2_head(T2, HeadRes)
+    ),
     (
         HeadRes = tp_error(Err, EP),
         Result = tp_error(Err, EP)
@@ -2142,7 +2161,10 @@ lgra_6_1_parse_rule(Toks, Result) :-
     Pos = peek_pos(Toks, pos(1, 0)),
     ( if take_kw("rule", Toks, T1), take_name(T1, Name, T2) then
         lgra_6_1_take_modifiers(T2, [], Mods, T3),
-        ( if
+        ( if list.find_first_map(lgra_6_1_bad_cooldown, Mods, {Bad, BadPos})
+        then
+            Result = td_error(Bad, BadPos)
+        else if
             take_tok(colon, T3, T4),
             take_tok(newline, T4, T5),
             take_tok(indent, T5, T6)
@@ -2179,11 +2201,26 @@ lgra_6_1_parse_rule(Toks, Result) :-
                                 Mods, Doc, Lhs, Rhs, Pos)), Rest)
                         )
                     )
+                else if
+                    take_tok(dedent, T8, T9),
+                    T9 = [Arrow | _],
+                    Arrow ^ tk_tok = arrow
+                then
+                    % The `->` is there and no indented action follows it.
+                    Result = td_error(pe_empty_rhs(Name ^ id_name),
+                        Arrow ^ tk_pos)
                 else
                     Result = td_error(pe_expected("`->` and an indented rule "
                         ++ "body", peek(T8)), peek_pos(T8, Pos))
                 )
             )
+        else if
+            T3 = [Colon | T4],
+            Colon ^ tk_tok = colon,
+            ( T4 = [] ; T4 = [Next | _], Next ^ tk_tok = newline )
+        then
+            % The `:` is there and no indented pattern block follows it.
+            Result = td_error(pe_empty_lhs(Name ^ id_name), Colon ^ tk_pos)
         else
             Result = td_error(pe_expected("`:` and an indented pattern block",
                 peek(T3)), peek_pos(T3, Pos))
@@ -2225,6 +2262,33 @@ lgra_6_1_take_modifiers(Toks, Acc, Mods, Rest) :-
     else
         Mods = reverse(Acc),
         Rest = Toks
+    ).
+
+    % A `cooldown` takes a `time_expr` ([LGRA.6.1], [LGRA.2.8.1]), so a span of
+    % another shape does not parse ([RCLI.5.4]). A leading `-` is admitted, and
+    % the validator refuses the negative duration with its own code
+    % ([LCDB.5.5]).
+    %
+    %@spec [LGRA.6.1]
+    %@spec [LGRA.2.8.1]
+:- pred lgra_6_1_bad_cooldown(lgra_6_1_rule_modifier::in,
+                              {parse_error, pos}::out) is semidet.
+
+lgra_6_1_bad_cooldown(Mod, {Err, Pos}) :-
+    Mod = rm_cooldown(Span, _),
+    Span = [First | _],
+    not lgra_6_1_cooldown_shape(Span),
+    Err = time_expr_error("cooldown", Span),
+    Pos = First ^ tk_pos.
+
+    %@spec [LGRA.6.1]
+:- pred lgra_6_1_cooldown_shape(list(positioned)::in) is semidet.
+
+lgra_6_1_cooldown_shape(Span) :-
+    ( lgra_2_8_1_time_expr(Span)
+    ; Span = [Sign | Rest],
+      Sign ^ tk_tok = minus,
+      lgra_2_8_1_time_expr(Rest)
     ).
 
     % A binding named `none` makes `none.x` a path: the `.` tells them apart.
@@ -2334,6 +2398,17 @@ ltac_2_1_parse_rhs(Toks, Result) :-
                 else if T3 = [] then
                     Result = rhs_ok(lgra_6_1_rule_rhs(Lets, Actions, Afters),
                         [])
+                else if
+                    peek(T3) = name(Found),
+                    % The lambda names the `out` mode, which a bare predicate
+                    % name does not select.
+                    solutions.solutions(
+                        ( pred(K::out) is multi :- lgra_10_1_action_keyword(K) ),
+                        Keywords),
+                    near_miss(Found, Keywords) = yes(Slip)
+                then
+                    Result = rhs_error(pe_misspelt_action(Found, Slip),
+                        peek_pos(T3, pos(1, 0)))
                 else
                     Result = rhs_error(pe_expected("an action, an `after` "
                         ++ "clause, or the end of the rule", peek(T3)),
@@ -2574,8 +2649,12 @@ parse_actions(Toks, Acc, Result) :-
         Result = acts_ok(reverse(Acc), Toks)
     ).
 
+    % `out` enumerates the keywords, for a slip's "did you mean".
+    %
     %@spec [LGRA.10.1]
-:- pred lgra_10_1_action_keyword(string::in) is semidet.
+:- pred lgra_10_1_action_keyword(string).
+:- mode lgra_10_1_action_keyword(in) is semidet.
+:- mode lgra_10_1_action_keyword(out) is multi.
 
 lgra_10_1_action_keyword("log").
 lgra_10_1_action_keyword("call").
@@ -2583,7 +2662,6 @@ lgra_10_1_action_keyword("emit").
 lgra_10_1_action_keyword("publish").
 lgra_10_1_action_keyword("cache").
 lgra_10_1_action_keyword("cache_delete").
-lgra_10_1_action_keyword("record_event").
 lgra_10_1_action_keyword("withdraw").
 
     %@helper
@@ -2700,9 +2778,7 @@ lcco_2_1_action_block(Head, Toks, Pos, Result) :-
         Head = ah_call(_),
         lcco_2_1_call_block(Toks, [], [], no, Result)
     ;
-        % `record_event` parses, block and all, for `dsc.validate`'s refusal.
-        ( Head = ah_emit(_) ; Head = ah_publish(_)
-        ; Head = ah_record_event(_) ),
+        ( Head = ah_emit(_) ; Head = ah_publish(_) ),
         parse_kwarg_lines(Toks, [], KwRes),
         (
             KwRes = kwlines_error(Err, EP),
@@ -2996,8 +3072,6 @@ lgra_10_1_parse_head(Toks, Result) :-
         head_with_type_ref(T1, Pos, (func(R) = ah_emit(R)), Result)
     else if take_kw("publish", Toks, T1) then
         head_with_type_ref(T1, Pos, (func(R) = ah_publish(R)), Result)
-    else if take_kw("record_event", Toks, T1) then
-        head_with_type_ref(T1, Pos, (func(R) = ah_record_event(R)), Result)
     else if take_kw("withdraw", Toks, T1) then
         % The NAME is a binding, not a schema.
         head_with_name(T1, Pos, (func(N) = ah_withdraw(N)), Result)
@@ -4915,6 +4989,9 @@ describe_parse_error(pe_test_match_both(Head)) =
     "`" ++ Head ++ "` matches by slot arguments or by `<binding> where "
         ++ "<predicate>`, never both ([LTSL.8.4]): state the slot condition "
         ++ "inside the predicate".
+describe_parse_error(pe_misspelt_action(Found, Slip)) =
+    "`" ++ Found ++ "` begins no action ([LGRA.10.1]); did you mean `" ++ Slip
+        ++ "`?".
 
     %@helper
 :- func describe_head(lgra_10_1_action_head) = string.
@@ -4925,7 +5002,6 @@ describe_head(ah_emit(_)) = "emit".
 describe_head(ah_publish(_)) = "publish".
 describe_head(ah_cache) = "cache".
 describe_head(ah_cache_delete) = "cache_delete".
-describe_head(ah_record_event(_)) = "record_event".
 describe_head(ah_withdraw(_)) = "withdraw".
 
 %-----------------------------------------------------------------------------%

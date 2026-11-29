@@ -39,11 +39,35 @@ The archive holds `ds-tree-sitter-<version>/`, with `grammar.js`, `tree-sitter.j
 
 *(Source: tools/tree-sitter-ds/tree-sitter.json, tools/tree-sitter-ds/grammar.js, Release: ds-tree-sitter-<version>.tar.gz)*
 
+## `RELEASE_NOTES_<version>.md`
+
+The notes of one release.
+
+The file holds the release's `## <version>` section of the repository's `RELEASE_NOTES.md`, its heading included, under that file's licence lines. It is a row of `SHA256SUMS`.
+
+*(Source: scripts/release/release_notes.py, runtime/docker/release.build, Release: RELEASE_NOTES_<version>.md)*
+
+## `ds-docs-<version>.tar.gz`
+
+The rendered documentation, as a static site.
+
+The archive holds `ds-docs-<version>/`, with a landing page, `index.html`, and one directory per book: `author/`, `integrator/`, `bindings/`, `internals/` and `specs/`. Links between the books are relative, so the site serves from any path.
+
+*(Source: runtime/docker/release.build, scripts/release/site_pack.py, Release: ds-docs-<version>.tar.gz)*
+
+## `ds-src-<version>.tar.gz`
+
+The source bundle.
+
+The archive holds `ds-<version>/`, the public tree: the release commit's files, less the paths `PUBLICATION.toml` leaves out.
+
+*(Source: runtime/docker/release.build, scripts/release/src_bundle.py, PUBLICATION.toml, Release: ds-src-<version>.tar.gz)*
+
 ## `bin/dsc`
 
 **`bin/dsc`, `share/ds/stdlib/`**
 
-`bin/dsc` is the [DS compiler](dsc.md), shipped in a libds tarball. Not every libds tarball carries it: [Header and linking](inv:integrator:std:doc#conventions/linking) names the one that doesn't.
+`bin/dsc` is the [DS compiler](dsc.md), shipped in a libds tarball. Not every libds tarball carries it: [Header and linking](inv:integrator:std:doc#conventions/linking) names those that don't.
 
 The library the compiler ships with sits beside it, as `.ds` files under `share/ds/stdlib/`, where [`dsc` finds it](dsc.md#bundled-library). The tarball's other contents and its link line are [Linking](inv:integrator:std:doc#conventions/linking). The `ds-lang` wheel also installs a `dsc` command, as [`pyds`](inv:bindings:std:doc#index) states.
 

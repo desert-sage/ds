@@ -9,8 +9,8 @@
  * beside it is found unless searchPath says so — compileFile defaults it to
  * the file's directory.
  *
- * Throws CompileRefused on exit 1, and Error when the invocation fails (any
- * other status, or no binary).
+ * Throws CompileRefused on exit 1, InternalCompilerError on exit 3, and Error
+ * when the invocation fails (any other status, or no binary).
  *
  * @param {string} source
  * @param {CompileOptions} [options]
@@ -30,6 +30,7 @@ export function compile(source: string, { file, searchPath }?: CompileOptions): 
  * @returns {Uint8Array}
  */
 export function compileFile(path: string, { searchPath }?: Omit<CompileOptions, "file">): Uint8Array;
-export { CompileRefused };
 import type { CompileOptions } from "./types.js";
 import { CompileRefused } from "./bind.js";
+import { InternalCompilerError } from "./bind.js";
+export { CompileRefused, InternalCompilerError };

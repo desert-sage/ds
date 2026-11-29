@@ -1052,8 +1052,8 @@ static bool js_to_slot(napi_env env, js_engine_t *je, napi_value v,
 }
 
 /* Slots BY NAME, reordered into declaration order — pyds's `assert_` shape.
-   An omitted nullable slot is null ([LNUL.4.1]); an omitted `hydrated_corr`
-   is "" (a live fact); any other omission, and any unknown name, is an error.
+   An omitted nullable slot is null ([LNUL.4.1]); any other omission, whatever
+   the slot is named, and any unknown name, is an error, as in pyds.
    The fact's deadline is its schema's TTL: there is no per-fact override. */
 /* [LSTR.8.5]: a Json slot given as JSON text is judged as text
    -- its limit, its encoding, its parse, all `ds_json_parse`'s -- before
@@ -1158,11 +1158,6 @@ static napi_value f_assert(napi_env env, napi_callback_info info) {
         napi_create_string_utf8(env, d.name, NAPI_AUTO_LENGTH, &key);
         napi_has_own_property(env, obj, key, &has);
         if (!has) {
-            if (strcmp(d.name, "hydrated_corr") == 0) {
-                vals[i].kind = DS_SLOT_STRING;
-                vals[i].v.s = "";
-                continue;
-            }
             if (d.nullable) {
                 vals[i].kind = DS_SLOT_NULL;
                 continue;

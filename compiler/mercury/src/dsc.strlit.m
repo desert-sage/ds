@@ -6,9 +6,10 @@
 % A literal's text arrives raw from the lexer: escapes undecoded, braces
 % undoubled.
 %
-% A `{` starts a site only when a name could start after it, so `"{\"v\":1}"`
-% is literal text: the corpus's reading, over [LGRA.2.9.6.7]'s "any other
-% unescaped `{`". `{len(x)}` is a site, which `validate` refuses.
+% A `{` starts a site when a name could start after it, so `{len(x)}` is a site,
+% which `validate` refuses as no valid path. Every other unescaped brace is a
+% `p_stray`, and no brace is ever literal text but `{{` and `}}`
+% ([LGRA.2.9.6.7]).
 %-----------------------------------------------------------------------------%
 
 :- module dsc.strlit.
@@ -45,14 +46,17 @@
     % its escapes still raw. `p_site` is a site's body between the braces,
     % its `:format` included. `p_empty` is `{}`. `p_unclosed` is a `{` that
     % starts a site and has no `}` after it, with the raw text to the literal's
-    % end.
+    % end. `p_stray` is any other unescaped brace: a `{` before a character no
+    % name starts with, a `{` that ends the literal, or a `}` that closes no
+    % site.
     %
     %@helper
 :- type piece
     --->    p_text(list(char))
     ;       p_site(list(char))
     ;       p_empty
-    ;       p_unclosed(list(char)).
+    ;       p_unclosed(list(char))
+    ;       p_stray(char).
 
     %@spec [LGRA.2.9.6.7]
 :- func lgra_2_9_6_7_pieces(list(char)) = list(piece).
@@ -60,8 +64,17 @@
     %@helper
 :- pred has_site(list(piece)::in) is semidet.
 
+    % What the literal's first brace that forms no valid site
+    % ([LGRA.2.9.6.1]) is, for a diagnostic: a `p_stray`, a `p_empty`, a
+    % `p_unclosed`, or a `p_site` whose path is not `interp_body`. Fails when
+    % every brace is an escape or a valid site's.
+    %
+    %@spec [LGRA.2.9.6.7]
+    %@spec [LGRA.2.9.6.9]
+:- pred lgra_2_9_6_7_no_site(list(piece)::in, string::out) is semidet.
+
     % A literal's value, its `{{` / `}}` collapsed and its escapes decoded.
-    % Fails on a site and on a bad escape.
+    % Fails on a site, on a brace that forms no site, and on a bad escape.
     %
     %@helper
 :- pred literal_value(string::in, string::out) is semidet.
@@ -292,6 +305,8 @@ pieces([C | Cs], Run) = Pieces :-
         else
             Pieces = run(Run) ++ [p_unclosed([C | Cs])]
         )
+    else if ( C = ('{') ; C = ('}') ) then
+        Pieces = run(Run) ++ [p_stray(C) | pieces(Cs, [])]
     else
         Pieces = pieces(Cs, [C | Run])
     ).
@@ -317,8 +332,42 @@ take_to_close([C | Cs], Body, Rest) :-
 has_site(Pieces) :-
     list.find_first_match(is_site, Pieces, _).
 
+lgra_2_9_6_7_no_site(Pieces, What) :-
+    list.find_first_map(no_site_piece, Pieces, What).
+
+    %@helper
+:- pred no_site_piece(piece::in, string::out) is semidet.
+
+no_site_piece(Piece, What) :-
+    (
+        Piece = p_text(_),
+        fail
+    ;
+        Piece = p_site(Body),
+        site_split(Body, Path, _),
+        not lgra_2_9_6_1_path(Path, _),
+        What = "`{" ++ string.from_char_list(Path) ++ "}` is not a valid "
+            ++ "interpolation path ([LGRA.2.9.6.9])"
+    ;
+        Piece = p_empty,
+        What = "an empty `{}` is an interpolation with no path ([LGRA.2.9.6.9])"
+    ;
+        Piece = p_unclosed(_),
+        What = "a `{` begins an interpolation that no `}` closes "
+            ++ "([LGRA.2.9.6.7])"
+    ;
+        Piece = p_stray(C),
+        What = ( if C = ('{') then
+            "a `{` begins no interpolation ([LGRA.2.9.6.7])"
+        else
+            "a `}` closes no interpolation ([LGRA.2.9.6.7])"
+        )
+    ).
+
 literal_value(Text, Value) :-
-    not has_site(lgra_2_9_6_7_pieces(string.to_char_list(Text))),
+    Pieces = lgra_2_9_6_7_pieces(string.to_char_list(Text)),
+    not has_site(Pieces),
+    not lgra_2_9_6_7_no_site(Pieces, _),
     Collapsed = string.replace_all(string.replace_all(Text, "{{", "{"),
         "}}", "}"),
     lgra_2_9_4_decode(string.to_char_list(Collapsed)) = decoded(Chars),

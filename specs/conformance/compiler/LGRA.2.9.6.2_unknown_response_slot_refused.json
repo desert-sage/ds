@@ -1,0 +1,10 @@
+{
+    "id": "LGRA.2.9.6.2_unknown_response_slot_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.2.9.6.2] with [LCRS.5.5]: inside `on response`, `response` is a value-binding of the service's response schema, and an interpolation that reads a slot it does not declare is DS_VALIDATE_UNKNOWN_SLOT, as the same read in an `emit` is (`compiler/LCCO.6.2_on_body_unknown_slot_refused`). Pin: `log info \"{response.missing}\"` under `on response.code == 200`, where `Reply` declares `corr` and `code`. A compiler that checks only the leading name passes the site to lowering, which refuses the rule as DS_VALIDATE_RULE_NOT_LOWERED. PATH PINNED: `dsc.validate.lgra_2_9_6_1_check_site`'s binding arm, through `lgra_2_9_6_2_unknown_slots`, in the continuation's scope.",
+    "rules_ds": "use default\n\nschema Reply scope ttl 1_h:\n    corr: String\n    code: Int\n\nservice svc.get:\n    kwarg n: Int\n    response Reply\n\nschema Job scope explicit:\n    id: Int\n\nrule r:\n    Job j\n->\n    call svc.get n: j.id nocooldown as \"c1\"\n        on response.code == 200:\n            log info \"{response.missing}\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_UNKNOWN_SLOT"
+    }
+}

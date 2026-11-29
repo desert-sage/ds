@@ -709,10 +709,6 @@ class _Unparser:
         self._verb(f"publish {self.type_ref(node.schema)}", node, level,
                    block=True)
 
-    def w_RecordEvent(self, node: n.RecordEvent, level: int) -> None:
-        self._verb(f"record_event {self.type_ref(node.schema)}", node, level,
-                   block=True)
-
     def w_Cache(self, node: n.Cache, level: int) -> None:
         self._verb("cache", node, level, block=False)
 

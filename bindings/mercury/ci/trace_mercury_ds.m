@@ -261,6 +261,16 @@ run_steps([Step | Steps], Run0, Result) :-
 run_step(sc_assert(Name, Assigns), Run0, Result) :-
     S0 = Run0 ^ run_session,
     ( if search_schema(S0, Name, Read) then
+        ( if
+            Read = ok(Schema0),
+            missing_slot(S0, Schema0, Assigns, Missing)
+        then
+            % AN OMITTED SLOT THAT IS NOT NULLABLE, so nothing to assert: pyds
+            % refuses the call ("missing kwarg for slot"), whatever the slot is
+            % named, and trace_libds.py prints the same line.
+            % Not a breach, so not `engine_error`.
+            Result = ok(add_line(["missing_slot", Name, Missing], Run0))
+        else
         (
             Read = ok(Schema),
             Values = slot_values(S0, Schema, Name, Assigns)
@@ -297,6 +307,7 @@ run_step(sc_assert(Name, Assigns), Run0, Result) :-
                 Run = refused("assert " ++ Name, Error, Breach, Run1)
             ),
             Result = ok(Run)
+        )
         )
     else
         % NO SUCH SCHEMA, so nothing to assert: one whose registration was
@@ -618,12 +629,38 @@ status_text(Error) = string.int_to_string(status_number(Status)) :-
 % An assert's values
 %---------------------------------------------------------------------------%
 
+    % The first slot, in declaration order, that is not nullable and that the
+    % step does not give: pyds refuses an assert that omits one, as a
+    % TypeError ("missing kwarg for slot"), and trace_libds.py traces it.
+    %
+:- pred missing_slot(session::in, schema::in,
+    assoc_list(string, scenario_value)::in, string::out) is semidet.
+
+missing_slot(S, Schema, Assigns, Slot) :-
+    slot_names(S, Schema) = ok(Names),
+    first_missing(Assigns, Names, slot_commons(Schema), Slot).
+
+:- pred first_missing(assoc_list(string, scenario_value)::in, list(string)::in,
+    list(slot_common)::in, string::out) is semidet.
+
+first_missing(Assigns, Names, Commons, Slot) :-
+    Names = [Name | MoreNames],
+    Commons = [Common | MoreCommons],
+    ( if
+        Common ^ sc_nullable = non_null,
+        not assoc_list.search(Assigns, Name, _)
+    then
+        Slot = Name
+    else
+        first_missing(Assigns, MoreNames, MoreCommons, Slot)
+    ).
+
     % An assert's values in slot order, built as pyds builds them from its
     % keyword arguments: the value given for each slot, the last where a
-    % name is given twice; `""` for an omitted `hydrated_corr`; `null` for
-    % any other omitted slot that is nullable. A value that names no slot,
-    % or an omitted slot that is not nullable, is a TypeError in pyds, which
-    % stops trace_libds.py.
+    % name is given twice; `null` for an omitted slot that is nullable. A
+    % value that names no slot is a TypeError in pyds, which stops
+    % trace_libds.py; an omitted slot that is not nullable is `missing_slot`'s,
+    % which `run_step` asks first.
     %
 :- func slot_values(session, schema, string,
     assoc_list(string, scenario_value)) = maybe_error(list(storable), string).
@@ -692,8 +729,6 @@ slots_differ(Name) =
 slot_value(S, Name, Assigns, Slot, Common) = Result :-
     ( if assoc_list.search(Assigns, Slot, Value) then
         Result = storable_of(S, Value)
-    else if Slot = "hydrated_corr" then
-        Result = ok(text(""))
     else if Common ^ sc_nullable = nullable then
         Result = ok(null)
     else

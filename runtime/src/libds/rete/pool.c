@@ -10,12 +10,36 @@
 #include "ds_alloc.h"
 #include "rete/pool.h"
 
+/* The alignment every pooled object starts at: that of the widest scalar a
+   pooled object holds, an int64_t, a double or a pointer. The block itself is
+   aligned to max_align_t ([IALC.7.1]); object i is at i * obj_size from it, so
+   obj_size is rounded up to this, or every second object of an odd stride is
+   misaligned. A token is its header and k fact pointers: 4 mod 8 bytes on a
+   32-bit target when k is odd, where an int64_t is 8-aligned and ARMv6 traps a
+   misaligned LDRD or VLDR. Spelled with offsetof because libds is C99, which
+   has neither _Alignof nor max_align_t. */
+typedef union {
+    int64_t i;
+    double  d;
+    void   *p;
+} pool_widest_t;
+
+struct pool_align_probe {
+    char          c;
+    pool_widest_t w;
+};
+
+#define POOL_ALIGN offsetof(struct pool_align_probe, w)
+
 ds_result_t ds_rete_pool_init(ds_rete_pool_t *pool,
                                size_t          obj_size,
                                uint32_t        cap)
 {
     if (!pool || obj_size == 0 || cap == 0)
         return DS_ERR_R(DS_ERR_INVAL, "pool_init: bad args");
+    if (obj_size > SIZE_MAX - (POOL_ALIGN - 1))
+        return DS_ERR_R(DS_ERR_INVAL, "pool_init: object size overflows");
+    obj_size = (obj_size + POOL_ALIGN - 1) / POOL_ALIGN * POOL_ALIGN;
 
     pool->base = DS_CALLOC(cap, obj_size);
     if (!pool->base)

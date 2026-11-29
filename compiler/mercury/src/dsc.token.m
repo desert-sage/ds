@@ -52,6 +52,17 @@
                 dr_name :: string
             ).
 
+    % What a whole-library import's member is filed under ([LIMP.4.3]): the
+    % qualifier the import binds, dotted as written (`units.si`), and the
+    % member's `NAME`. An author writes it `binding.NAME`.
+    %
+    %@helper
+:- type qualified_member
+    --->    qualified_member(
+                qm_binding :: string,
+                qm_name    :: string
+            ).
+
 %-----------------------------------------------------------------------------%
 % Tokens
 %-----------------------------------------------------------------------------%

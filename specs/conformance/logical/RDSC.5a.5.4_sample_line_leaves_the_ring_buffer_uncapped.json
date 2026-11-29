@@ -1,0 +1,23 @@
+{
+    "id": "RDSC.5a.5.4_sample_line_leaves_the_ring_buffer_uncapped",
+    "category": "logical",
+    "scenario": "[RDSC.5a.5.4]: a SeriesBackendRingBuffer's `max_samples` carries the series' `capacity`, and `0` means the series declares none, so the window is the only bound. A `sample <n>` line's `n` is the reservoir's alone ([LSMP.5.1]). One block with no `capacity` declares `p50 sample 2` and `mean sliding 1_h`; the rule reads only `mean`. Readings 10, 20, 30, 40, one per pump inside the hour, each read pre-sample ([LSER.8.6.1]): cold (no log), [10] -> 10.0, [10, 20] -> 15.0, [10, 20, 30] -> 20.0. A compiler that gives the ring buffer the sample line's `n` as its `max_samples` caps it at 2, and the last read is [20, 30] -> 25.0. PATH PINNED: `dsc.rete.backend`'s `max_samples` for a backing other than SeriesBackendReservoir and SeriesBackendWelfordEwma, read by libds `series/ring_buffer.c`'s trim-to-cap and the Mercury `ds.series` ring.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    dev: String key\n    level: Int mutable\n\nseries Reading.level (by: dev):\n    p50 sample 2\n    mean sliding 1_h\n\nrule r:\n    Reading s where s.mean is not null\n->\n    log info \"mean {s.mean}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 10 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 20 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 30 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 40 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["mean 10.0", "mean 15.0", "mean 20.0"]
+    }
+}

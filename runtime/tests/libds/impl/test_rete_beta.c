@@ -645,6 +645,154 @@ static int test_not_node_record_join_loud_fault(void)
     return rc;
 }
 
+/* A positive join on EQ(VAR(0, val), VAR(RIGHT, val)), so both join-key
+ * indexes are on. Its right alpha is `right`. NULL if it cannot be built. */
+static ds_rete_beta_node_t *eq_join_on_val(ds_rete_alpha_node_t *right)
+{
+    ds_rete_expr_t *lvar = calloc(1, sizeof(*lvar));
+    ds_rete_expr_t *rvar = calloc(1, sizeof(*rvar));
+    ds_rete_expr_t *eq   = calloc(1, sizeof(*eq));
+    if (!lvar || !rvar || !eq) { free(lvar); free(rvar); free(eq); return NULL; }
+    lvar->kind = DS_RETE_EXPR_VAR;
+    lvar->var.pattern_index = 0;
+    lvar->var.slot_index    = 0;
+    rvar->kind = DS_RETE_EXPR_VAR;
+    rvar->var.pattern_index = DS_RETE_VAR_RIGHT_FACT;
+    rvar->var.slot_index    = 0;
+    eq->kind        = DS_RETE_EXPR_BINOP;
+    eq->binop.op    = DS_RETE_BINOP_EQ;
+    eq->binop.left  = lvar;
+    eq->binop.right = rvar;
+
+    ds_rete_join_test_t jt = { .expr = eq };
+    ds_rete_beta_node_t *node = NULL;
+    if (ds_rete_beta_node_create(NULL, right, &jt, 1, false, &node).status != DS_OK) {
+        free(lvar); free(rvar); free(eq);
+        return NULL;
+    }
+    if (!node->lmem_idx_enabled || !node->ralpha_idx_enabled) {
+        ds_rete_beta_node_destroy(node);
+        return NULL;
+    }
+    return node;
+}
+
+/* How many entries the join-key index `map` holds under the Int key `v`. */
+static uint32_t idx_len(oa_t *map, int64_t v)
+{
+    ds_rete_val_t k = ds_rete_val_int(v);
+    oa_list *l = (oa_list *)ds_oa_get(map, &k);
+    return l ? ds_oa_list_len(l) : 0;
+}
+
+/* A token the left join-key index cannot take is refused whole, never kept in
+ * left memory unindexed: where the key is decided the probe is the only path
+ * ([IRET.7.5.1]), so an unindexed token's joins would never be evaluated.
+ * OA_LIST_INLINE tokens on one key fill its list's inline slots, so under
+ * rt_locked the next must grow the heap and cannot. The right alpha is
+ * dispatched nothing, so no join is recorded and the index add is the only
+ * add that can fail. */
+static int test_lmem_idx_add_failure_refuses_token(void)
+{
+    Ctx c = make_ctx();
+    ds_rete_alpha_node_t *empty = NULL;
+    ds_rete_alpha_node_create(0, NULL, 0, &empty);
+    ds_rete_beta_node_t *node = empty ? eq_join_on_val(empty) : NULL;
+    if (!node) {
+        if (empty) ds_rete_alpha_node_destroy(empty);
+        destroy_ctx(&c);
+        return fail("lmem_idx: EQ join node");
+    }
+    node->rt_locked = true;
+
+    int rc = 0;
+    for (int i = 0; i <= OA_LIST_INLINE && rc == 0; i++) {
+        char id[16];
+        snprintf(id, sizeof id, "l%d", i);
+        ds_rete_fact_t *f = assert_fact(&c, 9, id);
+        ds_result_t err;
+        ds_rete_token_t *tok = f ? ds_rete_token_create(NULL, f, 0, NULL, NULL, &err) : NULL;
+        if (!tok) { rc = fail("lmem_idx: token_create"); break; }
+        ds_result_t r = ds_rete_beta_left_activate(node, tok, c.engine);
+        ds_rete_token_free(tok);
+        const ds_status_t want = i < OA_LIST_INLINE ? DS_OK : DS_ERR_RT_UNSAFE;
+        if (r.status != want) {
+            fprintf(stderr, "FAIL: lmem_idx: token %d: want status %d got %d (%s)"
+                    " — a token kept with no index entry\n",
+                    i, want, r.status, r.detail ? r.detail : "(null)");
+            rc = 1;
+        }
+    }
+    if (rc == 0 && (node->left_count != OA_LIST_INLINE ||
+                    oa_len(&node->lmem_map) != OA_LIST_INLINE ||
+                    idx_len(&node->lmem_idx_map, 9) != OA_LIST_INLINE)) {
+        fprintf(stderr, "FAIL: lmem_idx: the refused token left a trace: left_count"
+                " %u, lmem_map %u, index %u, want %u each\n",
+                node->left_count, oa_len(&node->lmem_map),
+                idx_len(&node->lmem_idx_map, 9), (unsigned)OA_LIST_INLINE);
+        rc = 1;
+    }
+
+    ds_rete_beta_node_destroy(node);
+    ds_rete_alpha_node_destroy(empty);
+    destroy_ctx(&c);
+    return rc;
+}
+
+/* A fact the right join-key index cannot take is refused before the node has
+ * touched anything, never left unindexed for a later left probe to miss
+ * ([IRET.7.5.1]). The table is sized first, so the per-key list is what
+ * overflows under rt_locked, as in the test above. */
+static int test_ralpha_idx_add_failure_refuses_fact(void)
+{
+    Ctx c = make_ctx();
+    ds_rete_alpha_node_t *empty = NULL;
+    ds_rete_alpha_node_create(0, NULL, 0, &empty);
+    ds_rete_beta_node_t *node = empty ? eq_join_on_val(empty) : NULL;
+    if (!node) {
+        if (empty) ds_rete_alpha_node_destroy(empty);
+        destroy_ctx(&c);
+        return fail("ralpha_idx: EQ join node");
+    }
+    int rc = expect_ok("ralpha_idx: presz", ds_rete_beta_presz_ralpha(node, 16));
+    node->rt_locked = true;
+
+    ds_rete_fact_t *last = NULL;
+    for (int i = 0; i <= OA_LIST_INLINE && rc == 0; i++) {
+        char id[16];
+        snprintf(id, sizeof id, "r%d", i);
+        ds_rete_fact_t *f = assert_fact(&c, 9, id);
+        if (!f) { rc = fail("ralpha_idx: assert"); break; }
+        last = f;
+        ds_result_t r = ds_rete_beta_right_activate(node, f, c.engine);
+        const ds_status_t want = i < OA_LIST_INLINE ? DS_OK : DS_ERR_RT_UNSAFE;
+        if (r.status != want) {
+            fprintf(stderr, "FAIL: ralpha_idx: fact %d: want status %d got %d (%s)"
+                    " — a fact left with no index entry\n",
+                    i, want, r.status, r.detail ? r.detail : "(null)");
+            rc = 1;
+        }
+    }
+    if (rc == 0) {
+        ds_rete_val_t k = ds_rete_val_int(9);
+        oa_list *l = (oa_list *)ds_oa_get(&node->ralpha_idx_map, &k);
+        bool holds_last = false;
+        for (uint32_t i = 0; l && i < ds_oa_list_len(l); i++)
+            if (ds_oa_list_at(l, i) == last) holds_last = true;
+        if (idx_len(&node->ralpha_idx_map, 9) != OA_LIST_INLINE || holds_last) {
+            fprintf(stderr, "FAIL: ralpha_idx: index holds %u, want %u, and the"
+                    " refused fact %s\n", idx_len(&node->ralpha_idx_map, 9),
+                    (unsigned)OA_LIST_INLINE, holds_last ? "is in it" : "is not");
+            rc = 1;
+        }
+    }
+
+    ds_rete_beta_node_destroy(node);
+    ds_rete_alpha_node_destroy(empty);
+    destroy_ctx(&c);
+    return rc;
+}
+
 /* Retracting a NOT-node blocker clears it from each blocked token's ltok
  * list, so retracting the token afterwards reads no freed fact; the valgrind
  * run flags such a read. */
@@ -713,6 +861,8 @@ int main(void)
     RUN(test_not_block_table_stability);
     RUN(test_not_late_right_fact_after_ridx_alloc);
     RUN(test_not_node_record_join_loud_fault);
+    RUN(test_lmem_idx_add_failure_refuses_token);
+    RUN(test_ralpha_idx_add_failure_refuses_fact);
     RUN(test_not_node_retract_blocker_then_token);
     RUN(test_timetag_monotone);
 #undef RUN

@@ -514,6 +514,10 @@ keep the short names for what the commands do.
 | a hypothesis behind its end | discard its records after point, apply, and recompute forward to where its end was |
 | mid-cascade anywhere | refused, naming the settled points either side |
 
+A change the engine refuses, or one with nothing to do, changes nothing: no
+hypothesis is opened for it, none is rebuilt, and point stays on the timeline
+it was on.
+
 **`emit`** is compiled as the right-hand side of a one-off rule over the
 program's schemas (§7.2), so its slot names and types are checked. It must not
 say `logical`. The fact is an input, like an adapter's. Ambient and

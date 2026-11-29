@@ -7,7 +7,7 @@
 // from "@ds-lang/ds" as it imports the classes. The module holds no value, and
 // it must not: a page loads it, and each entry's exports are what it says.
 
-/** @import { CompileRefused, DsError, Engine, EngineEvent, Fact, JsonText } from "./bind.js" */
+/** @import { CompileRefused, DsError, Engine, EngineEvent, Fact, InternalCompilerError, JsonText } from "./bind.js" */
 /** @import * as status from "./status.js" */
 
 /**
@@ -417,6 +417,7 @@
  *   event types
  * @property {typeof DsError} DsError
  * @property {typeof CompileRefused} CompileRefused
+ * @property {typeof InternalCompilerError} InternalCompilerError
  * @property {typeof status} status
  * @property {(fn: UnraisableHook | null) => UnraisableHook} setUnraisableHook
  *   replace where a throwing callback's exception is reported; null restores

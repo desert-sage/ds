@@ -9,12 +9,12 @@
 ||| trackers of Rete/NetworkCooldown.idr and the wall sample and entry
 ||| stamps of Rete/NetworkTwoClocks.idr beside them, runs the fixture's
 ||| steps on Rete/NetworkTimed.idr's engine -- a tick through
-||| `ltim_2_8_4__tick_timed` (the clock takes the sample, the sweep runs), a
-||| data event through `ltim_2_8_6__input_timed` (swept for, applied and
+||| `ltim_2_8_4__tick_timed` (the clock takes the sample and nothing is
+||| retracted), a data event through `ltim_2_8_6__input_timed` (applied and
 ||| stamped at the held sample), a pump through `ltim_2_4_2__pump_timed`
-||| (every timed chain re-evaluated at the held sample over the stamps,
-||| then the traced gated pump with each firing's RHS under the rate gate
-||| and every mint stamped) -- and prints after every step what the model
+||| (at its entry the expired facts swept, then every timed chain
+||| re-evaluated at the held sample over the stamps; then the traced gated
+||| pump with each firing's RHS under the rate gate and every mint stamped) -- and prints after every step what the model
 ||| holds. With no rule timed the pump IS Rete/NetworkCooldown.idr's gated
 ||| pump (`ltim_2_4_1__no_timed_rule_is_the_gated_pump`), and with no rule
 ||| cooled that IS `iret_11_4__run_ttl_net_traced`
@@ -23,7 +23,7 @@
 ||| `iret_11_4__run_ttl_net_traced_core` projects, so what is printed is
 ||| the proved machine's. A fixture with no TTL schema and no tick runs on
 ||| the same engine with an empty deadline table and a clock that never
-||| moves: the sweep before each input then expires nothing, and the
+||| moves: the sweep at each pump's entry then expires nothing, and the
 ||| output is the engine with truth maintenance's.
 |||
 ||| INPUT, one record per line, whitespace-separated, `#` lines ignored:
@@ -262,11 +262,10 @@
 ||| under its identity, which is what the engine's handle refers to.
 |||
 ||| TIME. A tick is [RARC.5.6.2]'s clock input: the clock takes the newer
-||| value and the sweep retracts what has expired ([IRET.19.3]) before
-||| anything else happens, as Rete/TtlSweep.idr's loop does before every
-||| input. The reference engine sweeps at its next pump; the two reach one
-||| state at every pump, and the difference shows only in a count read
-||| between a tick and the pump after it.
+||| value and nothing is retracted. What has expired is retracted by the
+||| sweep at the next pump's entry, before anything fires ([IRET.19.3],
+||| RARC.5.6.3), as in the reference engine: a count read between a tick
+||| and the pump after it still holds the facts whose deadline has passed.
 |||
 ||| TIME-DEPENDENT TESTS. A `where`
 ||| may carry a clock leaf -- `dwell <binding>`, the monotonic sample less
@@ -1356,9 +1355,10 @@ netOf = ltim_2_4_1__net_of
 ||| entry stamps beside it) with the call trackers beside: a tick through
 ||| `lcrs_6_2_1__tick_called`, a wall step through `lcrs_6_2_1__wall_called`,
 ||| a data event through `lcrs_6_2_4__arrive_timed` (the arrival's sweep,
-||| then the timed input), a pump through `lcrs_6_2_1__pump_called` (the
-||| re-time at the held sample, then the traced gated pump with each firing's
-||| call sites). With no site and no `corr` these are the timed engine's
+||| then the timed input), a pump through `lcrs_6_2_1__pump_called` (its
+||| entry -- the TTL sweep, then the re-time at the held sample -- then the
+||| traced gated run with each firing's call sites). With no site and no
+||| `corr` these are the timed engine's
 ||| (the header's CALLS).
 execute : Lowered -> Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1__cool -> List (Maybe Ltim_2_4_1__ttest) ->
           Lcrs_4_3_2__corr_of -> Lcrs_4_2_2__answers -> List (List (Nat, Lcrs_6_2_1__site)) ->

@@ -1794,7 +1794,7 @@ def test_rcts_1_2_14__a_fixture_carrying_stdlib_is_malformed(value) -> None:
 def test_rcts_1_2_14__a_library_the_standard_library_supplies_is_malformed() -> None:
     """`units.core` ships under `stdlib/`, so a fixture's own copy of it would
     shadow or be shadowed by it; the harness refuses rather than choose."""
-    lib = "unit dimension widgets storage float64 base widget\nunit widget: widgets\n"
+    lib = "unit dimension widgets storage Float base widget\nunit widget: widgets\n"
     refusal = _format_refusal(_loaded(json.dumps(
         {**_WELL_FORMED, "libraries": {"units.core": lib}})))
     assert refusal is not None

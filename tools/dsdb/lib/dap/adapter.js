@@ -31,6 +31,7 @@ import { basename, isAbsolute, resolve } from "node:path";
 
 import { rowSlots } from "../core/facts.js";
 import { durationNs } from "../core/grammar.js";
+import { RecordedRef } from "../core/ref.js";
 import { splitPattern } from "../core/rete.js";
 import { bisectLeft, bisectRight } from "../core/timeline.js";
 import { INPUT, is } from "../core/trace.js";
@@ -147,6 +148,10 @@ export const PAGE = 100;
 
 /** The thread that stands for the engine when no firing is at the point. */
 const ENGINE_THREAD = 1;
+
+/** A name, or a name and one slot read from it, `r` or `t.target`: the shapes a fact reference read by path has.
+    No read goes through a schema-typed slot ([LGRA.5.7a.2]). */
+const FACT_PATH = /^[\p{L}_][\p{L}\p{N}_]*(?:\s*\.\s*[\p{L}_][\p{L}\p{N}_]*)?$/u;
 
 /** Why `ds/assertFact` refuses a `ttl`, in batch mode's words. */
 const NO_TTL = "`ttl`: no public entry point sets a per-fact TTL; a fact takes its schema's";
@@ -1037,10 +1042,11 @@ export class Adapter {
         const tl = s.tl;
         const c = tl.calls.find((x) => x.issued >= s.k && this.#matches(m, x) && this.#differs(tl, m, x));
         if (c === undefined) return { body: { mock_id: id }, moved: null };
-        // dsdb replaces a recorded reply from just after it, forking before
+        // dsdb replaces a recorded reply from a point after it, forking before
         // it; an unanswered call is answered from the settled point after it.
+        // Both are settled points, so #change makes the change where dsdb does.
         const answered = c.outcome === "answered" || c.outcome === "failed";
-        s.k = answered && c.resolved !== null ? c.resolved + 1 : tl.nextSettled(c.issued) ?? tl.length;
+        s.k = tl.nextSettled(answered && c.resolved !== null ? c.resolved : c.issued) ?? tl.length;
         const got = await this.#change(() => this.#session.execute(this.#answerLine(m, c)));
         this.#spend(m);
         return { body: { mock_id: id, message: this.#landed(got.forked, `answered call ${c.number} from ${id}`,
@@ -1467,18 +1473,36 @@ export class Adapter {
      * Run a change the session makes (an inject, a withdrawal, an answer)
      * and land at its end: into a live run at its end, else into a
      * hypothesis fork the session then follows.
+     *
+     * A position inside a pump has no engine to change: an input arrives
+     * between pumps ([NDBG.1.2]). There the change is made at the settled
+     * point the pump ends at, so every firing the session has shown still
+     * happens, and the session says so. A change the session refuses moves
+     * nothing.
      * @param {() => Promise<import("../core/types.js").Result[]> | import("../core/types.js").Result[]} change
      * @returns {Promise<{ moved: Moved, records: TraceRecord[], forked: boolean }>}
      */
     async #change(change) {
-        const s = this.#s, was = s.cur;
+        const s = this.#s, was = s.cur, k0 = s.k;
+        /** @type {string[]} */
+        const said = [];
+        if (!s.atEngineEnd() && !s.tl.isSettled(s.k)) {
+            const after = s.tl.nextSettled(s.k);
+            if (after === null) throw new Refused("the position is inside a pump, and no settled point follows it to make the change at");
+            s.k = after;
+            said.push(`the position is inside a pump: the change is made where it ends, at T=${seconds(s.tl, after)}`);
+        }
         const results = await change();
-        const errors = results.flatMap((r) => (r.type === "error" ? [r.text] : []));
-        if (errors.length) throw new Refused(errors.join("\n"));
+        const errors = results.flatMap((r) => (r.type === "error" ? [r.text]
+            : r.type === "midCascade" ? [`\`${r.word}\` is refused inside a pump`] : []));
+        if (errors.length) {
+            s.at(was).k = k0;
+            throw new Refused(errors.join("\n"));
+        }
         const tl = s.tl;
         const shown = results.find((r) => r.type === "newRecords");
         const from = shown !== undefined && shown.type === "newRecords" ? shown.from : tl.length;
-        const said = results.flatMap((r) => (r.type === "note" ? [r.text] : []));
+        said.push(...results.flatMap((r) => (r.type === "note" ? [r.text] : [])));
         said.push(...await this.#autoAnswer());
         await this.#prime(tl);
         const fired = tl.firingsIn(from, tl.length);
@@ -2027,6 +2051,12 @@ export class Adapter {
      * ([LDEB.7.4.1]). The result is written as `variables` writes a value of
      * its tag ([LNUL.4.9]), a Json value as its tree ([NDBG.13.7.2]); a
      * `Time`, `Date` or `Duration` answers as the `Int` that carries it.
+     *
+     * A fact reference ([LEXP.7.20]) has no tag and no JSON text, so the
+     * query cannot carry it out: the cache it writes through refuses one. A
+     * fact reference read by path, a binding or a schema-typed slot read from
+     * one, is answered from the bindings and the timeline instead, as
+     * `variables` writes the fact: `Reading #1`, its slots its children.
      * @param {any} args
      * @returns {Promise<{ result: string, variablesReference: number }>}
      */
@@ -2047,6 +2077,11 @@ export class Adapter {
         }
         const pats = fr === null ? [] : this.#session.patterns(fr.rule);
         if (pats === null || (fr !== null && !pats.length)) throw new Refused("evaluate needs the program's source");
+        const fact = fr === null ? undefined : this.#factByPath(fr, expr);
+        if (fact !== undefined) {
+            const v = this.#fact(expr, fact);
+            return { result: v.value, variablesReference: v.variablesReference };
+        }
         let got;
         try {
             got = await queries.evaluate(pats, expr, s.k);
@@ -2075,6 +2110,32 @@ export class Adapter {
         // A String's JSON text is the quoted form `variables` writes; the
         // other scalars' are their text.
         return { result: a.json, variablesReference: 0 };
+    }
+
+    /**
+     * The fact `expr` names when it is a fact reference read by path
+     * ([LEXP.7.20]): one of `fr`'s bindings, live at the point, or a
+     * schema-typed slot read from one. undefined for any other expression,
+     * which the query answers, refusals included: a read through a
+     * schema-typed slot is the compiler's to refuse ([LGRA.5.7a.2]).
+     * @param {Firing} fr
+     * @param {string} expr
+     * @returns {Fact | undefined}
+     */
+    #factByPath(fr, expr) {
+        if (!FACT_PATH.test(expr)) return undefined;
+        const [head, ...slots] = expr.split(".").map((x) => x.trim());
+        const s = this.#s, tl = s.tl;
+        const b = (this.#session.bindings(fr) ?? []).find((x) => x.name === head);
+        let f = b === undefined ? undefined : tl.facts.get(b.id);
+        if (f === undefined || !f.liveAt(s.k)) return undefined;
+        for (const slot of slots) {
+            const v = f.slots?.[slot];
+            if (!(v instanceof RecordedRef)) return undefined;
+            f = tl.facts.get(v.id);
+            if (f === undefined) return undefined;
+        }
+        return f;
     }
 
     /**

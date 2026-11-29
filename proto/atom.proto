@@ -26,7 +26,7 @@ import "fact_publish.proto";        // FactPublish ([RFCS.27])
 import "fact_withdraw.proto";       // FactWithdraw ([RFCS.7a])
 import "external_assert.proto";     // ExternalAssert ([RFCS.24])
 import "cache_seed.proto";          // CacheSeed ([RFCS.26])
-// ── stream structural/compare (fact-stream bodies) ──
+// ── stream-only (fact-stream bodies) ──
 import "stream_header.proto";        // StreamHeader, ClockAdvance, RuleFireAnnotation
 import "call_issued.proto";          // CallIssued
 // ── DSC bodies ──
@@ -89,36 +89,36 @@ message Atom {
     // shared (DSC + stream)
     SchemaDef schema_def = 256;
     Slot      slot       = 257;
-    // stream-only structural/compare
+    // stream-only
     StreamHeader        stream_header        = 258;
     // 259 is held for Checkpoint ([RFCS.9]), which is deferred: its census row
     // ([RFCS.3.1]) keeps the number and nothing else may take it.
     // 260 is reserved at MESSAGE level below.
-    RuleFireAnnotation  rule_fire_annotation = 261;  // compare
-    CallIssued          call_issued          = 262;  // outbound-call provenance (compare, [RFCS.15])
+    RuleFireAnnotation  rule_fire_annotation = 261;  // a rule firing's begin or end ([RFCS.11])
+    CallIssued          call_issued          = 262;  // an outbound call a rule issued ([RFCS.15])
     // 323 is held for TextNote ([RFCS.25]), which is deferred: its census row
     // ([RFCS.3.1]) keeps the number and nothing else may take it.
     // ComputationError lands at the end of the oneof rather than beside the
-    // other stream compare atoms: 258-262 is full and a registry number is
+    // other stream-only atoms the engine produces: 258-262 is full and a registry number is
     // never inserted into a gap ([STYL.2.8.7]).
     ComputationError computation_error = 325;  // trap provenance ([LERR.1.4.7], [RFCS.21])
     // [RFCS.6a] / [RFCS.7a] — the author-emitted half of the fact surface.
-    // FactAssert / FactRetract are the INTEGRATOR's atoms and are
-    // inject-class; these are the ENGINE's and are compare-class ([RFCS.3.4]).
-    FactEmit     fact_emit     = 326;  // author-emitted fact (compare, [RFCS.6a])
-    FactWithdraw fact_withdraw = 327;  // engine withdrawal + cause (compare, [RFCS.7a])
+    // FactAssert / FactRetract record the INTEGRATOR's inputs; these record
+    // what the ENGINE produced ([RFCS.3.1]).
+    FactEmit     fact_emit     = 326;  // a fact a rule emitted ([RFCS.6a])
+    FactWithdraw fact_withdraw = 327;  // engine withdrawal + cause ([RFCS.7a])
     // The fault taxonomy: THREE messages and not one shared body with a
     // discriminator. The atom's field number IS the class ([RFCS.16.1]), so a
     // `kind` enum spanning them would be a second copy of it.
     //
-    // Same reasoning as FactEmit / FactWithdraw above: compare-class,
-    // stream-only. Stream-only means a census
+    // Same reasoning as FactEmit / FactWithdraw above: the engine produces
+    // them, and they are stream-only. Stream-only means a census
     // row in [RFCS.3.1] and NONE in [RDSC.7.1] — a fault is something a run
     // produces, never something a bundle carries.
-    TypeError    type_error   = 328;  // invalid op at this site (compare)
-    BoundsError  bounds_error = 329;  // a declared cap was reached (compare)
-    EngineError  engine_error = 330;  // engine untrustworthy; halts (compare)
-    FactPublish  fact_publish = 331;  // a rule's `publish` ran (compare, [RFCS.27])
+    TypeError    type_error   = 328;  // invalid op at this site
+    BoundsError  bounds_error = 329;  // a declared cap was reached
+    EngineError  engine_error = 330;  // engine untrustworthy; halts
+    FactPublish  fact_publish = 331;  // a rule's `publish` ran ([RFCS.27])
     // DSC-only
     DscHeader      dsc_header      = 263;
     DialectInfo    dialect_info    = 264;

@@ -33,10 +33,22 @@ import { INPUT, is } from "./trace.js";
  */
 
 /**
+ * What `target` did to make a place for a change, and how to take it back:
+ * `undo` when the change is refused, so the session is as it was before it
+ * was asked; `commit` once it is made.
+ * @typedef {{ undo: () => void, commit: () => void }} Settle
+ */
+
+/** @type {Settle} */
+const NOTHING_TO_SETTLE = { undo: () => {}, commit: () => {} };
+
+/**
  * Where a change applies (`target`): the engine timeline, the hypothesis it
  * lands in (null for a live `%0`), the `%0` position to recompute to after a
- * rebase, and what was said on the way; or the refusal.
- * @typedef {{ run: EngineTimeline, h: Hypothesis | null, upto: number | null, results: Result[], refused?: undefined }
+ * rebase, what was said on the way, and how to settle what was done to get
+ * there; or the refusal.
+ * @typedef {{ run: EngineTimeline, h: Hypothesis | null, upto: number | null, results: Result[], settle: Settle,
+ *     refused?: undefined }
  *   | { refused: Result[] }} Target
  */
 
@@ -407,12 +419,15 @@ export class Timelines {
      * Hypothesis `h` continues from its point `k` with its engine there
      * (§4.9, a change behind its end). Its records after `k` are discarded;
      * those up to `k` are kept, and the engine at `k` becomes its checkpoint.
+     * Until the change is settled the old engines are kept: `undo` puts the
+     * hypothesis back as it was, `commit` closes them.
      * @param {Hypothesis} h
      * @param {number} k
-     * @returns {[number, Result[]]} the `%0` position its end had reached, to recompute up to
+     * @returns {[number, Result[], Settle]} the `%0` position its end had reached, to recompute up to
      */
     rebase(h, k) {
-        const oldReal = h.realK, old = h.run;
+        const oldReal = h.realK, old = h.run, oldOrigin = h.origin;
+        const was = { rules: h.rules, ids: h.ids, fed: h.fed, changes: h.changes, realK: h.realK };
         const eng = this.engineAt(h.number, k);
         h.rules = h.rules.filter((c) => c.at < k);
         const origin = cloneEngine(eng);
@@ -429,18 +444,30 @@ export class Timelines {
         h.changes = h.changes.filter((c) => c[2] < k);
         h.realK = h.realAt(k);
         h.run = run;
-        old.close();
-        h.origin.close();
         h.origin = origin;
         const v = this.#s.at(h.number);
+        const view = { tl: v.tl, k: v.k, queries: queriesOf(v) };
         v.tl = run.tl;
         v.k = run.tl.length;
-        const queries = queriesOf(v);
-        queries.close();
-        v.queries = new Queries(this.#ds, queries.prog, run.tl, this.#compile);
+        v.queries = new Queries(this.#ds, view.queries.prog, run.tl, this.#compile);
         /** @type {Result[]} */
         const out = k < old.tl.length ? [{ type: "discarded", num: h.number, tl: run.tl, k }] : [];
-        return [oldReal, out];
+        return [oldReal, out, {
+            undo: () => {
+                v.queries?.close();
+                run.close();
+                origin.close();
+                Object.assign(h, was);
+                h.run = old;
+                h.origin = oldOrigin;
+                Object.assign(v, view);
+            },
+            commit: () => {
+                view.queries.close();
+                old.close();
+                oldOrigin.close();
+            },
+        }];
     }
 
     /**
@@ -469,7 +496,7 @@ export class Timelines {
     target(word, skipAt = null) {
         const s = this.#s, v = s.view, tl = s.tl, k = s.k;
         if (v.hyp === null && this.#live !== null && k === tl.length && skipAt === null)
-            return { run: this.#live, h: null, upto: null, results: [] };
+            return { run: this.#live, h: null, upto: null, results: [], settle: NOTHING_TO_SETTLE };
         if (!tl.isSettled(k)) {
             const lo = tl.prevSettled(k), hi = tl.nextSettled(k);
             return { refused: [{ type: "midCascade", word, tl, lo: lo || 0, hi: hi ?? tl.length }] };
@@ -482,21 +509,43 @@ export class Timelines {
         }
         const h = v.hyp;
         if (h === null || k < h.forkK) {
+            // A refused change opens no fork: the number goes back unused, and
+            // the session stays on the timeline it was on.
+            const was = s.cur;
             const [opened, results] = this.openHypothesis(v.n, k, realSkip);
-            return { run: opened.run, h: opened, upto: null, results };
+            return { run: opened.run, h: opened, upto: null, results, settle: {
+                undo: () => {
+                    const ov = s.at(opened.number);
+                    s.views.delete(opened.number);
+                    opened.close();
+                    ov.queries?.close();
+                    if (this.#nextN === opened.number + 1) this.#nextN = opened.number;
+                    s.cur = was;
+                },
+                commit: () => {},
+            } };
         }
         if (h.halted) return { refused: [error(`%${h.number} is halted: ${h.halted[1]}`)] };
         /** @type {number | null} */
         let upto = null;
         /** @type {Result[]} */
         const results = [];
+        let settle = NOTHING_TO_SETTLE;
         if (k < tl.length) {
-            const [was, res] = this.rebase(h, k);
+            const [was, res, rebased] = this.rebase(h, k);
             upto = was;
             results.push(...res);
+            settle = rebased;
         }
-        for (const x of realSkip) h.skip.add(x);
-        return { run: h.run, h, upto, results };
+        const skip = h.skip;
+        h.skip = new Set([...skip, ...realSkip]);
+        return { run: h.run, h, upto, results, settle: {
+            undo: () => {
+                settle.undo();
+                h.skip = skip;
+            },
+            commit: settle.commit,
+        } };
     }
 
     // ── following reality (§4.9) ────────────────────────────────────────────

@@ -1,0 +1,9 @@
+{
+    "id": "LGRA.5.7a.3_read_in_a_pattern_of_its_own_compiles",
+    "category": "compiler",
+    "scenario": "[LGRA.5.7a.3]: the schemas of `LGRA.5.7a.3_chained_read_is_bad_path`, with the `Sensor` fact matched in a pattern of its own and `level` read through that binding, as the clause's denormalize hint points, and `Reading`'s own `k` read through its binding. No read continues past a slot, so the program compiles. The control for that vector: a check refusing every read of a fact-typed value refuses this. PATH PINNED: `dsc.typecheck.luni_7_1_access_type`, its `schema_slot` arm on a binding.",
+    "rules_ds": "schema Sensor scope logical:\n    id: Int key\n    level: Float mutable\n\nschema Reading scope logical:\n    k: Int key\n    sensor: Sensor mutable\n\nrule hot:\n    Reading rd where rd.k > 0\n    Sensor s where s.level > 1.0\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

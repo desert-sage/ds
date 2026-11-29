@@ -1,0 +1,26 @@
+{
+    "id": "RDSC.5a.5.4_capacity_caps_the_ring_buffer_beside_a_sample_line",
+    "category": "logical",
+    "scenario": "[RDSC.5a.5.4] / [LSER.13.14]: the control for `RDSC.5a.5.4_sample_line_leaves_the_ring_buffer_uncapped`. With `capacity: 3` declared, the SeriesBackendRingBuffer's `max_samples` is 3 beside a `p50 sample 2` line, and at capacity `mean` drops the oldest sample. Readings 10, 20, 30, 40, 50, one per pump inside the hour, each read pre-sample ([LSER.8.6.1]): cold (no log), [10] -> 10.0, [10, 20] -> 15.0, [10, 20, 30] -> 20.0, then the fourth sample drops 10 and the read of [20, 30, 40] is 30.0. A compiler that left the ring buffer uncapped whenever a `sample` line is present reads [10, 20, 30, 40] -> 25.0; one that gave it the sample line's 2 reads [20, 30] -> 25.0 and then [30, 40] -> 35.0. PATH PINNED: `dsc.rete.backend`'s declared-capacity arm, read by libds `series/ring_buffer.c`'s trim-to-cap and the Mercury `ds.series` ring kept to the newest N.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    dev: String key\n    level: Int mutable\n\nseries Reading.level (by: dev, capacity: 3):\n    p50 sample 2\n    mean sliding 1_h\n\nrule r:\n    Reading s where s.mean is not null\n->\n    log info \"mean {s.mean}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 10 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 20 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 30 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 40 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Reading", "slots": { "dev": "k", "level": 50 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["mean 10.0", "mean 15.0", "mean 20.0", "mean 30.0"]
+    }
+}

@@ -7,7 +7,7 @@
 
 Every function here is a member of the `distance` module, reached through [its import](../lang/imports.md#math-distance-and-calendar).
 
-Operands are numeric: an `Int` promotes to `Float`. Any other operand type is a compile error, and an operand with a unit is refused but for an `angle` to `great_circle`, as [Builtins over a dimensioned value](../units/checking.md#builtins-over-a-dimensioned-value) states. A wrong-typed `Json` leaf raises a [`TypeError`](../errors/fault-facts.md#typeerror-fact), and an unresolved path reads as `null`.
+Operands are numeric: an `Int` promotes to `Float`. An operand of any other type is refused with `DS_VALIDATE_TYPE_MISMATCH`, and an operand with a unit is refused but for an `angle` to `great_circle`, as [Builtins over a dimensioned value](../units/checking.md#builtins-over-a-dimensioned-value) states. A wrong-typed `Json` leaf raises a [`TypeError`](../errors/fault-facts.md#typeerror-fact), and an unresolved path reads as `null`.
 
 A count that is no declared arity is refused with `DS_VALIDATE_BAD_ARITY`.
 

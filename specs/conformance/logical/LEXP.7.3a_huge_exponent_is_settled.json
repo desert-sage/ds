@@ -1,0 +1,14 @@
+{
+    "id": "LEXP.7.3a_huge_exponent_is_settled",
+    "category": "logical",
+    "scenario": "`**` with a finite Float exponent of magnitude at least 2^1014 is the correctly rounded `pow` ([LEXP.7.3a], [LEXP.3.9.2]), which [IARC.7.16] settles as 1, +Inf or +0 before CORE-MATH sees it. y is 1e306, above 2^1014 (about 1.76e305), and -y is `-t.y`. One rule per row: 2 ** y is +Inf; 2 ** -y is +0; 0.5 ** y is +0; 0.5 ** -y is +Inf; (-1) ** y is 1; (-2) ** y is +Inf, the negative bases parenthesised so the base is negative rather than the result negated; 0 ** -y is +Inf. A zero's sign is read as the sign of `1.0 / r` ([LDET.3.6.2]), an infinity through `is inf`. Every operand is a slot, so nothing folds. This vector pins the VALUES only: CORE-MATH returns the same ones whenever its rounding test passes, so it cannot tell whether the guard ran. runtime/tests/libds/impl/test_iarc_7_16_pow_settled.c shows the guard's decision on these operands ([STYL.5.10.8]). PATH PINNED: `builtin_pow`'s Float path in `runtime/src/libds/builtins.c` calling `ds_pow`, and `power` in ds.eval.m (the `FN_POW` call) calling the same `ds_pow` through `ds.core_math`. Pin: one fact, all seven rules fire, in source order.",
+    "rules_ds": "schema T scope logical:\n    entity_id: String key\n    z: Float mutable\n    one: Float mutable\n    two: Float mutable\n    half: Float mutable\n    y: Float mutable\n\nrule s1_two_to_huge_is_pos_inf:\n    T t where (t.two ** t.y) is inf\n->\n    log info \"x\"\n\nrule s2_two_to_neg_huge_is_pos_zero:\n    T t where ((t.two ** (-t.y)) == 0.0) and ((1.0 / (t.two ** (-t.y))) is inf)\n->\n    log info \"x\"\n\nrule s3_half_to_huge_is_pos_zero:\n    T t where ((t.half ** t.y) == 0.0) and ((1.0 / (t.half ** t.y)) is inf)\n->\n    log info \"x\"\n\nrule s4_half_to_neg_huge_is_pos_inf:\n    T t where (t.half ** (-t.y)) is inf\n->\n    log info \"x\"\n\nrule s5_minus_one_to_huge_is_one:\n    T t where ((-t.one) ** t.y) == 1.0\n->\n    log info \"x\"\n\nrule s6_minus_two_to_huge_is_pos_inf:\n    T t where ((-t.two) ** t.y) is inf\n->\n    log info \"x\"\n\nrule s7_zero_to_neg_huge_is_pos_inf:\n    T t where (t.z ** (-t.y)) is inf\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "rule_fire_order",
+        "steps": [
+            { "op": "assert", "schema": "T", "slots": { "entity_id": "t", "z": 0.0, "one": 1.0, "two": 2.0, "half": 0.5, "y": 1e306 } },
+            { "op": "pump" }
+        ],
+        "expected_rule_names": ["s1_two_to_huge_is_pos_inf", "s2_two_to_neg_huge_is_pos_zero", "s3_half_to_huge_is_pos_zero", "s4_half_to_neg_huge_is_pos_inf", "s5_minus_one_to_huge_is_one", "s6_minus_two_to_huge_is_pos_inf", "s7_zero_to_neg_huge_is_pos_inf"]
+    }
+}

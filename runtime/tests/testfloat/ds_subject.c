@@ -49,13 +49,21 @@
  *   - the function converts to ui32 or ui64 and the operand's integral part
  *     is not representable in it (NaN, an infinity, -1 or below, 2^32 or
  *     2^64 and above), where C leaves the conversion undefined (C11
- *     6.3.1.4p1). The release's float-to-unsigned census is what this rests
+ *     6.3.1.4p1). The release's float-to-integer census is what this rests
  *     on: no such
  *     conversion is compiled unless declared in range, in each row's archive
  *     and the Mercury runtime's generated C. gcc on x86 raises no invalid flag
- *     there. In-range unsigned conversions are tested.
+ *     there. In-range unsigned conversions are tested;
+ *   - the function is f64_to_i64 and the operand has no i64 value (NaN, an
+ *     infinity, 2^63 and above, below -2^63; -2^63 itself is in range): C
+ *     leaves the conversion undefined, and the census shows no such
+ *     conversion is compiled unless declared in range ([NDET.1.4]: an
+ *     operand DS cannot present). On every row: amd64's own answer there
+ *     passed only because x86's integer indefinite is one testfloat_ver
+ *     accepts. f64_to_i32's out-of-range cases stay tested.
  *
- * Both are judged on the operand's bits, before any floating-point operation.
+ * All three are judged on the operand's bits, before any floating-point
+ * operation.
  * Every skipped case is counted, by reason, on the last line this writes to
  * stderr; the driver prints it and holds it against testfloat_ver's own count.
  * If Claim A is refuted, or the census refuses a conversion, that exclusion
@@ -143,33 +151,34 @@ struct function {
     int float_in;       /* the operands are f64 */
     int out_width;      /* 1, 8 or 16 */
     uint64_t ui_limit;  /* converts to an unsigned type: TWO_POW_32 or _64 */
+    int to_i64;         /* converts to i64 */
 };
 
 static const struct function FUNCTIONS[] = {
-    { "ui32_to_f64",      op_ui32_to_f64,      1,  8, 0, 16, 0 },
-    { "ui64_to_f64",      op_ui64_to_f64,      1, 16, 0, 16, 0 },
-    { "i32_to_f64",       op_i32_to_f64,       1,  8, 0, 16, 0 },
-    { "i64_to_f64",       op_i64_to_f64,       1, 16, 0, 16, 0 },
-    { "f64_to_ui32",      op_f64_to_ui32,      1, 16, 1,  8, TWO_POW_32 },
-    { "f64_to_ui64",      op_f64_to_ui64,      1, 16, 1, 16, TWO_POW_64 },
-    { "f64_to_i32",       op_f64_to_i32,       1, 16, 1,  8, 0 },
-    { "f64_to_i64",       op_f64_to_i64,       1, 16, 1, 16, 0 },
-    { "f64_roundToInt",   op_f64_roundToInt,   1, 16, 1, 16, 0 },
-    { "f64_sqrt",         op_f64_sqrt,         1, 16, 1, 16, 0 },
-    { "f64_add",          op_f64_add,          2, 16, 1, 16, 0 },
-    { "f64_sub",          op_f64_sub,          2, 16, 1, 16, 0 },
-    { "f64_mul",          op_f64_mul,          2, 16, 1, 16, 0 },
-    { "f64_div",          op_f64_div,          2, 16, 1, 16, 0 },
-    { "f64_mulAdd",       op_f64_mulAdd,       3, 16, 1, 16, 0 },
-    { "f64_eq",           op_f64_eq,           2, 16, 1,  1, 0 },
-    { "f64_le",           op_f64_le,           2, 16, 1,  1, 0 },
-    { "f64_lt",           op_f64_lt,           2, 16, 1,  1, 0 },
-    { "f64_eq_signaling", op_f64_eq_signaling, 2, 16, 1,  1, 0 },
-    { "f64_le_quiet",     op_f64_le_quiet,     2, 16, 1,  1, 0 },
-    { "f64_lt_quiet",     op_f64_lt_quiet,     2, 16, 1,  1, 0 },
+    { "ui32_to_f64",      op_ui32_to_f64,      1,  8, 0, 16, 0, 0 },
+    { "ui64_to_f64",      op_ui64_to_f64,      1, 16, 0, 16, 0, 0 },
+    { "i32_to_f64",       op_i32_to_f64,       1,  8, 0, 16, 0, 0 },
+    { "i64_to_f64",       op_i64_to_f64,       1, 16, 0, 16, 0, 0 },
+    { "f64_to_ui32",      op_f64_to_ui32,      1, 16, 1,  8, TWO_POW_32, 0 },
+    { "f64_to_ui64",      op_f64_to_ui64,      1, 16, 1, 16, TWO_POW_64, 0 },
+    { "f64_to_i32",       op_f64_to_i32,       1, 16, 1,  8, 0, 0 },
+    { "f64_to_i64",       op_f64_to_i64,       1, 16, 1, 16, 0, 1 },
+    { "f64_roundToInt",   op_f64_roundToInt,   1, 16, 1, 16, 0, 0 },
+    { "f64_sqrt",         op_f64_sqrt,         1, 16, 1, 16, 0, 0 },
+    { "f64_add",          op_f64_add,          2, 16, 1, 16, 0, 0 },
+    { "f64_sub",          op_f64_sub,          2, 16, 1, 16, 0, 0 },
+    { "f64_mul",          op_f64_mul,          2, 16, 1, 16, 0, 0 },
+    { "f64_div",          op_f64_div,          2, 16, 1, 16, 0, 0 },
+    { "f64_mulAdd",       op_f64_mulAdd,       3, 16, 1, 16, 0, 0 },
+    { "f64_eq",           op_f64_eq,           2, 16, 1,  1, 0, 0 },
+    { "f64_le",           op_f64_le,           2, 16, 1,  1, 0, 0 },
+    { "f64_lt",           op_f64_lt,           2, 16, 1,  1, 0, 0 },
+    { "f64_eq_signaling", op_f64_eq_signaling, 2, 16, 1,  1, 0, 0 },
+    { "f64_le_quiet",     op_f64_le_quiet,     2, 16, 1,  1, 0, 0 },
+    { "f64_lt_quiet",     op_f64_lt_quiet,     2, 16, 1,  1, 0, 0 },
 };
 
-/* ---- the unsigned exclusion, on bits (the signalling-NaN one is
+/* ---- the range exclusions, on bits (the signalling-NaN one is
         ds_testfloat_io.h's, shared with ds_helpers.c) -------------------- */
 
 static int unsigned_out_of_range(uint64_t b, uint64_t limit)
@@ -177,6 +186,16 @@ static int unsigned_out_of_range(uint64_t b, uint64_t limit)
     if (b >> 63)    /* -1 or below, -inf, a NaN with its sign bit set */
         return (b & UINT64_C(0x7FFFFFFFFFFFFFFF)) >= UINT64_C(0x3FF0000000000000);
     return b >= limit;   /* the limit or above, +inf, a NaN */
+}
+
+/* The bits of 2^63 and of -2^63. A magnitude at or above 2^63, an infinity
+   or a NaN of either sign included, has no i64 value, but for -2^63 itself. */
+#define TWO_POW_63     UINT64_C(0x43E0000000000000)
+#define MINUS_TWO_POW_63 UINT64_C(0xC3E0000000000000)
+
+static int i64_out_of_range(uint64_t b)
+{
+    return (b & UINT64_C(0x7FFFFFFFFFFFFFFF)) >= TWO_POW_63 && b != MINUS_TWO_POW_63;
 }
 
 int main(int argc, char **argv)
@@ -199,7 +218,8 @@ int main(int argc, char **argv)
     setvbuf(stdin, inbuf, _IOFBF, sizeof inbuf);
     setvbuf(stdout, outbuf, _IOFBF, sizeof outbuf);
 
-    unsigned long long lines = 0, tested = 0, skipped_snan = 0, skipped_unsigned = 0;
+    unsigned long long lines = 0, tested = 0, skipped_snan = 0, skipped_unsigned = 0,
+                       skipped_signed = 0;
     char line[128], out[160];
     while (fgets(line, sizeof line, stdin)) {
         lines++;
@@ -222,6 +242,10 @@ int main(int argc, char **argv)
         if (snan) { skipped_snan++; continue; }
         if (f->ui_limit && unsigned_out_of_range(a[0], f->ui_limit)) {
             skipped_unsigned++;
+            continue;
+        }
+        if (f->to_i64 && i64_out_of_range(a[0])) {
+            skipped_signed++;
             continue;
         }
 
@@ -254,7 +278,7 @@ int main(int argc, char **argv)
         return DS_TESTFLOAT_WRITE_ERROR;
     }
     fprintf(stderr, "ds_subject: %s read=%llu tested=%llu skipped_snan=%llu "
-                    "skipped_unsigned_range=%llu\n",
-            f->name, lines, tested, skipped_snan, skipped_unsigned);
+                    "skipped_unsigned_range=%llu skipped_signed_range=%llu\n",
+            f->name, lines, tested, skipped_snan, skipped_unsigned, skipped_signed);
     return 0;
 }

@@ -2251,6 +2251,14 @@ libds_load_status(E, -504, Text) :-
         % [IRET.6.3]'s load-time compile.
         Text = "rete_loader: an alpha REGEX pattern does not compile "
             ++ "(IRET.6.3)"
+    else if Clause = "RDSC.5a.5.3" then
+        % [RDSC.5a.5.3]: a ring buffer, FIFO deque or numeric integral whose
+        % `element_type` is unspecified or not its slot's. libds words the
+        % two shapes apart; this runtime refuses both as one `lek_semantic`
+        % under the clause, so what the two share is the clause's id.
+        Text = "dsc: a series backing's element_type is "
+            ++ "SERIES_ELEMENT_UNSPECIFIED or not the element type of the "
+            ++ "slot it names (RDSC.5a.5.3)"
     else
         Clause = "RDSC.11.3",
         Text = "rete_loader: an expression the artefact does not state, or "
@@ -2780,7 +2788,7 @@ replay_determinism_result(Kind, Expect, P, EA, Stamped) = Result :-
                 Result = behave_result(bo_fail, Kind,
                     "the replay parted from the recording at seq "
                         ++ string.string(DivSeq)
-                        ++ " (an ExternalAssert or a compare-class atom)")
+                        ++ " (an ExternalAssert or an atom the engine produced)")
             else if WantEvents \= GotEvents then
                 Result = behave_result(bo_fail, Kind,
                     first_divergence(WantEvents, GotEvents, 0))
@@ -10468,13 +10476,13 @@ assert_json(P, Ms, Status, !E, !Handles, !RevEffects) :-
                 ++ SchemaName ++ "`")
         else if
             % An omitted non-nullable slot is refused, as pyds refuses it
-            % ("missing kwarg for slot"). `hydrated_corr` is the one
-            % exception pyds makes; `slot_value` fills it.
+            % ("missing kwarg for slot"). A slot named `hydrated_corr` is an
+            % author's slot like any other: no clause in force gives the
+            % name a meaning.
             list.find_first_match(
                 (pred(C::in) is semidet :-
                     C ^ sc_nullable = non_null,
                     expand(IT0, C ^ sc_name, N),
-                    N \= "hydrated_corr",
                     not assoc_list.search(Slots, N, _)),
                 slot_commons(Schema), Missing),
             expand(IT0, Missing ^ sc_name, MissingName)
@@ -10625,10 +10633,9 @@ schema_by_name(P, Name, Found) :-
     % A slot's value from the step, by name. An integer given for a `Float`
     % slot is that float, as `pyds` converts it.
     %
-    % An omitted slot is what pyds makes of it: `hydrated_corr` is `""`; a
-    % nullable slot is `null` ([LNUL.4.1]), not the zero of its kind; a
-    % non-nullable one never gets here, because `assert_json` has refused the
-    % assert.
+    % An omitted slot is what pyds makes of it: a nullable slot is `null`
+    % ([LNUL.4.1]), not the zero of its kind; a non-nullable one never gets
+    % here, because `assert_json` has refused the assert.
     %
     % A `Bytes` value is written `{"$bytes": "<hex>"}`, two hex digits per
     % octet, since a bare string is a `String` ([LEXP.7.19]). A malformed hex
@@ -10687,9 +10694,6 @@ slot_value(IT, Slots, Common, Value, !E) :-
         else
             Value = null
         )
-    else if expand(IT, Common ^ sc_name, "hydrated_corr") then
-        engine_intern("", Ref, !E),
-        Value = str(Ref)
     else
         Value = null
     ).

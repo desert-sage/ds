@@ -23,7 +23,7 @@
 static const char *PROGRAM =
     "unit celsius: temperature = x + 273.15\n"
     "\n"
-    "unit dimension area storage float64 base plot\n"
+    "unit dimension area storage Float base plot\n"
     "unit plot: area\n"
     "unit sq: area:\n"
     "    to_base:   x * x + 1.0\n"

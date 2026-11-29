@@ -189,7 +189,7 @@ build_formula_modifier(fm_implicit(P)) = afm_implicit(P).
 :- func build_formula_line(luni_4_5_formula_line) = ast_formula_line.
 
 build_formula_line(luni_4_5_formula_line(N, Param, PType, Ret, Body, P)) =
-    ast_formula_line(N, Param, PType, Ret, Body, P).
+    ast_formula_line(N, Param, PType, Ret, Body, P, []).
 
 %-----------------------------------------------------------------------------%
 % Imports
@@ -485,7 +485,6 @@ build_action_head(ah_emit(R)) = aah_emit(build_type_ref(R)).
 build_action_head(ah_publish(R)) = aah_publish(build_type_ref(R)).
 build_action_head(ah_cache) = aah_cache.
 build_action_head(ah_cache_delete) = aah_cache_delete.
-build_action_head(ah_record_event(R)) = aah_record_event(build_type_ref(R)).
 build_action_head(ah_withdraw(N)) = aah_withdraw(N).
 
     %@helper

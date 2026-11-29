@@ -7,5 +7,17 @@
   "depth": 3,
   "kind": "normative",
   "heading": null,
-  "text": "[RDSC.5a.5.3] `element_type` is the inferred element type of\nthe slot (per [LFAC]); the runtime applies type-checked\nconversion at sample absorption.\n\n"
+  "text": "[RDSC.5a.5.3] `element_type` is the inferred element type of\nthe slot (per [LFAC]); the runtime applies type-checked\nconversion at sample absorption.\n\nA loader **must** refuse with `DS_ERR_DSC_SEMANTIC` an artefact holding a\nseries backing that carries `element_type` — this one, the FIFO deque\n([RDSC.5a.7e.3]) and the numeric integral ([RDSC.5a.10.2]) — whose\n`element_type` is `SERIES_ELEMENT_UNSPECIFIED`, is a number no member of\n`SeriesElementType` (`proto/series_backend_ring_buffer.proto#SeriesElementType`)\nholds, or is not the element type of the slot `slot_name` names in the\nartefact's schema. Such an artefact contradicts its own schema, and a runtime\nthat read the backing's samples anyway would read them as a type they are not.\n\nThe first two are the shape of the backing's body, and the loader judges them as\nit decodes the body, before it checks the names [RDSC.8.7] lists, so it refuses\nthem whether or not `slot_name` names a declared slot. The third judges a slot\nthat exists: a `slot_name` no `Slot` atom of the schema declares is\n[RDSC.8.7]'s refusal, `DS_ERR_DSC_DANGLING`.\n\n",
+  "refs": [
+    "RDSC.5a.10.2",
+    "RDSC.5a.7e.3",
+    "RDSC.8.7"
+  ],
+  "errors": [
+    "DS_ERR_DSC_DANGLING",
+    "DS_ERR_DSC_SEMANTIC"
+  ],
+  "symbols": [
+    "SERIES_ELEMENT_UNSPECIFIED"
+  ]
 }

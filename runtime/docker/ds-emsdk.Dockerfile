@@ -11,9 +11,11 @@
 # image is Ubuntu 22.04 with Python 3.10.
 #
 # Above ds-deps because a cross build needs the native set too. The wasm rows
-# build their own prefixes with emcc, but `protoc-c` is a build-host tool: the
-# wasm protobuf-c is configured --disable-protoc, so `vendor.protoc_c()` takes
-# the generator from DS_VENDOR_NATIVE_STORE, ds-deps' /opt/ds-deps/vendor.
+# build their own prefixes with emcc, but the generator (`protoc` and its
+# `protoc-gen-c` plugin) is a build-host tool: the wasm set builds no protobuf
+# and its protobuf-c is configured --disable-protoc, so `vendor.protoc()` and
+# `vendor.protoc_gen_c()` take it from DS_VENDOR_NATIVE_STORE, ds-deps'
+# /opt/ds-deps/vendor.
 ARG BASE=ds-python:latest
 FROM ${BASE}
 

@@ -1,0 +1,54 @@
+// SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+// SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+//
+// cr_u128.cry -- the two multiplication shapes cr_u128_mul.saw proves the
+// class's code equal to, and the two arithmetic facts that connect them to
+// Cryptol's own product.
+//
+// WHY THE PROOF IS SPLIT. The class forms a 64x64 product from four 32x32
+// products and a 128x128 product from 64-bit halves; the reference is one
+// multiply. A bit-level solver asked to equate the two runs into multiplier
+// equivalence, the classic hard case: z3 did not discharge either within 30
+// minutes (measured 2026-09-28). So:
+//
+//   LEMMA A (cr_u128_mul.saw, SAW): the class's code EQUALS the shapes below.
+//     Both sides contain the same partial-product multipliers on the same
+//     bits, so what the solver must equate is the carry and adder logic.
+//   LEMMA B (the two properties at the end, NOT proved here): each shape
+//     EQUALS the product. These are ring identities over Z/2^128Z plus the
+//     fact that a product of two values below 2^32 is below 2^64 -- pure
+//     arithmetic, with no code in them, and an unbounded-proof question
+//     (formal/FORMAL_METHODS_ARCHITECTURE.md §2a): the Logician's, through
+//     the review workorder.
+//
+// A shape here restates the ALGORITHM, deliberately, since Lemma A needs it
+// to. It is not a reference for anything on its own: only A and B together
+// say the class multiplies.
+
+module cr_u128 where
+
+// 64 x 64 -> 128, as four 32 x 32 -> 64 partial products
+schoolbook64 : [64] -> [64] -> [128]
+schoolbook64 a b = (w (a1 * b1) << 64) + (w (a0 * b1) << 32) + (w (a1 * b0) << 32) + w (a0 * b0)
+  where
+    a0 = zext (drop`{32} a) : [64]
+    a1 = zext (take`{32} a) : [64]
+    b0 = zext (drop`{32} b) : [64]
+    b1 = zext (take`{32} b) : [64]
+    w : [64] -> [128]
+    w x = zext x
+
+// 128 x 128 -> 128 mod 2^128, from 64-bit halves: the low halves' product in
+// full, the cross terms mod 2^64 into the high half. The high x high term is
+// a multiple of 2^128 and vanishes.
+mul128_halves : [128] -> [128] -> [128]
+mul128_halves a b = schoolbook64 alo blo + ((zext (alo * bhi + ahi * blo) : [128]) << 64)
+  where
+    alo = drop`{64} a
+    ahi = take`{64} a
+    blo = drop`{64} b
+    bhi = take`{64} b
+
+// LEMMA B -- stated, not proved here
+property schoolbook64_is_product a b = schoolbook64 a b == zext a * zext b
+property mul128_halves_is_product a b = mul128_halves a b == a * b

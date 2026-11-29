@@ -394,7 +394,7 @@ static void test_rfcs_16_1__one_registry_one_number_space(void)
     }
 }
 
-static void test_legality_and_class(void)
+static void test_legality(void)
 {
     /* [RFCS.17.3] — a known atom in the wrong container is malformed. */
     ok(ds_pbf_legal_in(DS_ATOM_DSC_HEADER, DS_PBF_CONTAINER_DSC), "DscHeader in a .dsc");
@@ -411,22 +411,9 @@ static void test_legality_and_class(void)
        must not pretend to ([RFCS.17.3]). */
     ok(!ds_pbf_legal_in(999, DS_PBF_CONTAINER_DSC), "unknown is not adjudicated here");
 
-    /* [RFCS.3.4] / [RFCS.17.5] — the classification that keeps a `call` out of
-       the inject path. Getting CallIssued wrong would deliver an outbound effect to
-       the engine as an input and corrupt determinism. */
-    eq_u(ds_pbf_stream_class(DS_ATOM_FACT_ASSERT), DS_ATOM_CLASS_INJECT,  "FactAssert inject");
-    eq_u(ds_pbf_stream_class(DS_ATOM_FACT_RETRACT), DS_ATOM_CLASS_INJECT,  "FactRetract inject");
-    eq_u(ds_pbf_stream_class(DS_ATOM_CLOCK_ADVANCE), DS_ATOM_CLASS_INJECT,  "ClockAdvance inject");
-    eq_u(ds_pbf_stream_class(DS_ATOM_CALL_ISSUED), DS_ATOM_CLASS_COMPARE, "CallIssued compare");
-    eq_u(ds_pbf_stream_class(DS_ATOM_RULE_FIRE_ANNOTATION), DS_ATOM_CLASS_COMPARE, "RuleFireAnnotation compare");
-    eq_u(ds_pbf_stream_class(DS_ATOM_STREAM_HEADER), DS_ATOM_CLASS_STRUCTURAL, "StreamHeader structural");
     /* [RFCS.3.1]: 259 is held for the deferred Checkpoint, not allocated, so
-       it has no entry and no class. */
+       it has no entry. */
     ok(ds_pbf_lookup(259) == NULL, "259 (deferred Checkpoint) has no entry");
-    eq_u(ds_pbf_stream_class(259), DS_ATOM_CLASS_NONE, "259 has no class");
-    /* A DSC-only atom has no replay role to have. */
-    eq_u(ds_pbf_stream_class(DS_ATOM_DSC_HEADER), DS_ATOM_CLASS_NONE, "DscHeader has no class");
-    eq_u(ds_pbf_stream_class(999), DS_ATOM_CLASS_NONE, "unknown has no class");
 }
 
 static void test_rfcs_16_5__number_is_wire_identity(void)
@@ -537,7 +524,7 @@ int main(void)
     test_rfcs_19_4__container_type_from_first_field();
 
     test_rfcs_16_1__one_registry_one_number_space();
-    test_legality_and_class();
+    test_legality();
     test_rfcs_16_5__number_is_wire_identity();
     test_rfcs_19_8__a_cut_recording_is_not_corrupt();
 

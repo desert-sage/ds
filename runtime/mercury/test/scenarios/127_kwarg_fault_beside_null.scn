@@ -1,0 +1,16 @@
+# A fault in one kwarg beside a `null` in another.
+#
+#   id=1  x is JSON null, y = 10 / 0   the activation is abandoned: no call,
+#                                      nothing counted, `after` does not run
+#   id=2  x is JSON null, y = 10 / 1   no call, `ds.calls.arg_error_total
+#                                      {service=svc.n}`, then `after`
+#
+# Compared on whether a metric line appears in the first firing at all, and on
+# its position in the second: libds raises the fault before `bridge_call`
+# (`engine_rete_adapters.c`) and counts there; Mercury's
+# `ds.exec.call_verb_admitted` runs `first_fault` before `some_kwarg_null`.
+# @spec [LNUL.11.1]
+assert E id=1 payload=json:{"x":null} d=0
+pump
+assert E id=2 payload=json:{"x":null} d=1
+pump

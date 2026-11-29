@@ -139,8 +139,9 @@
 % Comparing a replay
 %-----------------------------------------------------------------------------%
 
-    % One compare-class atom ([RFCS.3.4], [LFST.9.3.1]) as its field number and its
-    % body's bytes. Never a `pump_wcet_ns` BoundsError ([LFST.9.2.1]).
+    % One atom the engine produced, which replay checks ([LFST.9.2], [LFST.9.3.1]),
+    % as its field number and its body's bytes. Never a `pump_wcet_ns` BoundsError
+    % ([LFST.9.2.1]).
     %
 :- type compare_atom
     --->    compare_atom(
@@ -155,14 +156,14 @@
 :- pred split_timetag(compare_atom::in, list(list(uint8))::out, uint64::out)
     is semidet.
 
-    % A recorder on a replaying engine that keeps only the compare-class atoms,
+    % A recorder on a replaying engine that keeps only the atoms replay checks,
     % writing each as `encode_recording` does.
     %
 :- type capture.
 
 :- func capture_init(instant) = capture.
 
-    % The compare-class atoms one step's effects write. `First` is the `seq` of the
+    % The checked atoms one step's effects write. `First` is the `seq` of the
     % step's first event. An event that does not encode writes nothing.
     %
 :- pred capture_step(stream_meta::in, rfcs_ctx::in, uint64::in,
@@ -206,8 +207,8 @@
                             % on working memory when it is delivered.
 
                 dsm_compare :: list(recorded_compare),
-                            % Every compare-class atom, in stream order, as
-                            % written ([LFST.9.3.1]).
+                            % Every atom the engine produced, in stream order,
+                            % as written ([LFST.9.3.1]).
 
                 dsm_seeds :: list(recorded_seed)
                             % every `CacheSeed`, in stream order ([RFCS.26])
@@ -226,7 +227,7 @@
                 rsd_seed     :: cache_seed
             ).
 
-    % One compare-class atom as held, and where: `rcm_events` and `rcm_external` count
+    % One recorded atom replay checks, as held, and where: `rcm_events` and `rcm_external` count
     % the `dsm_events` and `dsm_external` read before it.
     %
 :- type recorded_compare
@@ -482,8 +483,8 @@ split_fields(Field, Body, R0, !Kept, !Timetag) :-
         split_fields(Field, Body, R1, !Kept, !Timetag)
     ).
 
-    % [RFCS.3.1]: the atoms a replay re-derives and compares, a `FactPublish`
-    % among them ([RFCS.27.2]).
+    % [LFST.9.2]: the atoms the engine produces, which a replay re-derives and
+    % checks, a `FactPublish` among them ([RFCS.27.2]).
     %
     %@spec [LFST.9.3.1]
 :- pred lfst_9_3_1_compared(atom_id::in, reader::in) is semidet.
@@ -1530,7 +1531,7 @@ read_atom(F, !Acc) :-
     read_known(Atom, F ^ fr_body, !Acc),
     note_compare(Atom, F ^ fr_body, Before, !Acc).
 
-    % [LFST.9.3.1]: a compare-class atom kept as written, with the counts of what was
+    % [LFST.9.3.1]: an atom replay checks, kept as written, with the counts of what was
     % read before it (`Before`), so a FactEmit or FactWithdraw is compared before its
     % own event is reached.
     %

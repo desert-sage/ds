@@ -137,7 +137,7 @@ Two `Bytes` operands are equal iff they have the same length and the same octet 
 `capacity N` bounds a `String` slot to at most `N` codepoints, counted as `len` counts them; `N` is a positive integer, and a slot without it is unbounded.
 
 - A slot of any other type is refused with `DS_VALIDATE_CAPACITY_BAD_TYPE`.
-- An `N` below 1 is refused with `DS_VALIDATE_CAPACITY_NOT_POSITIVE`.
+- An `N` below 1 is refused with `DS_VALIDATE_CAPACITY_NOT_POSITIVE`, and one above 4294967295 with `DS_VALIDATE_CAPACITY_TOO_LARGE`.
 - A string literal written to a slot it exceeds is refused with `DS_VALIDATE_CAPACITY_LITERAL_EXCEEDED`.
 - `capacity` is required only where a capability's clause requires it: under [`linear_scan: false`](../capabilities/linear-scan.md#linear_scan-false), on a `String` slot read by a regex match or an ordering comparison.
 

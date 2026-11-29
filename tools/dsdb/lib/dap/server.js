@@ -157,7 +157,8 @@ export async function runDap({ input, write, log, libs = [] }) {
             opened = await openSession({ kinds, search, width: 100, banner: false }, say, "ds dap");
         } catch (err) {
             if (err instanceof Unreadable) throw new Refused(err.message);
-            if (err instanceof Error && (err.name === "DsError" || err.name === "CompileRefused")) throw new Refused(err.message);
+            if (err instanceof Error && ["DsError", "CompileRefused", "InternalCompilerError"].includes(err.name))
+                throw new Refused(err.message);
             throw err;
         }
         // [NDBG.14r.6.5]: a trace the binding check refuses is fatal to the
@@ -501,6 +502,7 @@ async function sourceLines(source, search) {
         dsc = await compileFile(ds, source, search);
     } catch (err) {
         if (err instanceof Error && err.name === "CompileRefused") throw new Refused(`${source} does not compile:\n${err.message}`);
+        if (err instanceof Error && err.name === "InternalCompilerError") throw new Refused(err.message);
         throw err;
     }
     const e = new ds.Engine();

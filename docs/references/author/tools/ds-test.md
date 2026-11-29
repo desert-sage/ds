@@ -7,14 +7,14 @@
 
 ### `ds test`
 
-**`ds test [-L DIR]... [--program PROG.ds] FILE...`**
+**`ds test [-L DIR]... [--program PROG.ds|PROG.dsc] FILE...`**
 
 Runs the test cases in each `.ds`, `.dstest` or `.dsc` file on libds, and reports pass or fail per case. A test case is a [`test`](dstest.md#test) the artefact carries. `ds test` is a form of [`ds`](dsdb.md#the-ds-command).
 
 | Option | Value | Meaning |
 |---|---|---|
 | `-L`, `--search-path` | a directory | adds a directory to the search path, and repeats |
-| `--program` | a `.ds` | the program a library's tests run under |
+| `--program` | a `.ds` or a `.dsc` | the program a library's tests run under; a `.dsc` is the compiled program, and nothing is compiled |
 | `-h`, `--help` | none | prints the usage |
 
 A `.ds` compiles with its own directory, then each `-L` directory, on the [search path](../lang/imports.md#search-path). Each program compiles once, and each case runs once however many files name it.
@@ -36,22 +36,25 @@ ds test -L lib rules.ds
 
 A library's tests run under `--program`, or with no `--program`, under the one program in the library's directory that imports it.
 
+With `--program PROG.dsc`, each `.ds` or `.dstest` named runs its module's cases from that artefact. The module is the one whose source the artefact carries with the file's base name, its directory aside, and the file's text on disk, byte for byte.
+
 A file with no case to run is refused and the files after it still run, for any of:
 
 - a `.dstest` with no `.ds` of its stem beside it;
 - a file that is no `.ds`, `.dstest` or `.dsc`;
-- a `.ds` that does not compile;
+- a `.ds` that does not compile, or whose compile `dsc` stops before it finishes;
+- with `--program PROG.dsc`, a file whose name and text match no source the artefact carries;
 - a library that `--program` does not import;
 - with no `--program`, a library that no program, or more than one, in its directory imports;
 - a file whose run carries no test case.
 
-*(Source: tools/dsdb/lib/cli/main.js)*
+*(Spec: [RDSC.14.2.3], Source: tools/dsdb/lib/cli/main.js)*
 
 ### Report
 
 On standard output:
 
-- each case's line, `[PASS] "name"` or `[FAIL] "name"`;
+- each case's line, `[PASS] <file> "name"` or `[FAIL] <file> "name"`, where `<file>` is the case's module's `.ds` as the artefact's source names it: the program as given, a library as the search path found it, or `module <id>` for an artefact compiled without its sources;
 - under a failed case, indented, each failure and each assertion that did not hold, with what it wanted and what the run observed, then each fault event the case's engine raised, in stream order;
 - a line naming the files ahead of a program's cases, when more than one program runs or the file is not the program itself;
 - the last line, `ds test: P/N cases passed`, or `ds test: no case ran` with no case run.
@@ -80,8 +83,8 @@ A refused file goes to standard error, prefixed `ds test:`.
 | Status | Meaning |
 |---|---|
 | `0` | every case of every file passed, or help was asked for |
-| `1` | a case failed, or a file did not compile, had no program to run under or held no test case |
-| `2` | a usage error: no FILE, an unknown option or an option with no value |
+| `1` | a case failed, or a file was refused, as [Which cases run](#which-cases-run) lists |
+| `2` | a usage error: no FILE, an unknown option, an option with no value, or a `--program` that is neither a `.ds` nor a `.dsc` |
 | `4` | a file that cannot be read, or `@ds-lang/ds` not installed |
 
 *(Source: tools/dsdb/lib/cli/main.js)*

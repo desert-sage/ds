@@ -183,8 +183,8 @@ export function stagingPort(ds, search) {
             try {
                 return await ds.compileFile(join(dir, entry), { searchPath: [dir, ...search] });
             } catch (err) {
-                // Its diagnostics cite the staged file by path.
-                if (err instanceof Error && err.name === "CompileRefused")
+                // Its diagnostics, or why it stopped, cite the staged file by path.
+                if (err instanceof Error && (err.name === "CompileRefused" || err.name === "InternalCompilerError"))
                     err.message = err.message.replaceAll(join(dir, sep), "");
                 throw err;
             }

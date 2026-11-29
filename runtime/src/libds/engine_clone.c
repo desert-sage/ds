@@ -308,8 +308,10 @@ static ds_result_t clone_pending_samples(const ds_engine_t *src,
     return DS_OK_R;
 }
 
-/* The integrator's callbacks are not copied ([NLFC.8.3]). */
-static void clone_ds_config(const ds_engine_t *src, ds_engine_t *dst)
+/* The integrator's callbacks are not copied ([NLFC.8.3]). DS_ERR_OOM when the run
+ * or tier id cannot be copied: a clone without them derives other event_ids
+ * ([LFST.5.6]), against [NLFC.8.1]. What was copied is dst's, freed with it. */
+static ds_result_t clone_ds_config(const ds_engine_t *src, ds_engine_t *dst)
 {
     dst->clock     = src->clock;
 
@@ -325,8 +327,11 @@ static void clone_ds_config(const ds_engine_t *src, ds_engine_t *dst)
     /* The same identity: a clone derives the same event_id for the same fact. */
     DS_FREE(dst->run_id);
     DS_FREE(dst->tier_id);
-    dst->run_id  = src->run_id  ? DS_STRDUP(src->run_id)  : NULL;
-    dst->tier_id = src->tier_id ? DS_STRDUP(src->tier_id) : NULL;
+    bool oom = false;
+    dst->run_id  = sdup(src->run_id,  &oom);
+    dst->tier_id = sdup(src->tier_id, &oom);
+    if (oom) return DS_ERR_R(DS_ERR_OOM, "clone: run or tier id");
+    return DS_OK_R;
 }
 
 ds_result_t ds_engine_clone(const ds_engine_t *src, ds_engine_t **out_dst)
@@ -358,7 +363,7 @@ ds_result_t ds_engine_clone(const ds_engine_t *src, ds_engine_t **out_dst)
     if ((r = clone_act_attach(&cx, src, dst)).status != DS_OK) goto fail;
     if ((r = clone_misc_arrays(src, dst)).status != DS_OK) goto fail;
     if ((r = clone_pending_samples(src, dst)).status != DS_OK) goto fail;
-    clone_ds_config(src, dst);
+    if ((r = clone_ds_config(src, dst)).status != DS_OK) goto fail;
 
     if (cx.oom) { r = DS_ERR_R(DS_ERR_OOM, "ds_engine_clone: sticky OOM"); goto fail; }
 

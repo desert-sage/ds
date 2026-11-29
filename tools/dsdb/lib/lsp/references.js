@@ -3,10 +3,15 @@
 //
 // References and rename, across the program: the
 // document and every library it imports, transitively. An import resolves as
-// the compiler resolves it ([LIMP.3.1.4]): `import a.b` is `<dir>/a/b.ds` on
-// the first search-path entry that has it, the importing file's own
-// directory first. A library that does not resolve, or does not parse, is
-// left out; the compiler reports it.
+// the compiler resolves it ([LIMP.3.1.4]): `import a.b` is `<dir>/a/b.ds` on a
+// search-path entry, the entries being the ones the document's compile
+// takes, in order: the document's own directory, the library directories, and
+// last the bundled standard library ([LIMP.3.3.1]). Every file of the program
+// resolves its imports against that one list, as `dsc` does with one map of
+// every library under it. A name more than one distinct entry holds is
+// ambiguous ([LIMP.3.1.3]): `dsc` refuses the import, so it resolves to
+// nothing here. A library that does not resolve, or does not parse, is left
+// out; the compiler reports it.
 //
 // What a name refers to is decided per file, the way the file sees it: a
 // schema or constant declared there, or one a `from L import X` brings in,
@@ -19,10 +24,10 @@
 // expression carries its own.
 
 import { walk } from "../ast/read.js";
-import { bindings, declName, nameRange, patternBodies, typeName, wordAt, declAt } from "./analysis.js";
+import { bindings, declName, nameRange, patternBodies, spans, typeName, wordAt, declAt } from "./analysis.js";
 
-/** @import { Module, Rule, Schema, Slot, decl_t, type_ref_t } from "../ast/nodes.js" */
-/** @import { NameRange } from "./analysis.js" */
+/** @import { Module, Rule, Schema, Service, Slot, decl_t, type_ref_t } from "../ast/nodes.js" */
+/** @import { NameRange, Target } from "./analysis.js" */
 
 /**
  * One file of the program.
@@ -55,45 +60,57 @@ import { bindings, declName, nameRange, patternBodies, typeName, wordAt, declAt 
 /**
  * The program rooted at a document.
  * @param {{ uri: string, path: string | null, lines: string[], tree: Module }} root
- * @param {string[]} search  library directories, after a file's own
+ * @param {string[]} search  library directories, after the document's own; the bundled standard library last
  * @param {Sources} src
  * @returns {Unit}
  */
 export function program(root, search, src) {
+    const dirs = distinct(root.path === null ? search : [dirOf(root.path), ...search]);
     /** @type {Map<string, Unit>} */
     const byPath = new Map();
+    /** @type {Map<string, Unit | null>} each import name, to the library it resolves to */
+    const byName = new Map();
     /** @param {Unit} unit */
     const link = (unit) => {
         for (const d of unit.tree.body) {
             if (d._type !== "Import" && d._type !== "ImportFrom") continue;
-            const lib = library(unit, d.path);
+            const lib = library(d.path);
             if (lib === null) continue;
             if (d._type === "Import") unit.modules.set(d.asname ?? d.path.join("."), lib);
             else for (const a of d.names) unit.bare.set(a.asname ?? a.name, { unit: lib, name: a.name });
         }
     };
     /**
-     * @param {Unit} from
      * @param {string[]} segments
      * @returns {Unit | null}
      */
-    const library = (from, segments) => {
-        const dirs = from.path === null ? search : [dirOf(from.path), ...search];
+    const library = (segments) => {
+        const name = segments.join(".");
+        const known = byName.get(name);
+        if (known !== undefined) return known;
+        /** @type {Array<{ path: string, text: string }>} every entry's file for the name */
+        const found = [];
         for (const dir of dirs) {
             const path = [dir, ...segments].join("/") + ".ds";
-            const known = byPath.get(path);
-            if (known !== undefined) return known;
-            const text = src.read(path);
-            if (text === null) continue;
-            const tree = src.tree(text, path);
-            if (tree === null) return null;
-            /** @type {Unit} */
-            const unit = { uri: src.uri(path), path, lines: text.split(/\r\n|\n|\r/), tree, modules: new Map(), bare: new Map() };
-            byPath.set(path, unit);
-            link(unit);
-            return unit;
+            const text = byPath.has(path) ? "" : src.read(path);
+            if (text !== null) found.push({ path, text });
         }
-        return null;
+        byName.set(name, null);
+        if (found.length !== 1) return null;
+        const [{ path, text }] = found;
+        const already = byPath.get(path);
+        if (already !== undefined) {
+            byName.set(name, already);
+            return already;
+        }
+        const tree = src.tree(text, path);
+        if (tree === null) return null;
+        /** @type {Unit} */
+        const unit = { uri: src.uri(path), path, lines: text.split(/\r\n|\n|\r/), tree, modules: new Map(), bare: new Map() };
+        byPath.set(path, unit);
+        byName.set(name, unit);
+        link(unit);
+        return unit;
     };
     /** @type {Unit} */
     const top = { ...root, modules: new Map(), bare: new Map() };
@@ -104,6 +121,26 @@ export function program(root, search, src) {
 
 /** @param {string} path */
 const dirOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/"))) || "/";
+
+/**
+ * The search path with an entry named twice kept once, where it first
+ * stands: one directory listed twice is one entry, not an ambiguity, as for
+ * `dsc`. Entries compare as text with a trailing `/` dropped.
+ * @param {string[]} dirs
+ */
+function distinct(dirs) {
+    /** @type {Set<string>} */
+    const seen = new Set();
+    /** @type {string[]} */
+    const out = [];
+    for (const d of dirs) {
+        const key = d.length > 1 ? d.replace(/\/+$/, "") : d;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(key);
+    }
+    return out;
+}
 
 /**
  * Every file of the program, the root first.
@@ -155,6 +192,73 @@ function lookupType(unit, ref) {
 }
 
 /**
+ * The schema a schema reference names in a file, written plain or qualified,
+ * with the file that declares it.
+ * @param {Unit} unit
+ * @param {type_ref_t} ref
+ * @returns {{ unit: Unit, schema: Schema } | null}
+ */
+export function schemaOf(unit, ref) {
+    const found = lookupType(unit, ref);
+    return found !== null && found.decl._type === "Schema" ? { unit: found.unit, schema: found.decl } : null;
+}
+
+/**
+ * Every service a `call` in the program may name: each one its files
+ * declare, by its dotted name ([LGRA.10.1.6]). A name two files declare is
+ * the first's, the root first.
+ * @param {Unit} top
+ * @returns {Map<string, { unit: Unit, decl: Service }>}
+ */
+export function services(top) {
+    /** @type {Map<string, { unit: Unit, decl: Service }>} */
+    const out = new Map();
+    for (const u of units(top))
+        for (const d of u.tree.body)
+            if (d._type === "Service" && !out.has(d.name.join("."))) out.set(d.name.join("."), { unit: u, decl: d });
+    return out;
+}
+
+/**
+ * The service a `call` at a position names, where the position is on its
+ * name: `call pager.page …` anywhere on `pager.page`.
+ * @param {Unit} unit
+ * @param {number} line
+ * @param {number} col
+ * @returns {string | null}  its dotted name
+ */
+export function calledAt(unit, line, col) {
+    const d = declAt(unit.tree, line, col);
+    if (d?._type !== "Rule") return null;
+    for (const n of walk(d)) {
+        if (n._type !== "ServiceCall" || n.lineno !== line) continue;
+        const name = n.service.join(".");
+        const r = nameRange(unit.lines, n, name);
+        if (r.end > r.start && col >= r.start && col <= r.end) return name;
+    }
+    return null;
+}
+
+/**
+ * A reference as hover and definition take it: what it names, and the file
+ * declaring it.
+ * @param {Ref} ref
+ * @returns {{ unit: Unit, t: Target } | null}
+ */
+export function targetOf(ref) {
+    switch (ref.kind) {
+    case "decl": return { unit: ref.unit, t: { kind: "decl", decl: ref.decl, name: ref.name } };
+    case "slot": return { unit: ref.unit, t: { kind: "slot", schema: ref.schema, slot: ref.slot } };
+    case "binding": {
+        const body = bindings(ref.rule).get(ref.name);
+        if (body === undefined) return null;
+        const schema = schemaOf(ref.unit, body.type)?.schema ?? null;
+        return { unit: ref.unit, t: { kind: "binding", name: ref.name, body, schema } };
+    }
+    }
+}
+
+/**
  * What the name at a position refers to, in the program.
  * @param {Unit} unit  the position's file
  * @param {number} line
@@ -180,8 +284,9 @@ export function refAt(unit, line, col) {
             return null;
         }
         if (bs.has(w.word)) return { kind: "binding", unit, rule: d, name: w.word };
+        // `emit Alert sensor: …`, or `sensor: …` in the emit's block: a slot of Alert.
         for (const n of walk(d)) {
-            if ((n._type === "Emit" || n._type === "Publish" || n._type === "RecordEvent") && n.lineno === line
+            if ((n._type === "Emit" || n._type === "Publish") && spans(n, line, col)
                 && [...n.args, ...n.block].some((k) => k.arg === w.word && k.lineno === line)) {
                 const s = lookupType(unit, n.schema);
                 const slot = s?.decl._type === "Schema" ? s.decl.slots.find((x) => x.name === w.word) : undefined;
@@ -250,7 +355,7 @@ function declSites(unit, ref, add) {
         for (const body of patternBodies(d.lhs))
             if (body.type.name === ref.name && same(lookupType(unit, body.type))) add(unit, nameRange(unit.lines, body, ref.name));
         for (const n of walk(d)) {
-            if ((n._type === "Emit" || n._type === "Publish" || n._type === "RecordEvent")
+            if ((n._type === "Emit" || n._type === "Publish")
                 && n.schema.name === ref.name && same(lookupType(unit, n.schema)))
                 add(unit, nameRange(unit.lines, n, ref.name));
             else if (n._type === "Name" && n.id === ref.name && !bs.has(n.id) && same(lookup(unit, n.id)))
@@ -264,7 +369,7 @@ function declSites(unit, ref, add) {
 
 /**
  * Sites in one file of a slot: read through a binding of its schema, or
- * written by an emit, publish or record of it.
+ * written by an emit or publish of it.
  * @param {Unit} unit
  * @param {Extract<Ref, { kind: "slot" }>} ref
  * @param {(unit: Unit, range: NameRange) => void} add
@@ -279,7 +384,7 @@ function slotSites(unit, ref, add) {
         for (const n of walk(d)) {
             if (n._type === "Attribute" && n.attr === ref.slot.name && n.value._type === "Name" && of.has(n.value.id))
                 add(unit, attrRange(unit.lines, n));
-            else if ((n._type === "Emit" || n._type === "Publish" || n._type === "RecordEvent") && isSchema(n.schema))
+            else if ((n._type === "Emit" || n._type === "Publish") && isSchema(n.schema))
                 for (const k of [...n.args, ...n.block]) if (k.arg === ref.slot.name) add(unit, nameRange(unit.lines, k, k.arg));
         }
     }

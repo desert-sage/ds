@@ -67,3 +67,14 @@ option('harden', type: 'string',
        description: 'The portable exploit mitigations, libds.build\'s `harden`; empty for a build linking an instrumented libds.a.')
 option('harden_cfi', type: 'string', value: '',
        description: 'The architecture\'s control-flow protection, libds.build\'s `harden_cfi`: -fcf-protection=full on x86_64, -mbranch-protection=standard on aarch64.')
+
+# THE C++ RUNTIME INSIDE `_pyds.so`. libds.a carries ds_re2.o, so the glue
+# links a C++ runtime. Off, it is the system's shared libstdc++, which a
+# manylinux wheel may need: the policy lists it. A musllinux wheel may need
+# libc alone, so the musl rows link libstdc++ and libgcc into the extension, as
+# the release `dsc` links libstdc++ (scripts/release/release_dsc.py). The
+# caller says, as it says `vendored`.
+#
+#   pip wheel -Csetup-args=-Dstatic_cxx=true ...
+option('static_cxx', type: 'boolean', value: false,
+       description: 'Link libstdc++ and libgcc statically into _pyds.so, so it needs no C++ runtime of the system\'s. For a musllinux wheel.')

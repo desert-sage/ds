@@ -197,7 +197,7 @@ log info "{r.id} at {r.level:.2f} {{raw}}"
 
 A site is admitted in `log` strings, `call` kwarg values, `emit` and `publish` slot values, the `call ... as` correlation, and the key of `cached(...)`.
 
-A valid `{path}` in any other string, such as a `let` right-hand side, a `where` predicate or an operand, is refused with `DS_VALIDATE_INTERP_INERT_POSITION`. In a `cached(...)` key, a segment reading a nullable slot or a `Json` sub-path is refused with `DS_VALIDATE_INTERP_NULLABLE_KEY`.
+A valid `{path}` in any other string, such as a `let` right-hand side, a `where` predicate or an operand, is refused with `DS_VALIDATE_INTERP_INERT_POSITION`, except the key of a `cache` or `cache_delete`, refused as [Cache key](cache.md#cache-key) states. In a `cached(...)` key, a segment reading a nullable slot or a `Json` sub-path is refused with `DS_VALIDATE_INTERP_NULLABLE_KEY`.
 
 ```ds expression error=DS_VALIDATE_INTERP_INERT_POSITION
 "{r.id}"
@@ -211,9 +211,10 @@ A valid `{path}` in any other string, such as a `let` right-hand side, a `where`
 |---|---|
 | an unknown leading name | `DS_VALIDATE_UNKNOWN_BINDING` |
 | a body outside the path grammar: a call, an operator | `DS_VALIDATE_INTERP_BAD_PATH` |
+| any other unescaped `{` or `}` that forms no valid site, in any string position | `DS_VALIDATE_INTERP_BAD_PATH` |
 | a value kind the compiler cannot render; a whole `Json` value, or a `let` bound to one | `DS_VALIDATE_INTERP_UNSUPPORTED` |
 
-Any other unescaped `{` or `}` that forms no valid site is a compile error. A site takes a bound path, not an expression.
+A refused brace is never kept as literal text. A `json()` argument, a docstring and a unit's `label` are outside these rules: their braces are literal text. A site takes a bound path, not an expression.
 
 ```ds action error=DS_VALIDATE_INTERP_BAD_PATH
 log info "{r.level + 1.0}"
@@ -272,7 +273,7 @@ A format not starting with `%` sets a value's digits or text, sign, width and pr
 | `d` | an `Int` in decimal |
 | `x`, `X` | an `Int` in hexadecimal, lowercase or uppercase digits; no prefix; a negative value is `-` and its magnitude |
 | `b` | an `Int` in binary; no prefix; a negative value is `-` and its magnitude |
-| `f` | fixed-point, never with an exponent: correctly rounded to the precision or six places, ties to even; an `Int` renders as the `Float` of its value; `±Inf` is `inf` or `-inf`; a negative value keeps its sign when every digit is zero; precision `0` writes no point |
+| `f` | fixed-point, never with an exponent: correctly rounded to the precision or six places, ties to even; an `Int` renders as the `Float` of its value; `±Inf` is `inf` or `-inf`; a NaN is `nan` and is not negative, whatever its sign bit, so under `+` it is `+nan`; a negative value keeps its sign when every digit is zero; precision `0` writes no point |
 | `s` | the `String`; a precision keeps at most that many code points |
 | `u` | [Unit format](../units/checking.md#unit-format), rendered as a `String` is: it aligns left by default, a precision keeps at most that many code points, and `+` and `0` have no effect |
 

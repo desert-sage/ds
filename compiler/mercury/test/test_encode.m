@@ -41,6 +41,7 @@
 :- import_module dsc.
 :- import_module dsc.capability.
 :- import_module dsc.diag.
+:- import_module dsc.parse_codes.
 :- import_module dsc.validate_codes.
 :- import_module dsc.dialect.
 :- import_module dsc.driver.
@@ -849,13 +850,13 @@ source_cases(!T, !IO) :-
         !T, !IO),
 
     % Both slots are unit-typed and their wire kinds differ, because their
-    % dimensions declare different storage ([LUNI.7.1]): `Int` for an `int64`
+    % dimensions declare different storage ([LUNI.7.1]): `Int` for an `Int`
     % dimension. Made `Float`, it would still load.
     check_source("[LUNI.7.1] a unit slot takes its dimension's declared storage",
-        "unit dimension warmth storage float64 base therm\n" ++
+        "unit dimension warmth storage Float base therm\n" ++
         "unit therm: warmth\n" ++
         "unit celsius: warmth = x + 273.15\n" ++
-        "unit dimension currency_usd storage int64 base usd\n" ++
+        "unit dimension currency_usd storage Int base usd\n" ++
         "unit usd: currency_usd\n" ++
         "\n" ++
         "schema Reading:\n" ++
@@ -1261,7 +1262,7 @@ source_cases(!T, !IO) :-
     %
     % @spec [RDSC.6a.2.4]
     KwSource =
-        "unit dimension warmth storage float64 base therm\n"
+        "unit dimension warmth storage Float base therm\n"
             ++ "unit therm: warmth\n"
             ++ "unit celsius: warmth = x + 273.15\n\n"
             ++ "service lamp.set:\n"
@@ -1339,7 +1340,7 @@ source_cases(!T, !IO) :-
     check("[RDSC.6a.2.7] any other type is as declared",
         ( if
             KwargOf([],
-                "unit dimension warmth storage float64 base therm\n"
+                "unit dimension warmth storage Float base therm\n"
                     ++ "unit therm: warmth\n\n"
                     ++ "service svc.x:\n    kwarg a: Int\n    kwarg b: therm\n"
                     ++ "    kwarg c: warmth\n    kwarg d: Schema\n"
@@ -1349,7 +1350,7 @@ source_cases(!T, !IO) :-
     check("[RDSC.6a.2.7] a library's unit and opaque kwargs are as it declares "
             ++ "them",
         ( if
-            KwargOf(["u" - ("unit dimension warmth storage float64 base therm\n"
+            KwargOf(["u" - ("unit dimension warmth storage Float base therm\n"
                     ++ "unit therm: warmth\n\nopaque type Secret over Bytes\n\n"
                     ++ "service svc.x:\n    kwarg t: therm\n    kwarg s: Secret\n"
                     ++ "    no response\n")],
@@ -1369,7 +1370,7 @@ source_cases(!T, !IO) :-
     % `dsc.imports.limp_1_5_kwarg`, and `service_kwarg_of` through
     % `dsc.resolve.kwarg_scope`. On a `mark` kwarg 5 marks are 5, and on a `warmth`
     % one 15 in the base unit, not 10.
-    MarkLibs = ["a" - ("unit dimension warmth storage float64 base base_a\n"
+    MarkLibs = ["a" - ("unit dimension warmth storage Float base base_a\n"
             ++ "unit base_a: warmth\nunit mark: warmth = x * 2\n"),
         "c" - ("from a import warmth\n\nunit mark: warmth = x * 3\n\n"
             ++ "service svc.x:\n    kwarg d: warmth default 5_mark\n"
@@ -1384,7 +1385,7 @@ source_cases(!T, !IO) :-
     % [RDSC.6a.2.4]'s two quantity rows, through `rdsc_6a_2_4_text`'s unit
     % arm, read back by the runtime's loader:
     % - a unit symbol is the quantity in that unit: `24_tick` on a `dozen`
-    %   kwarg is `2`, decimal because `tally` declares `storage int64`, and
+    %   kwarg is `2`, decimal because `tally` declares `storage Int`, and
     %   `-10_celsius` on a `celsius` one is `-10.0`;
     % - a dimension is the quantity in its base unit: `-10_celsius` on a
     %   `warmth` kwarg is `263.15` therms, and `24_tick` on a `tally` one
@@ -1398,10 +1399,10 @@ source_cases(!T, !IO) :-
     %
     % @spec [RDSC.6a.2.4]
     QtySource =
-        "unit dimension warmth storage float64 base therm\n"
+        "unit dimension warmth storage Float base therm\n"
             ++ "unit therm: warmth\n"
             ++ "unit celsius: warmth = x + 273.15\n"
-            ++ "unit dimension tally storage int64 base tick\n"
+            ++ "unit dimension tally storage Int base tick\n"
             ++ "unit tick: tally\n"
             ++ "unit dozen: tally = x * 12\n\n"
             ++ "service oven.set:\n"
@@ -1797,7 +1798,7 @@ source_cases(!T, !IO) :-
     % [RDSC.5.8.6]'s matrix: `Every` the six scalar kinds and a unit-typed slot
     % (`double`, by [LUNI.7.1]'s storage), `Ref` the fact reference, `Aged`
     % the `ttl` lifecycle.
-    EverySource = "unit dimension warmth storage float64 base therm\n"
+    EverySource = "unit dimension warmth storage Float base therm\n"
             ++ "unit therm: warmth\n\n"
             ++ "schema Every scope logical:\n"
             ++ "    entity_id: String key\n"
@@ -1821,7 +1822,7 @@ source_cases(!T, !IO) :-
     % every kind that admits `?`, beside a non-nullable key.
     % `proto_matches_slots` compares label and type both ways; the literal
     % text pins the spelling.
-    NullableSource = "unit dimension warmth storage float64 base therm\n"
+    NullableSource = "unit dimension warmth storage Float base therm\n"
             ++ "unit therm: warmth\n\n"
             ++ "schema Maybe scope logical:\n"
             ++ "    entity_id: String key\n"
@@ -4086,7 +4087,7 @@ source_cases(!T, !IO) :-
 
     % A declared unit of the wrong dimension at a duration position.
     check_refused("[LLEX.12.8] a ttl in a non-time unit is a dimension error",
-        "unit dimension span storage float64 base stride\n" ++
+        "unit dimension span storage Float base stride\n" ++
         "unit stride: span\n" ++
         "\n" ++
         "schema R scope ttl 30_stride:\n" ++

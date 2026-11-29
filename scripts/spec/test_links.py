@@ -158,6 +158,9 @@ HARNESSES: tuple[Harness, ...] = (
     # TestFloat's generator and verifier, linked against libds.a and run by
     # `testfloat`, which its own paths select.
     _h("runtime/tests/testfloat/", "testfloat", "capi", {"libds"}, True),
+    # The armv6hf row's RE2 seam, linked against the row's libds.a and run as
+    # an ARM1176 by `armv6hf-libds`, which its own paths select.
+    _h("runtime/tests/libds/armv6hf/", "armv6hf-libds", "capi", {"libds"}, True),
     _h("runtime/tests/", "(none per PR)", "capi", {"libds"}, False),
     _h("compiler/mercury/test/", "compiler", "compiler", {"dsc"}, True),
     _h("bindings/python/", "pyds", "binding", {"pyds"}, True),

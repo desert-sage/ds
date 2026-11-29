@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# A fault in one kwarg beside a `null` in another abandons the activation, and
+# counts no `ds.calls.arg_error_total` ([LNUL.11.1], [NMET.4.1]). `x` reads a
+# Json leaf that is present and JSON `null` ([LNUL.8.4]); `y`, a Float
+# ([LEXP.7.4]), traps when `d` is 0 ([LEXP.7.15.1]). With `d` 1 only the `null` is left: the call is not made, it is
+# counted, and the log after it runs.
+
+service svc.n:
+    kwarg x: Float
+    kwarg y: Float
+    no response
+
+schema E scope logical:
+    id: Int key
+    payload: Json mutable
+    d: Int mutable
+
+rule send:
+    E e
+->
+    log info "before {e.id}"
+    call svc.n x: e.payload.x y: 10 / e.d nocooldown
+    log info "after {e.id}"
+
+rule handler:
+    ComputationError f
+->
+    log info "{f.kind} {f.rule}"

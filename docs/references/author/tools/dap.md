@@ -517,7 +517,7 @@ An entry carries `kind`, `cooldown` or `ttl`, `rule_name` or `fact_id`, `ends_at
 
 `ds/assertFact` injects a fact while paused.
 
-At the end of a live run, it lands in the run as an input. Anywhere else, the adapter opens a fork at the position with the fact asserted, and the session follows the fork.
+At the end of a live run, it lands in the run as an input. Anywhere else, the adapter opens a fork at the position with the fact asserted, and the session follows the fork. A position inside a pump forks where that pump ends, as [Inside a pump](#inside-a-pump) states.
 
 `slots` is one row, each value read as the slot's type. The fact takes its schema's lifetime, and a request with a `ttl` is refused. The response is `fact_id`, `timeline` and `message`, which also goes out as an `output` event.
 
@@ -544,6 +544,14 @@ The response is `timeline` and `message`, which also goes out as an `output` eve
 `response` and `error` are as for [`ds/installMock`](#dsinstallmock). A `corr` that names no waiting call is refused.
 
 *(Spec: [NDBG.14.19.1])*
+
+### Inside a pump
+
+A change asked for while the session is stopped inside a pump, at a replay breakpoint or after an `action` or `rule` step, is made at the settled point where that pump ends.
+
+The fork the change opens starts there, so every firing the session has already shown still happens. An `output` event names the instant the change was made at. With no settled point after the position, the request is refused. A refused request opens no fork, and leaves the session where it was.
+
+*(Spec: [NDBG.14.13.4], Source: tools/dsdb/lib/dap/adapter.js)*
 
 ### `ds/installMock`
 

@@ -22,9 +22,6 @@
  * alone). */
 static int is_unallocated_number(uint32_t op)
 {
-    /* The transcendentals. Both enums declare them and builtins.c registers
-       them, so this skip only leaves them unchecked. */
-    if ((op >= 8 && op <= 11) || (op >= 13 && op <= 22)) return 1;
     /* Reserved in builtin_fn.proto: the belief plane's candidate-set ops. */
     if (op == 42 || op == 43) return 1;
     /* FN_ALERT: a live tombstone in builtin_fn.proto, not in the C enum. */
@@ -47,9 +44,6 @@ static int is_unallocated_number(uint32_t op)
     if (op == 84 || op == 135 || op == 136) return 1;
     /* Reserved: FN_HAMMING and FN_LEVENSHTEIN. */
     if (op == 38 || op == 39) return 1;
-    /* FN_BITS .. FN_TRAILING_ZEROS: declared and registered, and left
-       unchecked by this skip, as the transcendentals are. */
-    if (op >= 146 && op <= 150) return 1;
     return 0;
 }
 

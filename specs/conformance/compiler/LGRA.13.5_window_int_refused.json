@@ -1,0 +1,10 @@
+{
+    "id": "LGRA.13.5_window_int_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.13.5]: a `sliding` or `tumbling` window is a `time_expr` ([LGRA.2.8.1]), and one that is not, here an `Int`, is DS_VALIDATE_SERIES_WINDOW_NOT_DURATION. Pin: `mean sliding 5`, read by a rule. It was refused before as DS_VALIDATE_RULE_NOT_LOWERED. PATH PINNED: `dsc.validate.lgra_13_5_line`, whose `lgra_13_5_duration` fails on an `Int`.",
+    "rules_ds": "use default\n\nschema Sensor scope logical:\n    entity_id: String key\n    state: Float mutable\n\nseries Sensor.state:\n    mean sliding 5\n\nrule trig:\n    Sensor t where t.mean > 0.0\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_SERIES_WINDOW_NOT_DURATION"
+    }
+}

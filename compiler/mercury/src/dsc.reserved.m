@@ -5,7 +5,7 @@
 %
 % [LLEX.9.6]'s reserved words, one fact per row of the clause's `data` table.
 %
-% 158 rows; sha256 (first 16) of the rows as JSON: 707c1e24d84f559c.
+% 157 rows; sha256 (first 16) of the rows as JSON: 7ae3da757869b092.
 % The `p1` .. `p99` family has no row ([LLEX.9.5]) and is not here.
 %-----------------------------------------------------------------------------%
 
@@ -138,7 +138,6 @@ llex_9_6_reserved_word("publish", rb_grammar).
 llex_9_6_reserved_word("published", rb_grammar).
 llex_9_6_reserved_word("pvariance", rb_aggregation).
 llex_9_6_reserved_word("rate", rb_aggregation).
-llex_9_6_reserved_word("record_event", rb_grammar).
 llex_9_6_reserved_word("recorded", rb_grammar).
 llex_9_6_reserved_word("required", rb_grammar).
 llex_9_6_reserved_word("response", rb_grammar).

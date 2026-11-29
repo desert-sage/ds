@@ -10,8 +10,8 @@
 #include <stdint.h>
 
 /* Whether this target has a floating-point environment to pin ([LDET.3.6.1]). A
-   soft-float ARM build's helpers are always to-nearest, and libds.a may not
-   reference picolibc's fenv there (runtime/docker/mcu_allow/). */
+   soft-float ARM build's helpers are always to-nearest, and libds.a references
+   no C library fenv there, as on the microcontroller rows ([IARC.7.11]). */
 #if defined(__arm__) && !defined(__ARM_FP)
 #define DS_FP_ENV 0
 #else
@@ -189,7 +189,6 @@ struct ds_engine {
        builds a ds_series_decl_t (series/backend.h) from it for instance_new. */
     struct ds_series_decl_record {
         uint32_t atom_field;          /* the backing atom's DS_ATOM_SERIES_BACKEND_* */
-        uint32_t module_id;
         char    *schema_name;         /* owned */
         char    *slot_name;           /* owned */
         char    *identity_slot_name;  /* owned; "" for `by: none` */

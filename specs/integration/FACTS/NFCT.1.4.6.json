@@ -34,5 +34,35 @@
   "symbols": [
     "ds_schema_slot_from_stored",
     "ds_schema_slot_to_stored"
-  ]
+  ],
+  "checks": {
+    "alloy": [
+      {
+        "path": "formal/alloy/float_sources.als",
+        "name": "nfct_1_4_6__conversion_refuses_nan",
+        "tag": "spec",
+        "note": "The conversion as a source of Float operands: 'the value is a NaN' is `DS_ERR_NAN_REJECTED`, a row before the conversion's own, so a number a host hands either call is finite or an infinity when the slot's conversion computes on it. The number is stored in no slot, so [LEXP.4.2]'s refusal does not reach it. Only that row is modelled: the other statuses, their order and what the conversion computes are not. What [NDET.1.4]'s signalling-NaN exclusion takes from this clause."
+      },
+      {
+        "path": "formal/alloy/float_sources.als",
+        "name": "nfct_1_4_6__dropped_admits_signalling",
+        "tag": "derives",
+        "verdict": "proven",
+        "note": "With that row left out and the clause of every other source holding, a host's number reaches the slot's conversion as a signalling NaN: no other clause of the model gates this source. A `run`: the lane fails when it finds no instance."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "nfct_1_4_6__dropped_converts_without_an_int",
+        "tag": "derives",
+        "verdict": "proven",
+        "note": "With the call's answering as a rule would left out and every other clause holding, the unit still refuses in a rule and a host's call converts every class of Float with no Int: the clause states no refusal of its own, and no other clause of the model speaks of the call. A `run`: the lane fails when it finds no instance."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "nfct_1_4_6__host_call_answers_as_a_rule_would",
+        "tag": "spec",
+        "note": "The calls as a place a Float is cast into integer storage: each computes what the slot's conversion computes in a rule, writes its result only on success and reports a fault a rule's evaluation would raise as a status, so where the conversion is a tier-2 unit's of an integer-stored dimension the call answers as the unit answers. Only that is modelled: the statuses, their order and the conversion of a slot whose dimension stores `Float`, which makes no Int, are not. What [NDET.1.4]'s refusal before the conversion to Int takes from this clause."
+      }
+    ]
+  }
 }

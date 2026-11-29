@@ -78,7 +78,7 @@ certificate demands. Skip `Lemmas` bodies; grep it for the lemma you need.
 | `Rete/PumpBoundary` | Inputs each pumped to quiescence, [LFST.9.2.1]'s cadence: `rarc_5_6_4__apply`, `rarc_5_6_6__pump_tms`, `lfst_9_2_1__boundary`, `Lfst_9_2_1__canonical`; the boundary keeps the bridge (`iret_12_2__boundary_fixpoint`). | `Rarc_5_6_1__event`, `lfst_9_2_1__canonical_from_input`, the apply/boundary invariants. |
 | `Rete/TmsRanked` | What [IRET.12.2] rests on: on a program certified as [LCYC.3.1.1] admits it, the table is ranked at every state with the run invariant (`iret_12_3__certified_ranked`), so the count leaves live exactly the well-founded set (`iret_12_2__certified_exact`, through `PumpBoundary`'s `iret_12_3__boundary_ranked`). | `iret_12_3__certified_ranked`, `iret_12_3__rank`, `iret_12_4__row_justif`. |
 | `Rete/RecomputeDiff`, `RecomputeFire`, `RecomputeStrata`, `Lcyc/TmsWitnesses` | The exploration of a recursive admission: recompute-and-diff, a candidate for the mechanism that finds unfounded sets, which [IRET.12.2]'s last paragraph requires before emit-and-read cycles can be admitted. `RecomputeDiff` is the step at a boundary, exact against [LLOG.2.5]'s well-founded set (`llog_2_5__rd_exact`) and the identity on every certified program, through `TmsRanked`; `RecomputeFire` puts it after every action; `RecomputeStrata` confines it to the recursive strata; `Lcyc/TmsWitnesses` is the reach run the count gets wrong. No clause states the step: its elements are `gap__`, and what they show of [LLOG.2.5] is tied there. Leaves. | `gap__run_rd` for Main's examples. |
-| `Rete/TtlSweep` | The clock, the deadline table and the TTL sweep at every pump ([IRET.19.3], [IRET.22.6]; expiry is at or before the clock): `Iret_19_3__clocked`, `rarc_5_6_3__sweep`, `iret_11_4__run_ttl`, `Lfst_9_2_1__canonical_ttl`. Imported only by `Rete/NetworkTtl`. | `lfst_9_2_1__canonical_ttl_from_input`, `Iret_4_3__deadlines_ok`, `rarc_5_6_3__next_clock`. |
+| `Rete/TtlSweep` | The clock, the deadline table and the TTL sweep ([IRET.19.3], [IRET.22.6], RARC.5.6.3, RARC.7.15; expiry is at or before the clock): an input (`rarc_5_6_3__prepare`) is the clock's move or the data event and retracts nothing; a pump (`rarc_5_6_6__pump_ttl`) is the sweep at its entry, then the run. Two invariants: `Iret_19_3__inv_wf` between pumps, `Iret_19_3__inv` at a pump's end. Also `Iret_19_3__clocked`, `rarc_5_6_3__sweep`, `iret_11_4__run_ttl`, `Lfst_9_2_1__canonical_ttl`. | `lfst_9_2_1__canonical_ttl_from_input`, `Iret_4_3__deadlines_ok`, `Iret_4_3__deadlines_wf`, `rarc_5_6_6__pump_ttl`, `rarc_5_6_3__next_clock`. |
 
 Read for: what a phase does, why the refcount is correct, what a pump is.
 This chain encodes: well-founded is the contract, and the
@@ -112,7 +112,7 @@ chain 2 (the transfer with truth maintenance), then with the clock.
 | `Rete/NetworkTmsCascade` | Retracting facts one at a time (the network) reaches the state of the batch retraction (FireLoop): propagation composes along a shrink. | `rarc_5_6_5__propagate_shrink_compose`, `propagate_settled_id`, `iret_12_2__retract_ids_cons_live/_dead`. |
 | `Rete/NetworkTms` | The network engine with the dependency table; one phase agrees, and the cascade (`rlow_4_2_1__phase_agree`). | `Iret_12__net_state`, `iret_12_2__phase_net`, `phase_agree`, `retract_ids_agree`, `iret_19__engine_eta`. |
 | `Rete/NetworkTmsTransfer` | **The transfer with truth maintenance** (`rlow_4_2_1__transfer_tms`, `transfer_canonical`): TmsRun's and TmsTermination's results reach the network. | `rarc_5_6_4__apply_tms_net`, `iret_11_4__run_tms_net`, `run_tms_agree`, `apply_tms_agree`. |
-| `Rete/NetworkTtl` | **The transfer with ticks** (`rlow_4_2_1__transfer_ttl`), [LDTL.6.1]'s expiry order, [IRET.22.6] on the network. Leaf. | Nothing; read it for the clocked network. |
+| `Rete/NetworkTtl` | **The transfer with ticks** (`rlow_4_2_1__transfer_ttl`), [LDTL.6.1]'s expiry order, [IRET.22.6] on the network; the pump with the sweep at its entry on the network (`rarc_5_6_6__pump_ttl_net`), agreeing with `Rete/TtlSweep`'s (`rlow_4_2_1__pump_ttl_agree`). | `rarc_5_6_3__prepare_net`, `rarc_5_6_3__sweep_net`, `rarc_5_6_6__pump_ttl_net`, which the clocked leaves below run. |
 | `Rete/NetworkTraced` | Any cadence of inputs and pumps keeps the agreement; the traced pump. What `Fixture.idr` runs, under `Rete/NetworkCooldown`'s gate. | `rarc_5_6_1__run_steps_net`, `iret_11_4__run_tms_net_traced`, `iret_11_4__fire_ttl_net`, `iret_11_4__run_ttl_net_traced`. |
 
 Read for: anything about alpha or beta memories, terminals, order,
@@ -142,7 +142,9 @@ public tree) is its reading; one line each here, with the theorem to look for.
   tick (LTIM.2.4.1); a window that shuts and reopens fires once per opening
   (`ltim_2_5_1__second_edge_refires`). Unit N.
 - `Rete/NetworkClocked`: NetworkTtl's tables with NetworkTick's tests, one
-  tick in IRET.19.5's order (`ldet_5_8__quiet_tick_clocked`,
+  tick and the entry of its pump in IRET.19.5's order -- the clock's move,
+  the sweep, the re-time, one function because the module pumps every input
+  (`iret_19_5__tick_clocked`, `ldet_5_8__quiet_tick_clocked`,
   `iret_19_5__tick_clocked_view`); the pumped history as one fold
   (`iret_19_5__run_clocked`). Unit Q.
 - `Rete/NetworkEdges`: for an action-free program the pump at a tick fires
@@ -159,9 +161,10 @@ public tree) is its reading; one line each here, with the theorem to look for.
   (LCDB.3.2.1, RLOW.4.6.2.2, IRET.10.4, RDSC.4a.8.2.3); the window
   suppresses and the boundary is inclusive, a refused firing marks the
   activation and runs no action, one stamp per firing, and the frame: with
-  no rule cooled the gated pump is `iret_11_4__run_ttl_net_traced`
-  (`lcdb_3_2_1__no_cooldown_is_the_plain_pump`). `Rete/NetworkTimed`'s
-  pump runs this gated pump. Unit W.
+  no rule cooled the gated run is `iret_11_4__run_ttl_net_traced`
+  (`lcdb_3_2_1__no_cooldown_is_the_plain_pump`). The gated pump
+  (`lcdb_3_2_1__pump_gated`) is the TTL sweep at its entry and then that
+  run; `Rete/NetworkTimed`'s run projects to the gated run. Unit W.
 - `Rete/NetworkTimed`: the time-dependent `where` on the Idris model's engine
   (LTIM.2.4.1, LTIM.2.4.2, LTIM.2.5.4, LEXP.9.5.1, LCDB.3.2.3,
   RDSC.4a.8.2.1 to 4a.8.2.3): `Rete/Eval`'s clock leaf (`EClock`: `now()`,
@@ -169,13 +172,19 @@ public tree) is its reading; one line each here, with the theorem to look for.
   sample and the entry stamps before the plain evaluator runs
   (`ltim_2_4_1__at_sample`), a rule's timed test as a function of the stamps
   and the sample, the RHS stamping every mint, the gated firing with stamps,
-  and the pump re-timing every timed chain at its entry then running
-  NetworkCooldown's gated pump; the frame: with no rule timed the timed pump
-  is the gated pump (`ltim_2_4_1__no_timed_rule_is_the_gated_pump`); a tick
-  then a pump is NetworkClocked's pump, so on this engine the wall clock
-  moves no monotonic gate, a rising gate fires at most once and the counts
-  are the edges; the timed fixtures' shapes executed. `Fixture.idr` runs a
-  timed `where` through it. Unit X.
+  a tick and a data input that retract nothing, and the pump: at its entry
+  (`ltim_2_4_3__enter_timed`) the TTL sweep and then the re-time of every
+  timed chain, then the gated stamped run; the frame: with no rule timed the
+  timed pump is NetworkCooldown's gated pump
+  (`ltim_2_4_1__no_timed_rule_is_the_gated_pump`, from a net whose swept
+  state has no ended row); a tick then a pump is NetworkClocked's pump, so
+  on this engine the wall clock moves no monotonic gate, a rising gate fires
+  at most once and the counts are the edges; the timed fixtures' shapes
+  executed, and RARC.7.15's: an assert after a deadline joins the expired
+  fact, and the next pump retracts it before anything fires
+  (`rarc_7_15__assert_after_deadline_joins`,
+  `rarc_7_15__pump_retracts_before_firing`). `Fixture.idr` runs a timed
+  `where` through it. Unit X.
 - `Rete/NetworkWall`: the wall clock on the Idris model's engine (LTIM.2.8.3,
   NTST.3.1, LTIM.2.1.1, LTIM.2.1.2, LTIM.2.8.2): the wall step that sets the
   wall sample alone (`ltim_2_8_3__wall_set_timed`, NTST.3.1's wall set and
@@ -258,6 +267,7 @@ public tree) is its reading; one line each here, with the theorem to look for.
 | Change refraction | `Rete/NetworkRefraction` header | `NetworkTransferFlags`, `NetworkTick` |
 | Change the pump, the boundary or a canonical replay | `Rete/PumpBoundary` | `NetworkTmsTransfer` (`boundary_tms_agree`, `canonical_tms_agree`), `TtlSweep`, `NetworkTtl` |
 | Change the clock, deadlines or the sweep | `Rete/TtlSweep` header | `NetworkTtl` (`sweep_agree`, `ldtl_6_1__order`) |
+| Change where the sweep runs, or what an input retracts | `Rete/TtlSweep` header, `rarc_5_6_3__prepare` and `rarc_5_6_6__pump_ttl`; the two invariants `Iret_19_3__inv_wf` and `Iret_19_3__inv` | `TtlSweep`'s `prepare_inv`, `apply_ttl_inv`, `pump_ttl_inv` and `boundary_ttl_inv`; `NetworkTtl` (`prepare_agree`, `pump_ttl_agree`); every pump that sweeps at its entry: `NetworkTraced`'s `SPumpT` steps, `NetworkClocked`'s `tick_clocked` and `prepare_clocked`, `NetworkCooldown`'s `pump_gated`, `NetworkTimed`'s `enter_timed` and its `rarc_7_15__` witnesses; `Fixture` and the `ttl` smoke pair; the engine comparison's tails after a clock step |
 | Change what `where` evaluates or how `and` treats a trap | `Rete/Eval` header | `Fixture` if the fixture grammar does; `formal/alloy/where_v5.als` and `formal/k/dswherev5.k` for the fault kinds |
 | Change the rate gate, a cooldown's key or what a refused firing leaves | `Rete/RateGate` header; `Rete/NetworkCooldown` header and `lcdb_3_2_1__fire_gated` | `NetworkCooldown`'s firing theorems and its frame (`no_cooldown_is_the_plain_pump`); `NetworkTimed`'s stamped copies (`ltim_2_5_4__rhs_gated`, `fire_timed`) and their projections; `Fixture` for the `cool` record and the `gated` line; the lowering's key composition |
 | Add a clock leaf, change what `dwell` reads, or where a timed `where` is re-evaluated | `Rete/Eval` `Ltim_2_4_1__read`; `Rete/NetworkTimed` header, `ltim_2_4_1__at_sample` and `ltim_2_4_3__retime_at_entry` | `NetworkTimed`'s leaf theorems (`clock_free_unchanged`, `subst_ignores_wall`), its frame and `tick_then_pump_is_clocked`; `NetworkWall`'s `now_leaf_reads_the_wall` and `now_test_is_not_monotonic`; `Fixture` for the `dwell` / `mono` / `now` grammar and the timed test it builds; the lowering's `where:timed-shape` refusal |
@@ -318,6 +328,7 @@ lemmas and `TmsBridge`'s `filter_lte` because it is standalone;
 |---|---|
 | Well-founded is the contract, the count is libds's mechanism | `Refcount`, `TmsRanked`, `RecomputeDiff`, `RecomputeStrata`, `RecomputeFire` headers |
 | Expiry is at or before the clock | `TtlSweep`, `NetworkTtl` |
+| The TTL sweep runs at a pump's entry, before anything fires, and nowhere else; an input -- a tick, an assert, a retract -- retracts nothing for a deadline, so an expired fact stays in working memory, and is joined against, until the next pump (RARC.5.6.3, RARC.7.15). Sweeping before each input is applied would leave the same content at a pump boundary and other ids, and no theorem relates the two orders | `Rete/TtlSweep` header and `rarc_5_6_6__pump_ttl`; `Rete/NetworkTimed`'s `ltim_2_4_3__enter_timed` and `rarc_7_15__` witnesses; `Rete/NetworkClocked` for the one function that is a tick and the entry of its pump |
 | `and`/`or` absorb a trap | `Eval` |
 | Refraction is the flag reading | `NetworkRefraction`, `NetworkTick`, `NetworkTtl` |
 | No clause admits recursion ([LCYC.3.1.1]); the mechanism a recursive admission needs is explored, every element of it `gap__` | `Recompute*`, `Lcyc/TmsWitnesses`, `Lcyc/Witnesses` gap tags; `Lcyc/Termination` |

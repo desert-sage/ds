@@ -11,7 +11,7 @@
 
 The package's main entry point, for Node.
 
-It exports [`open`](#open-on-node), [`installed`](#installed), [`Engine`](engine.md#engine-1), [`Fact`](facts.md#fact), [`JsonText`](facts.md#jsontext), [`Clock`](clock.md#clock-1), [`EngineEvent`](callbacks.md#engineevent), [`STREAM_EVENT_KINDS`](callbacks.md#stream_event_kinds), [`Cache`](callbacks.md#cache), [`DsError`](errors.md#dserror), [`CompileRefused`](compile.md#compilerefused), [`status`](errors.md#status), [`compile`](compile.md#compile-1), [`compileFile`](compile.md#compilefile), [`compileWasm`](compile.md#compilewasm), [`runDsc`](compile.md#rundsc), [`compileUnderWasm`](compile.md#compileunderwasm), [`compileFileUnderWasm`](compile.md#compilefileunderwasm) and [`runDscUnderWasm`](compile.md#rundscunderwasm).
+It exports [`open`](#open-on-node), [`installed`](#installed), [`Engine`](engine.md#engine-1), [`Fact`](facts.md#fact), [`JsonText`](facts.md#jsontext), [`Clock`](clock.md#clock-1), [`EngineEvent`](callbacks.md#engineevent), [`STREAM_EVENT_KINDS`](callbacks.md#stream_event_kinds), [`Cache`](callbacks.md#cache), [`DsError`](errors.md#dserror), [`CompileRefused`](compile.md#compilerefused), [`InternalCompilerError`](compile.md#internalcompilererror), [`status`](errors.md#status), [`compile`](compile.md#compile-1), [`compileFile`](compile.md#compilefile), [`compileWasm`](compile.md#compilewasm), [`runDsc`](compile.md#rundsc), [`compileUnderWasm`](compile.md#compileunderwasm), [`compileFileUnderWasm`](compile.md#compilefileunderwasm) and [`runDscUnderWasm`](compile.md#rundscunderwasm).
 
 A resolver that applies the `browser` export condition resolves this path to `lib/browser.js`, as [`@ds-lang/ds/browser`](#ds-langdsbrowser).
 
@@ -23,7 +23,7 @@ A resolver that applies the `browser` export condition resolves this path to `li
 
 The entry point for a page. It imports nothing from Node.
 
-It exports [`open`](#open-in-a-browser), [`Engine`](engine.md#engine-1), [`Fact`](facts.md#fact), [`JsonText`](facts.md#jsontext), [`Clock`](clock.md#clock-1), [`EngineEvent`](callbacks.md#engineevent), [`STREAM_EVENT_KINDS`](callbacks.md#stream_event_kinds), [`Cache`](callbacks.md#cache), [`DsError`](errors.md#dserror), [`CompileRefused`](compile.md#compilerefused), [`status`](errors.md#status), [`compileWasm`](compile.md#compilewasm) and [`runDsc`](compile.md#rundsc).
+It exports [`open`](#open-in-a-browser), [`Engine`](engine.md#engine-1), [`Fact`](facts.md#fact), [`JsonText`](facts.md#jsontext), [`Clock`](clock.md#clock-1), [`EngineEvent`](callbacks.md#engineevent), [`STREAM_EVENT_KINDS`](callbacks.md#stream_event_kinds), [`Cache`](callbacks.md#cache), [`DsError`](errors.md#dserror), [`CompileRefused`](compile.md#compilerefused), [`InternalCompilerError`](compile.md#internalcompilererror), [`status`](errors.md#status), [`compileWasm`](compile.md#compilewasm) and [`runDsc`](compile.md#rundsc).
 
 *(Source: bindings/js/package.json, bindings/js/types/browser.d.ts, bindings/js/lib/browser.js)*
 
@@ -103,7 +103,7 @@ A build of libds: `"native"` through Node-API, `"wasm"` through emnapi.
 
 ### `Api`
 
-**`export type Api<H extends Host> = { target: Target; Engine: typeof Engine; Fact: typeof Fact; JsonText: typeof JsonText; EngineEvent: typeof EngineEvent; STREAM_EVENT_KINDS: readonly StreamEventKind[]; DsError: typeof DsError; CompileRefused: typeof CompileRefused; status: typeof status; setUnraisableHook: (fn: UnraisableHook | null) => UnraisableHook; compile: H["compile"]; compileFile: H["compileFile"]; fromSource: FromSource<H["compile"]>; readAtoms: (bytes: Uint8Array, options?: { incremental?: boolean; }) => AtomsRead; messageName: (field: number) => string | null; decodeAnnouncedFactBody: (slots: AnnouncedSlot[], body: Uint8Array) => Record<string, SlotValue>; decodeAnnouncedFactBodyHandles: (slots: AnnouncedSlot[], body: Uint8Array) => AnnouncedBody; };`**
+**`export type Api<H extends Host> = { target: Target; Engine: typeof Engine; Fact: typeof Fact; JsonText: typeof JsonText; EngineEvent: typeof EngineEvent; STREAM_EVENT_KINDS: readonly StreamEventKind[]; DsError: typeof DsError; CompileRefused: typeof CompileRefused; InternalCompilerError: typeof InternalCompilerError; status: typeof status; setUnraisableHook: (fn: UnraisableHook | null) => UnraisableHook; compile: H["compile"]; compileFile: H["compileFile"]; fromSource: FromSource<H["compile"]>; readAtoms: (bytes: Uint8Array, options?: { incremental?: boolean; }) => AtomsRead; messageName: (field: number) => string | null; decodeAnnouncedFactBody: (slots: AnnouncedSlot[], body: Uint8Array) => Record<string, SlotValue>; decodeAnnouncedFactBodyHandles: (slots: AnnouncedSlot[], body: Uint8Array) => AnnouncedBody; };`**
 
 The frozen object `open` resolves to, for the host `H` that opened it.
 

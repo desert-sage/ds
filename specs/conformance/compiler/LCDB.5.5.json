@@ -1,7 +1,7 @@
 {
     "id": "LCDB.5.5",
     "category": "compiler",
-    "scenario": "[LCDB.5.5] / [LGRA.6.6.7]: a negative duration on a rule rate-modifier is refused with DS_VALIDATE_RATE_NEGATIVE_DURATION. The Mercury parser takes the modifier's span whole, so `cooldown -5_min` parses and reaches the validator with `-` as the span's first token; it is not a parse error. PATH PINNED: dsc.validate.lcdb_5_5_negative over a `cooldown` span. Zero stays legal (LCDB.5.6).",
+    "scenario": "[LCDB.5.5] / [LGRA.6.6.7]: a negative duration on a rule rate-modifier is refused with DS_VALIDATE_RATE_NEGATIVE_DURATION. A `time_expr` admits no sign, and a rate modifier's sign has this code of its own rather than a parse error ([LGRA.2.8.10]): the parser checks the `cooldown` span's shape and admits a leading `-`, so `cooldown -5_min` reaches the validator. A parser that refused the sign as it refuses `within -5_s` answers DS_PARSE_GENERIC instead. PATH PINNED: `dsc.parse.lgra_6_1_take_modifiers`'s `cooldown` arm admitting the sign, then `dsc.validate.lcdb_5_5_negative`. Zero stays legal (LCDB.5.6).",
     "rules_ds": "schema Trig scope logical:\n    v: Int key\n\nrule r cooldown -5_min:\n    Trig\n->\n    log info \"x\"\n",
     "expect": {
         "kind": "compile_error",

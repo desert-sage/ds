@@ -49,6 +49,21 @@ export class CompileRefused extends Error {
     diagnostics: string;
 }
 /**
+ * A compile the compiler stopped before it finished (its exit status 3, an
+ * internal compiler error, [RCLI.3.1]): `file`, and dsc's `reason`. It reached
+ * no verdict on the program, so it carries no diagnostics. Here, beside
+ * CompileRefused, so every host throws the same class.
+ */
+export class InternalCompilerError extends Error {
+    /**
+     * @param {string} file  what the source was called
+     * @param {string} reason  what dsc wrote to stderr
+     */
+    constructor(file: string, reason: string);
+    file: string;
+    reason: string;
+}
+/**
  * A call argument of kind `Json`: libds's canonical JSON text. A `String`
  * argument is a plain string, so `instanceof JsonText` tells the two apart.
  *

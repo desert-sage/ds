@@ -435,6 +435,28 @@ double ds_series_ring_buffer_sum(
     return sum;
 }
 
+int64_t ds_series_ring_buffer_min_int(
+    const ds_series_ring_buffer_t *rb)
+{
+    if (rb->n_samples == 0
+        || rb->element_type != DS_SERIES_RING_ELEM_INT) return 0;
+    int64_t m = rb->samples[0].value.i64;
+    for (size_t i = 1; i < rb->n_samples; i++)
+        if (rb->samples[i].value.i64 < m) m = rb->samples[i].value.i64;
+    return m;
+}
+
+int64_t ds_series_ring_buffer_max_int(
+    const ds_series_ring_buffer_t *rb)
+{
+    if (rb->n_samples == 0
+        || rb->element_type != DS_SERIES_RING_ELEM_INT) return 0;
+    int64_t m = rb->samples[0].value.i64;
+    for (size_t i = 1; i < rb->n_samples; i++)
+        if (rb->samples[i].value.i64 > m) m = rb->samples[i].value.i64;
+    return m;
+}
+
 int64_t ds_series_ring_buffer_sum_int(
     const ds_series_ring_buffer_t *rb)
 {

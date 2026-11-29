@@ -1,0 +1,2657 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# release.build — the DS release, built end to end as build-unit graphs.
+#
+# build-unit builds every release artifact from source and attests it in one
+# .buildstate: per-host libds tarballs, the pyds wheels and the docs site
+# tarball, the wheels and docs as graphs running inside pinned images. The
+# manifest fan-in fetches each artifact back and writes SHA256SUMS and
+# manifest.json from build-unit's recorded digests.
+#
+# Run from the repository root, where build.ini and the graphs it imports
+# live, with no -L:
+#   build -D version=0.9.2 runtime/docker/release.build
+#
+# Inspect (safe): add --dry-run (the command stream), or --expand to read the
+# DS this file expands to.
+#
+# Every artifact traces to per-step digests; every environment is pinned (host
+# commit and image digest via Provenance). Config (hosts, tools, repo-rev) is
+# global, in build.ini. Scope: libds tarballs (linux
+# glibc amd64+arm64+rv64gc+armv6hf, linux musl amd64+arm64+rv64gc, emscripten
+# wasm32 regex, netbsd amd64); the native pyds wheels (linux glibc
+# amd64+arm64+rv64gc+armv6hf, linux musl amd64+arm64, netbsd amd64); the
+# ds-lang-lexer and ds-lang-ast
+# wheels; the TextMate
+# grammar; the tree-sitter grammar, its parser generated;
+# the DS tools package (@ds-lang/tools: dsdb on wasm @ds-lang/ds);
+# the JavaScript binding's package (@ds-lang/ds on its wasm build); the docs
+# tarball; the source bundle (the public tree); the release's notes, its
+# RELEASE_NOTES.md section; a debug pack beside every libds row (the unstripped
+# archive; see the `manifest` step); and SHA256SUMS and manifest.json over the
+# lot. THIRTY-FOUR manifest rows.
+# SHA256SUMS, manifest.json and SHA256SUMS.asc are published beside them and
+# are not rows: SHA256SUMS cannot list itself, manifest.json carries the same
+# digests, and a signature over SHA256SUMS cannot be listed inside it.
+#
+# That is the only count in this file, and this header is its authority; to
+# check the number, count the `reads` of the `manifest` step.
+#
+# NetBSD is the portability proof and the only BSD row: a third library
+# prefix (/usr/pkg, where the base linker does not look), a `uname -m` that
+# reports the kernel port rather than the cpu, and a base `make` that is BSD
+# make.
+#
+# No darwin row on either line; see the note below the pyds wheels.
+#
+# Publishing is out of the graph: it is a non-idempotent external side
+# effect, so the set is uploaded after build-unit produces it. DS ships as a
+# gitea release's assets, and the same set, byte for byte, as GitHub's release
+# of the tag.
+
+# mercury.build, the Mercury builds ci.build imports too, whose foreign-unit
+# tables and `ds.version.m` the release `dsc` below is built from. It resolves
+# with no `-L`: build-unit searches the build root first, and
+# scripts/release/release_coord.py builds from the repository root, passes no
+# `-L`, and refuses to start without the file.
+import mercury
+
+# ds_docs.build, the books' renders, which this file's docs section packs and
+# gates. At the repository root for the same reason, and release_coord.py
+# refuses a tree without it too.
+import ds_docs
+
+# libds.build, whose units every release row's libds.a is built from: one
+# `LibdsRow` per row, below. At the repository root, and release_coord.py
+# refuses a tree without it.
+import libds
+from libds import LibdsRow, LibdsRowInput, LibdsVersionInput, LibdsBodiesReader
+
+# ── the release `dsc`: `bin/dsc` in the native libds tarballs and
+#    `pyds/bin/dsc` in the pyds wheels, one binary per platform, which every
+#    artefact of that platform ships (below).
+#
+#    Here, not in mercury.build: mercury.build is public, and these rows are
+#    the release process, linked against the pinned archives
+#    scripts/vendor/vendor.py builds.
+#
+#    Per row, not one step under a parameter: a release builds every row in
+#    one graph, and a `-D` has one value for all of them, so each row is a
+#    chain of its own over `MercuryRelease`, placed on that row's host by
+#    `require`. No hosted row is cross-compiled, and each
+#    links its own host's pinned set.
+#
+#    What differs from the gate's build, and nothing else does: RE2's shim is
+#    compiled against the pinned headers, and the link is static, against the
+#    pinned RE2 and Abseil archives, libstdc++ and Mercury's own runtime, so the
+#    binary runs on a machine with none of the image's libraries. Those
+#    archives live under content-addressed paths only the row's container can
+#    name (scripts/vendor/vendor.py), so
+#    `scripts/release/release_dsc.py` adds them to the command each
+#    step states. The units (the MercuryC, MercuryCxx and MercuryHeader tables
+#    below, copies of mercury.build's), their flags and the modules are the
+#    gate's.
+#
+#    `when version`: these steps exist only in a release graph, which every
+#    driver gives `-D version`.
+#
+#    The version is the gate's `ds.version.m`, never answered from cache: the
+#    provenance form at this commit, which the libds.a beside the binary embeds
+#    too, and `release_dsc.take` holds the two equal. So a new commit relinks
+#    every row and rebuilds its tarball and wheel; the other rows still carry.
+#    Each row's libds.a links a version object that force-includes
+#    `libds-version-header`'s output, which is never answered from cache
+#    either, so the archive is never carried from another commit.
+#
+#    mercury.build's unit tables, again: a buildfile's tables are its own
+#    module's and an import does not bring them, so this file says them too,
+#    each copy equal to mercury.build's.
+table MercuryC
+  """One C unit the Mercury trees link: its object, its source, and the include flags beyond the compile step's own (mercury.build's table)."""
+  obj                       src                                         iflags
+  float_fmt.o               runtime/src/libds/float_fmt.c               ""
+  ds_text.o                 runtime/src/libds/ds_text.c                 ""
+  core_math_unreachable.o   runtime/src/libds/core_math_unreachable.c   -Iruntime/src/libds
+  core_math_pow.o           runtime/src/libds/core_math_pow.c           -Iruntime/src/libds
+
+table MercuryCxx
+  """One C++ unit the Mercury trees link: its object, its source, and the include flags beyond the compile step's own (mercury.build's table)."""
+  obj                src                                               iflags
+  ds_re2.o           runtime/src/libds/ds_re2.cc                       ""
+  float_parse.o      runtime/src/libds/float_text/float_parse.cc       -Ivendor
+  float_shortest.o   runtime/src/libds/float_text/float_shortest.cc    "-Ivendor/dragonbox/include -Ivendor"
+
+table MercuryHeader
+  """A file one foreign unit includes: the unit's object, and the file (mercury.build's table)."""
+  obj                       hdr
+  float_fmt.o               runtime/src/libds/float_fmt.h
+  float_fmt.o               runtime/src/libds/ds_text.h
+  ds_text.o                 runtime/src/libds/ds_text.h
+  ds_text.o                 runtime/src/libds/float_fmt.h
+  core_math_unreachable.o   runtime/src/libds/core_math.h
+  core_math_pow.o           runtime/src/libds/core_math.h
+  # `atomic.h`, the one header of musl's internal tree `fma.c` includes.
+  libm_fma.o                runtime/src/libds/mcu_libm/atomic.h
+  ds_re2.o                  runtime/src/libds/ds_re2.h
+  float_parse.o             runtime/src/libds/float_fmt.h
+  float_parse.o             vendor/fast_float/fast_float.h
+  float_shortest.o          runtime/src/libds/float_fmt.h
+  float_shortest.o          vendor/dragonbox/include/dragonbox/dragonbox.h
+  float_shortest.o          vendor/dragonbox/include/dragonbox/dragonbox_to_chars.h
+  float_shortest.o          vendor/dragonbox/source/dragonbox_to_chars.cpp
+
+table MercuryLibm
+  """One musl libm function the Mercury trees link ([IARC.7.14]): the stem of vendor/musl/src/math/<fn>.c (mercury.build's table)."""
+  fn
+  fma
+  scalbn
+
+# One `dsc` per platform.
+#
+# Per Linux architecture, fully static: linked in ds-musl with
+# `release_dsc.py link --fully-static`, so the binary has no NEEDED entry and
+# no program interpreter and runs on any Linux of its architecture, glibc or
+# musl. The glibc and the musl libds tarball of the architecture and its pyds
+# wheel all ship this one binary, and each sets DS_RELEASE_DSC_FULLY_STATIC=1
+# so `release_dsc.take` holds it to "no NEEDED at all". The pinned set it
+# links is the musl lineage's. glibc cannot stand in: its static libc still
+# dlopens NSS modules (`release_dsc._musl_toolchain`).
+#
+# NetBSD, against its C library (`link --c-library`): linked bare on
+# build-amd64-netbsd with the Mercury scripts/release/netbsd_preflight.py
+# records, and everything but the C library linked in, as the static Linux
+# link links it.
+# The C library stays shared because every NetBSD carries it, so
+# `release_dsc.needed` holds the binary to the C library only. The
+# netbsd-amd64 tarball ships it and sets no DS_RELEASE_DSC_FULLY_STATIC.
+table MercuryRelease
+  """A platform's release `dsc`: the name its products are named by, the capabilities that place its steps on that platform's own host, the stamp of the pinned set it links, and its `release_dsc.py link` mode."""
+  arch           require               vendor                     link
+  amd64          "amd64 linux musl"    vendor-musl-amd64.stamp    --fully-static
+  arm64          "arm64 linux musl"    vendor-musl-arm64.stamp    --fully-static
+  rv64gc         "riscv64 linux musl"  vendor-musl-rv64gc.stamp   --fully-static
+  netbsd-amd64   "netbsd"              vendor-netbsd-amd64.stamp  --c-library
+
+# The modules, staged once, on the coordinator, into the one directory every
+# row links in: the compiler's `src/`, the runtime's, and the version. Each
+# row's link reads all of them, so each reaches that row's host. The version
+# by its literal path: mercury.build's knob is that file's, and a release
+# never moves it.
+step mercury-release-stage when version
+  run   cp {{inputs}} {{outputs:dir}}
+  reads .build/mercury/runtime/ds.version.m
+  makes .build/mdsc-release/ds.version.m
+
+each glob compiler/mercury/src/*.m m
+  extend mercury-release-stage when version
+    reads {m.name}
+    makes .build/mdsc-release/{m.stem}.m
+
+each glob runtime/mercury/src/*.m m
+  extend mercury-release-stage when version
+    reads {m.name}
+    makes .build/mdsc-release/{m.stem}.m
+
+each glob compiler/mercury/src/*.m m
+  with MercuryRelease r
+  extend mercury-release-{r.arch}-dsc when version
+    reads .build/mdsc-release/{m.stem}.m
+
+each glob runtime/mercury/src/*.m m
+  with MercuryRelease r
+  extend mercury-release-{r.arch}-dsc when version
+    reads .build/mdsc-release/{m.stem}.m
+
+# The foreign units on the row's host, with the gate's compile lines.
+# `release_dsc.py cc` makes the output's directory first: build-unit does not
+# for a remote step, and a compiler does not either.
+each MercuryC o
+  with MercuryRelease r
+  step mercury-release-{r.arch}-{o.obj} when version
+    require {r.require}
+    run   python3 scripts/release/release_dsc.py cc cc {o.iflags} -O2 -std=c99 -ffp-contract=off -D_POSIX_C_SOURCE=200809L -fPIC -c -o {{outputs}} {o.src}
+    reads scripts/release/release_dsc.py {o.src}
+    makes .build/mdsc-release/{r.arch}/foreign/{o.obj}
+  extend mercury-release-{r.arch}-foreign.o when version
+    reads .build/mdsc-release/{r.arch}/foreign/{o.obj}
+
+each MercuryCxx o where o.obj != "ds_re2.o"
+  with MercuryRelease r
+  step mercury-release-{r.arch}-{o.obj} when version
+    require {r.require}
+    run   python3 scripts/release/release_dsc.py cc g++ {o.iflags} -O2 -std=c++17 -ffp-contract=off -fPIC -c -o {{outputs}} {o.src}
+    reads scripts/release/release_dsc.py {o.src}
+    makes .build/mdsc-release/{r.arch}/foreign/{o.obj}
+  extend mercury-release-{r.arch}-foreign.o when version
+    reads .build/mdsc-release/{r.arch}/foreign/{o.obj}
+
+each glob vendor/core-math/src/binary64/*/*.c c
+  with MercuryRelease r
+  step mercury-release-{r.arch}-cm_{c.stem}.o when version
+    require {r.require}
+    run   python3 scripts/release/release_dsc.py cc cc -O2 -std=gnu11 -ffp-contract=off -fPIC -Dcr_{c.stem}=ds_cm_{c.stem} -Dprintf=ds_cm_unreachable_report -Dexit=ds_cm_unreachable_exit -include runtime/src/libds/core_math_fenv.h -c -o {{outputs}} {c.name}
+    reads scripts/release/release_dsc.py {c.name} runtime/src/libds/core_math_fenv.h vendor/core-math/src/binary64/*/*.h
+    makes .build/mdsc-release/{r.arch}/foreign/cm_{c.stem}.o
+  extend mercury-release-{r.arch}-foreign.o when version
+    reads .build/mdsc-release/{r.arch}/foreign/cm_{c.stem}.o
+
+# libds's own `fma` ([IARC.7.14]), with mercury.build's line: the [musl] pin's
+# flags and the two renames, so the release `dsc`'s `const` folder calls the
+# function the archive beside it does.
+each MercuryLibm l
+  with MercuryRelease r
+  step mercury-release-{r.arch}-libm_{l.fn}.o when version
+    require {r.require}
+    run   python3 scripts/release/release_dsc.py cc cc -O2 -std=gnu11 -ffp-contract=off -fno-builtin -fPIC -Dfma=ds_libm_fma -Dscalbn=ds_libm_scalbn -Iruntime/src/libds/mcu_libm -c -o {{outputs}} vendor/musl/src/math/{l.fn}.c
+    reads scripts/release/release_dsc.py vendor/musl/src/math/{l.fn}.c
+    makes .build/mdsc-release/{r.arch}/foreign/libm_{l.fn}.o
+  extend mercury-release-{r.arch}-foreign.o when version
+    reads .build/mdsc-release/{r.arch}/foreign/libm_{l.fn}.o
+
+each MercuryHeader h
+  with MercuryRelease r
+  extend mercury-release-{r.arch}-{h.obj} when version
+    reads {h.hdr}
+
+# RE2's shim, the one unit whose line differs: the pinned headers, which
+# release_dsc.py adds, so it agrees with the archives the link names.
+each MercuryRelease r
+  step mercury-release-{r.arch}-ds_re2.o when version
+    require {r.require}
+    run   python3 scripts/release/release_dsc.py re2 g++ -O2 -std=c++17 -ffp-contract=off -fPIC -c -o {{outputs}} runtime/src/libds/ds_re2.cc
+    env   DS_VENDORED=1
+    reads scripts/release/release_dsc.py scripts/vendor/vendor.py vendor/deps.lock {r.vendor}
+          runtime/src/libds/ds_re2.cc
+    makes .build/mdsc-release/{r.arch}/foreign/ds_re2.o
+  extend mercury-release-{r.arch}-foreign.o when version
+    reads .build/mdsc-release/{r.arch}/foreign/ds_re2.o
+
+# One relocatable object per row, as the gate's, and the static link.
+# `--no-strip`, because the strip is the consumer's (`release_dsc.strip_into`),
+# and the same `--cflags` pin as the gate's links ([LDET.3.6.1]).
+# release_dsc.py puts the pinned archives, libstdc++ and the platform's
+# libraries before `dsc_cli`, runs it in the staging directory, and moves the
+# binary to the row's own path.
+each MercuryRelease r
+  step mercury-release-{r.arch}-foreign.o when version
+    require {r.require}
+    run   ld -r -o {{outputs}} {{inputs}}
+    makes .build/mdsc-release/{r.arch}/foreign/mercury_foreign.o
+  step mercury-release-{r.arch}-dsc when version
+    require {r.require}
+    run   python3 scripts/release/release_dsc.py link {r.link} .build/mdsc-release {{outputs}} mmc --make --mercury-linkage static --no-strip --cflags -ffp-contract=off --c-include-directory ../mercury/include --link-object {r.arch}/foreign/mercury_foreign.o --ld-flags -static-libgcc dsc_cli
+    env   DS_VENDORED=1
+    reads scripts/release/release_dsc.py scripts/vendor/vendor.py vendor/deps.lock {r.vendor}
+          .build/mdsc-release/ds.version.m
+          .build/mdsc-release/{r.arch}/foreign/mercury_foreign.o
+          .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
+          .build/mercury/include/core_math.h
+    makes .build/mdsc-release/{r.arch}/dsc
+
+# The bundled library beside the release `dsc` ([LIMP.3.3.1], [RCLI.1.11]):
+# `../share/ds/stdlib` from `.build/mdsc-release/<arch>/`, one copy for every
+# row, as mercury.build lays one out beside the in-tree `dsc`. Every step that
+# reads a row's `dsc` reads this too, since a step has only the products it
+# reads and a `dsc` without its library refuses every compile that resolves a
+# name. That includes the tarballs and wheels: they stage their own copy
+# beside the one they ship, but `release_dsc.take` first smoke-compiles with
+# the binary in place.
+# `test_rcli_1_11__the_release_dsc_has_its_library_beside_it` finds the
+# readers from the graph. One step per directory, as mercury.build's.
+step mercury-release-stdlib when version
+  run   cp {{inputs}} {{outputs:dir}}
+
+step mercury-release-stdlib-units when version
+  run   cp {{inputs}} {{outputs:dir}}
+
+each glob stdlib/*.ds s
+  extend mercury-release-stdlib when version
+    reads {s.name}
+    makes .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend js-native-inputs
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend js-dsc-native-inputs
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend libds-linux-glibc-amd64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend libds-linux-glibc-arm64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend libds-linux-glibc-rv64gc
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend libds-linux-musl-amd64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend libds-linux-musl-arm64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend libds-linux-musl-rv64gc
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend libds-netbsd-amd64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend pyds-wheel-amd64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend pyds-wheel
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend pyds-wheel-rv64gc
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend pyds-wheel-netbsd-amd64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend pyds-wheel-musl-amd64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend pyds-wheel-musl-arm64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+
+each glob stdlib/units/*.ds s
+  extend mercury-release-stdlib-units when version
+    reads {s.name}
+    makes .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend js-native-inputs
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend js-dsc-native-inputs
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend libds-linux-glibc-amd64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend libds-linux-glibc-arm64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend libds-linux-glibc-rv64gc
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend libds-linux-musl-amd64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend libds-linux-musl-arm64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend libds-linux-musl-rv64gc
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend libds-netbsd-amd64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend pyds-wheel-amd64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend pyds-wheel
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend pyds-wheel-rv64gc
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend pyds-wheel-netbsd-amd64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend pyds-wheel-musl-amd64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend pyds-wheel-musl-arm64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+
+# Sections, after this file's own steps, each opened by a `# ══ section: NAME`
+# line: vendor, wheels, docs, @ds-lang/ds. Those lines are a contract: tools
+# slice the file on them, so a check written for one section reads exactly
+# that section.
+
+# ── per-host platform libds tarballs ─────────────────────────────────────────
+# The linux glibc rows run in the ds-build container, which carries the
+# gcc14.2 toolchain tag, the musl rows in ds-musl and the wasm32 row in
+# ds-emsdk, so a Linux build never lands on a bare host. The script is
+# arch-agnostic (uname picks os/arch); build-unit places each by capability.
+# Every row is a container build but NetBSD's.
+#
+# The glibc amd64 and arm64 rows read their host's pyds wheel, so build-unit
+# orders them after that host's pyds libds.a build: the tarball build
+# (scripts/release/build_libds_tarball.py) rebuilds *.o and *.a in
+# its tree, and the two must not run at once.
+#
+# The rows build against the pinned set, not the distro's. The vendor stamp in
+# `reads` and `env DS_VENDORED=1` are one decision in two halves: the input
+# guarantees the prefixes exist before this runs, the env tells
+# build_libds_tarball to use them. With only the input the tarball links the
+# distro's RE2; with only the env, vendor.prefixes refuses and the step fails.
+# The two modes produce different shipped bytes, so which one ran belongs in
+# the graph. Every row takes its own lineage's stamp, and the pyds wheel rows
+# below take theirs.
+#
+# bin/dsc: every Linux row ships the Mercury compiler in the tarball, the one
+# fully static binary linked for its architecture on that architecture's host
+# (`mercury-release-<arch>-dsc` above). The glibc and the musl row of an
+# architecture read the same one, name it in DS_RELEASE_DSC and set
+# DS_RELEASE_DSC_FULLY_STATIC=1, and the architecture's pyds wheel ships it
+# too. `ROWS_WITHOUT_DSC` in scripts/release/release_dsc.py names the
+# rows that ship none, in their tarball or their wheel, and why.
+step libds-linux-glibc-amd64
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py pyds-linux-amd64 vendor-glibc-amd64.stamp
+          scripts/release/release_dsc.py .build/mdsc-release/amd64/dsc
+  env     DS_VENDORED=1
+  env     DS_RELEASE_DSC=.build/mdsc-release/amd64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-libds-{version}-linux-glibc-amd64.tar.gz
+          builds/ds-libds-{version}-linux-glibc-amd64-debug.tar.gz
+
+# This one places on build-arm64-linux, so it builds and consumes that host's own
+# prefixes: the store key carries arch and libc, so build-amd64-linux's
+# glibc-amd64 RE2 cannot answer this lookup even though both hosts mount a
+# directory called /ds-cache.
+step libds-linux-glibc-arm64
+  tool    sh
+  require arm64 linux gcc14.2
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py pyds-linux-arm64 vendor-glibc-arm64.stamp
+          scripts/release/release_dsc.py .build/mdsc-release/arm64/dsc
+  env     DS_VENDORED=1
+  env     DS_RELEASE_DSC=.build/mdsc-release/arm64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-libds-{version}-linux-glibc-arm64.tar.gz
+          builds/ds-libds-{version}-linux-glibc-arm64-debug.tar.gz
+
+# No macOS row: DS builds only platforms whose toolchain it can pin.
+
+# libds — linux/glibc rv64gc, built natively on build-rv64gc-linux.
+#
+# The ordinary container shape — `ds-build` on real riscv64 — so the
+# smoke-link runs on the hardware the artifact targets. It takes `vendor-glibc-rv64gc.stamp`
+# and `env DS_VENDORED=1` exactly as the other native rows do, and it shares no
+# checkout with any other row, so it is not chained to one.
+step libds-linux-glibc-rv64gc
+  tool    sh
+  require riscv64 linux gcc14.2
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py vendor-glibc-rv64gc.stamp
+          scripts/release/release_dsc.py .build/mdsc-release/rv64gc/dsc
+  env     DS_VENDORED=1
+  env     DS_RELEASE_DSC=.build/mdsc-release/rv64gc/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-libds-{version}-linux-glibc-rv64gc.tar.gz
+          builds/ds-libds-{version}-linux-glibc-rv64gc-debug.tar.gz
+
+# libds — NetBSD/amd64, built bare on build-amd64-netbsd. This row proves the
+# OS port; `linux-glibc-arm64` and `linux-glibc-rv64gc` carry the
+# architecture proof.
+#
+# NetBSD's `uname -m` is the port, not the cpu, so
+# scripts/release/build_libds_tarball.py's NetBSD branch names the
+# artifact from `uname -p` instead.
+#
+# pkgsrc is a third library prefix, /usr/pkg, which NetBSD's base linker does
+# not search, so that branch passes -L as well as -I.
+#
+# The pinned set is a stamp: its dependencies are VendorDep rows like every
+# other lineage's, and this step reads `vendor-netbsd-amd64.stamp`.
+# `DS_VENDORED=1` keeps the recipe off pkgsrc's copies. The row is not chained
+# to any other.
+#
+# The precondition: a host that has drifted from its provisioning record is
+# refused before anything builds, because both directions of that drift are
+# silent: a missing tool fails minutes later and two layers down, and a pkgsrc
+# `re2` or `protobuf-c` does not fail at all, it links and ships. A step of its
+# own, so a drifted host fails as itself, naming the machine.
+step netbsd-preflight
+  tool    sh
+  require netbsd
+  run     python3 scripts/release/netbsd_preflight.py .build/netbsd/preflight.stamp
+  reads   scripts/release/netbsd_preflight.py
+  makes   .build/netbsd/preflight.stamp
+
+# The NetBSD `dsc` links with this host's `mmc`, which the record pins, so a
+# host whose Mercury has drifted fails here, naming itself.
+extend mercury-release-netbsd-amd64-dsc when version
+  reads .build/netbsd/preflight.stamp
+
+# bin/dsc: the NetBSD `dsc` (`MercuryRelease` above), held to the C library
+# only, so this row sets no DS_RELEASE_DSC_FULLY_STATIC.
+step libds-netbsd-amd64
+  tool    sh
+  require netbsd
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py vendor-netbsd-amd64.stamp
+          .build/netbsd/preflight.stamp
+          scripts/release/release_dsc.py .build/mdsc-release/netbsd-amd64/dsc
+  env     DS_VENDORED=1
+  env     DS_RELEASE_DSC=.build/mdsc-release/netbsd-amd64/dsc
+  makes   builds/ds-libds-{version}-netbsd-amd64.tar.gz
+          builds/ds-libds-{version}-netbsd-amd64-debug.tar.gz
+
+# ── libds — wasm32, one row: the regex configuration ────────────────────────
+#
+# The no-regex wasm32 archive is not a shipping asset. It is still buildable:
+# `DS_LIBDS_RE2=stub` to the tarball step selects libds.build's `re2=stub`
+# side.
+#
+# The smoke gate runs the archive under the node emsdk brings: linking proves
+# no symbol dangles, and only running proves the archive does anything.
+#
+# These run in ds-emsdk, ds-python with emsdk added (build.ini [caps]): they
+# drive `scripts/vendor/vendor.py` and
+# `scripts/release/build_libds_tarball.py`, the repository's Python
+# tooling, which emscripten's own image's Python is too old for.
+#
+# ds-emsdk sets none of the cross toolchain as image ENV, so
+# `DS_VENDOR_TOOLCHAIN_FILE`, CC..LD and DS_VENDOR_STORE are set per step.
+# DS_VENDOR_STORE is the mounted store,
+# not ds-deps' baked-in /opt/ds-deps/vendor, which holds the image's native
+# set and would fold x86-64 objects into a wasm archive (see the vendor
+# section's cross-toolchain block). The host's uname says amd64 linux, so the
+# target is declared: detection would ship a wasm archive under a native
+# triple. The archive contains RE2 and Abseil, so it carries their notices.
+#
+# Not hardened, by name (`DS_ROW_HARDEN=none`, `DS_ROW_CFI=none`): wasm32 has
+# no CET or BTI, and the stack protector and FORTIFY are not supported there.
+# scripts/release/hardening_check.py's `NOT_HARDENED_ROWS` carries the
+# same reason.
+step libds-wasm32-regex
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py vendor-wasm.stamp
+  env     DS_VENDORED=1
+  env     DS_TARGET=wasm32
+  env     DS_VENDOR_TOOLCHAIN_FILE=/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake
+  env     DS_VENDOR_STORE=/ds-cache/vendor
+  env     CC=emcc
+  env     CXX=em++
+  env     AR=emar
+  env     LD=/emsdk/upstream/bin/wasm-ld
+  env     DS_LIBDS_RE2=re2
+  env     DS_ROW_HARDEN=none
+  env     DS_ROW_CFI=none
+  makes   builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz
+          builds/ds-libds-{version}-emscripten-wasm32-regex-debug.tar.gz
+
+# ── libds — armv6hf: Raspberry Pi OS (32-bit) Trixie on the Pi Zero ──────────
+#
+# A device row: cross-compiled in ds-armv6hf, ds-base's
+# pinned clang with the Raspberry Pi OS sysroot, for the ARM1176 (ARMv6,
+# VFPv2, ARM code), and judged on the Zero. The target is declared
+# (`DS_TARGET`), since this host's uname says amd64; the vendored set is the
+# `armv6hf` lineage's, found by the same variables its VendorDep steps set.
+#
+# The tarball's own smoke run is qemu as an ARM1176 (build_libds_tarball's
+# `cross_runner`): it shows the archive links and runs as ARMv6 code, and
+# says nothing of the Zero's FPU.
+#
+# `portable` and no CFI: glibc has FORTIFY 3, and ARMv6 has neither BTI nor
+# PAC (hardening_check's NO_CFI). clang ignores -fstack-clash-protection here
+# (hardening_check's NO_STACK_CLASH). No `dsc` (ROWS_WITHOUT_DSC), so no
+# `stdlib/`.
+#
+# A manifest row, with its debug pack. Outside table LibdsTarball, whose
+# `-test`, `-backend` and `-cmprobe` steps run on the row's own host: this
+# row's run on the Zero, from the coordinator (`arm1176`), in steps of its own
+# below. They gate `src-bundle` as the table's do.
+step libds-linux-glibc-armv6hf
+  tool    sh
+  require amd64 linux armv6hf-clang22.1.8 py3.12
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py vendor-armv6hf.stamp
+          scripts/release/release_dsc.py
+  env     DS_VENDORED=1
+  env     DS_TARGET=armv6hf
+  env     DS_VENDOR_TOOLCHAIN_FILE=/opt/armv6hf/toolchain.cmake
+  env     DS_VENDOR_CROSS_HOST=arm-linux-gnueabihf
+  env     DS_VENDOR_STORE=/ds-cache/vendor
+  env     CC=armv6hf-cc
+  env     CXX=armv6hf-c++
+  env     AR=armv6hf-ar
+  env     LD=arm-linux-gnueabihf-ld
+  env     DS_LIBDS_RE2=re2
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=none
+  makes   builds/ds-libds-{version}-linux-glibc-armv6hf.tar.gz
+          builds/ds-libds-{version}-linux-glibc-armv6hf-debug.tar.gz
+
+# libds — linux/musl (Alpine). The same recipe, placed on a `musl` target (the
+# ds-musl Alpine image, build.ini [caps]); it detects the *-musl toolchain and
+# names the tarball linux-musl-amd64. The musllinux pyds wheels link this row's
+# archive and arm64's, in ds-musl-wheel (the wheels section). Its bin/dsc is
+# the architecture's fully static one, the binary
+# the glibc row of the same architecture ships. Built from deps.lock, the musl
+# and glibc lineages ship one RE2 and one protobuf-c.
+step libds-linux-musl-amd64
+  tool    sh
+  require amd64 linux musl
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py vendor-musl-amd64.stamp
+          scripts/release/release_dsc.py .build/mdsc-release/amd64/dsc
+  env     DS_VENDORED=1
+  env     DS_RELEASE_DSC=.build/mdsc-release/amd64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-libds-{version}-linux-musl-amd64.tar.gz
+          builds/ds-libds-{version}-linux-musl-amd64-debug.tar.gz
+
+# libds — linux/musl arm64 (Alpine on an arm64 host). The same recipe and
+# ds-musl image, placed on the arm64 `musl` target (build.ini [caps]).
+step libds-linux-musl-arm64
+  tool    sh
+  require arm64 linux musl
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py vendor-musl-arm64.stamp
+          scripts/release/release_dsc.py .build/mdsc-release/arm64/dsc
+  env     DS_VENDORED=1
+  env     DS_RELEASE_DSC=.build/mdsc-release/arm64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-libds-{version}-linux-musl-arm64.tar.gz
+          builds/ds-libds-{version}-linux-musl-arm64-debug.tar.gz
+
+# libds — linux/musl riscv64. The same recipe and ds-musl image, placed on
+# build-rv64gc-linux, the native riscv64 host (build.ini [caps]), vendored the
+# ordinary way: a lineage stamp and DS_VENDORED.
+step libds-linux-musl-rv64gc
+  tool    sh
+  require riscv64 linux musl
+  run     python3 scripts/release/build_libds_tarball.py {version} builds
+  reads   scripts/release/build_libds_tarball.py vendor-musl-rv64gc.stamp
+          scripts/release/release_dsc.py .build/mdsc-release/rv64gc/dsc
+  env     DS_VENDORED=1
+  env     DS_RELEASE_DSC=.build/mdsc-release/rv64gc/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-libds-{version}-linux-musl-rv64gc.tar.gz
+          builds/ds-libds-{version}-linux-musl-rv64gc-debug.tar.gz
+
+# ── the tarball rows. Each reads build_libds_tarball.py and the modules it
+#    imports, since all of them decide the shipped bytes:
+#
+#   scripts/vendor/vendor.py                    the prefixes, the link flags, the pinned
+#                                               versions, and the store key
+#                                               (tool_identity, platform_identity)
+#   scripts/release/provenance.py       PROVENANCE.txt, which is inside the tarball
+#   scripts/release/buildlib.py            ds_version, and guest_provenance_env
+#   scripts/release/hardening_check.py  ROW_MACHINE, the machine PROVENANCE.txt's
+#                                               cfi_probe line asks the row's compiler about
+#
+# The rows are enumerated, because there is no predicate for "steps whose
+# recipe is build_libds_tarball" that does not amount to spelling them out.
+# `triple` and `teston` join the row to its artifact and to where its
+# behaviour test runs: the tarball is named by triple, and the test lands on
+# the machine that built it.
+#
+# `teston` is not always the build row's own `require`: the musl rows build in
+# `ds-musl` and test in `ds-musl-test`, since the build image is lean (no
+# pytest, no cmocka). `musltest` is carried only by the test image's caps
+# rows, so placement cannot put a test in the build image. The caps rows for
+# both images sit on the same machines, so the test still runs where the
+# artifact was built. Written per row rather than derived, so the two land
+# together the day a row moves hosts.
+#
+# ⚠ The wasm32 row is not in this table, and it ships. So it is not covered by
+# `<row>-test` (the corpus against the shipped artifact): no host in the fleet
+# runs wasm for that step, which would need a runner (node or wasmtime)
+# chosen, installed, capability-tagged and placed. Its own smoke gate, inside
+# build_libds_tarball.py, runs the archive under emsdk's node.
+#
+# `harden` and `cfi` are the row's exploit mitigations, set below as
+# `DS_ROW_HARDEN` and `DS_ROW_CFI` and read by `buildlib.row_hardening`, which
+# refuses a row that names neither. `harden` names a `buildlib.HARDEN_PROFILES`
+# entry, so the flags are stated once there: `portable` is libds.build's
+# default set; `musl` is that set at `_FORTIFY_SOURCE=2`, because musl's
+# FORTIFY (fortify-headers) predates level 3. `cfi` is the architecture's
+# switch. The riscv64 rows take `none`: gcc has no stable riscv64 control-flow
+# protection (Zicfilp/Zicfiss), which scripts/release/hardening_check.py's
+# `NO_CFI` records. netbsd-amd64 takes `none` too: NetBSD's gcc writes no GNU
+# property note under -fcf-protection=full (`NO_CFI_ROWS`). Every row's
+# profile matches its architecture and libc.
+#
+# `LibdsTarball`, not `LibdsRow`: libds.build's `LibdsRow` is the archive build
+# a row instantiates, and this graph imports it by that name.
+table LibdsTarball
+  step                      triple                teston                         harden    cfi
+  libds-linux-glibc-amd64   linux-glibc-amd64     "amd64 linux gcc14.2"          portable  "-fcf-protection=full"
+  libds-linux-glibc-arm64   linux-glibc-arm64     "arm64 linux gcc14.2"          portable  "-mbranch-protection=standard"
+  libds-linux-glibc-rv64gc  linux-glibc-rv64gc    "riscv64 linux gcc14.2"        portable  none
+  libds-netbsd-amd64        netbsd-amd64          "netbsd"                       portable  none
+  libds-linux-musl-amd64    linux-musl-amd64      "amd64 linux musl musltest"    musl      "-fcf-protection=full"
+  libds-linux-musl-arm64    linux-musl-arm64      "arm64 linux musl musltest"    musl      "-mbranch-protection=standard"
+  libds-linux-musl-rv64gc   linux-musl-rv64gc     "riscv64 linux musl musltest"  musl      none
+
+# ── each row's libds.a, built from libds.build's units ──────────────────────
+#
+# Every libds DS builds comes from build-unit; make is only for downstream.
+# Each row is one `LibdsRow` of the imported libds.build, writing
+# `.build/libds-release/<triple>/libds.a`, every compile, `ld -r` and `ar`
+# placed by `require` on the host and in the image the row's tarball is packed
+# in. That host holds no harness and needs none: build-unit runs on the
+# coordinator, as it does for the release `dsc`.
+#
+# The tarball step then reads the archive and names it in DS_LIBDS_ARCHIVE, and
+# `scripts/release/build_libds_tarball.py` folds, privatises,
+# smoke-links and packs it.
+#
+# `require` is the tarball step's own, so the archive is built where it is
+# packed and is already in that checkout. `harden`/`cfi` are the row's
+# profiles, as `LibdsTarball` states them, the two tables equal. `ar_flags`: NetBSD's ar takes `D` to zero timestamps
+# (build_libds_tarball's NetBSD arm). `cc`..`ar` are the tarball's defaults for
+# CC..AR, and wasm32's emsdk set. `env` is what wasm32's vendored set is found
+# by, as its tarball step sets it: the store, the toolchain file, and all four
+# of CC, CXX, AR and LD, since the store key follows each
+# (`vendor.tool_identity`).
+#
+# Each compile runs `scripts/release/libds_row.py`, named
+# `../../../scripts/release/libds_row.py` because libds.build's compiles
+# run in runtime/src/libds: the pinned headers (`vendor.cflags()`),
+# the row's hardening by profile in place of libds.build's `@harden@` and
+# `@harden_cfi@`, and the output's directory. The protobuf-c bodies are the
+# coordinator's, generated once by the pinned protoc and plugin (`-D protoc`,
+# `-D protoc_gen_c`) and staged
+# to each host. `version` gives the archive's DS_LIBDS_VERSION, the provenance
+# `<version>+<sha>`, never the release's clean `-D version`: the version object
+# alone force-includes the header `libds-version-header` writes, which its
+# LibdsVersionInput row declares. The commit is in no build-wide `-D` but
+# `commit` itself, so every other step of a row misses on `commit` alone at a
+# new commit and can be carried (`--revision commit`).
+#
+# wasm32's and armv6hf's `ld_tool` and `ar_tool` are `sh`: a step's tool is
+# hashed on the coordinator, which has neither emsdk nor the ARM binutils, and
+# the tarball steps name `sh` for the same reason.
+#
+# `u128` is what the row states about its 128-bit integer, and `u128_lang` and
+# `u128_src` how CORE-MATH's wide functions build for it (libds.build's `u128`
+# param). Every row but armv6hf has one, and compiles upstream's C. armv6hf's
+# 32-bit ARM has none, so those functions compile as clang C++ from
+# vendor/core-math-u128 ([IARC.7.10]), with the flags the u128-layer and
+# armv6hf-libds gates build them with.
+table LibdsArchive
+  step                       triple                   require                                   harden    cfi                             ar_flags  vendor                     cc          cxx          ld                           ar          ld_tool  ar_tool  env                                                                                                                                                                                                                                     u128    u128_lang                                                                                                                                                                                                              u128_src
+  libds-linux-glibc-amd64    linux-glibc-amd64        "amd64 linux gcc14.2"                     portable  "-fcf-protection=full"          rcs       vendor-glibc-amd64.stamp   cc          c++          ld                           ar          ld       ar       ""                                                                                                                                                                                                                                      native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-linux-glibc-arm64    linux-glibc-arm64        "arm64 linux gcc14.2"                     portable  "-mbranch-protection=standard"  rcs       vendor-glibc-arm64.stamp   cc          c++          ld                           ar          ld       ar       ""                                                                                                                                                                                                                                      native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-linux-glibc-rv64gc   linux-glibc-rv64gc       "riscv64 linux gcc14.2"                   portable  none                            rcs       vendor-glibc-rv64gc.stamp  cc          c++          ld                           ar          ld       ar       ""                                                                                                                                                                                                                                      native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-netbsd-amd64         netbsd-amd64             netbsd                                    portable  none                            rcsD      vendor-netbsd-amd64.stamp  cc          c++          ld                           ar          ld       ar       ""                                                                                                                                                                                                                                      native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-linux-musl-amd64     linux-musl-amd64         "amd64 linux musl"                        musl      "-fcf-protection=full"          rcs       vendor-musl-amd64.stamp    cc          c++          ld                           ar          ld       ar       ""                                                                                                                                                                                                                                      native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-linux-musl-arm64     linux-musl-arm64         "arm64 linux musl"                        musl      "-mbranch-protection=standard"  rcs       vendor-musl-arm64.stamp    cc          c++          ld                           ar          ld       ar       ""                                                                                                                                                                                                                                      native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-linux-musl-rv64gc    linux-musl-rv64gc        "riscv64 linux musl"                      musl      none                            rcs       vendor-musl-rv64gc.stamp   cc          c++          ld                           ar          ld       ar       ""                                                                                                                                                                                                                                      native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-wasm32-regex         emscripten-wasm32-regex  "amd64 linux emscripten3.1.74 py3.12"     none      none                            rcs       vendor-wasm.stamp          emcc        em++         /emsdk/upstream/bin/wasm-ld  emar        sh       sh       "--env DS_VENDOR_STORE=/ds-cache/vendor --env DS_VENDOR_TOOLCHAIN_FILE=/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake --env CC=emcc --env CXX=em++ --env AR=emar --env LD=/emsdk/upstream/bin/wasm-ld"  native  "-std=gnu11"                                                                                                                                                                                                   vendor/core-math/src/binary64
+  libds-linux-glibc-armv6hf  linux-glibc-armv6hf      "amd64 linux armv6hf-clang22.1.8 py3.12"  portable  none                            rcs       vendor-armv6hf.stamp       armv6hf-cc  armv6hf-c++  arm-linux-gnueabihf-ld       armv6hf-ar  sh       sh       "--env DS_VENDOR_STORE=/ds-cache/vendor --env DS_VENDOR_TOOLCHAIN_FILE=/opt/armv6hf/toolchain.cmake --env DS_VENDOR_CROSS_HOST=arm-linux-gnueabihf --env CC=armv6hf-cc --env CXX=armv6hf-c++ --env AR=armv6hf-ar --env LD=arm-linux-gnueabihf-ld"  none    "-x c++ -std=gnu++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics -Wno-error=reserved-user-defined-literal -I../../../vendor/core-math-u128 -include ../../../vendor/core-math-u128/cr_u128_prelude.h"  vendor/core-math-u128/binary64
+
+# Each row's backend step, `<step>-backend`, is a LibdsBodiesReader: its census
+# compiles the row's sources again, the generated protoc-c bodies among them,
+# so libds.build gives it every body as an input and build-unit puts them in
+# the tree it runs in. Without it the step found them only by sharing a tree
+# with the row's compiles, which a host running several steps at once does not
+# promise. The armv6hf device row's census runs where its compiler is, in its
+# `-backend-build` step, and its `-backend` step compiles nothing.
+each LibdsArchive a where a.triple != "linux-glibc-armv6hf"
+  row LibdsBodiesReader
+    step {a.step}-backend
+
+each LibdsArchive a where a.triple == "linux-glibc-armv6hf"
+  row LibdsBodiesReader
+    step {a.step}-backend-build
+
+each LibdsArchive a
+  row LibdsRow
+    id           {a.triple}-
+    out          .build/libds-release/{a.triple}
+    require      {a.require}
+    cc           python3 ../../../scripts/release/libds_row.py --env DS_ROW_HARDEN={a.harden} --env DS_ROW_CFI={a.cfi} {a.env} {a.cc}
+    cxx          python3 ../../../scripts/release/libds_row.py --env DS_ROW_HARDEN={a.harden} --env DS_ROW_CFI={a.cfi} {a.env} {a.cxx}
+    ld           {a.ld}
+    ar           {a.ar}
+    ar_flags     {a.ar_flags}
+    cflags_extra ""
+    harden       @harden@
+    harden_cfi   @harden_cfi@
+    re2          re2
+    version      -include ../../../.build/release/libds_version.h
+    cc_tool      python3
+    cxx_tool     python3
+    ld_tool      {a.ld_tool}
+    ar_tool      {a.ar_tool}
+    u128         {a.u128}
+    u128_lang    {a.u128_lang}
+    u128_src     {a.u128_src}
+  row LibdsRowInput
+    row  {a.triple}-
+    path scripts/release/libds_row.py
+  row LibdsRowInput
+    row  {a.triple}-
+    path scripts/release/buildlib.py
+  row LibdsRowInput
+    row  {a.triple}-
+    path scripts/vendor/vendor.py
+  row LibdsRowInput
+    row  {a.triple}-
+    path vendor/deps.lock
+  row LibdsRowInput
+    row  {a.triple}-
+    path {a.vendor}
+  row LibdsVersionInput
+    row  {a.triple}-
+    path .build/release/libds_version.h
+  extend {a.step}
+    reads .build/libds-release/{a.triple}/libds.a
+    env   DS_LIBDS_ARCHIVE=.build/libds-release/{a.triple}/libds.a
+
+# ── the provenance version every row's version object includes ──────────────
+# One header, `#define DS_LIBDS_VERSION "<version>+<sha>"`, written on the
+# coordinator by `scripts/build/ds-version.py` over this tree and staged to each
+# row's host by its one reader, the row's version object. Never answered from
+# cache or carried (`effect external`): a header from an earlier commit would
+# put that commit inside an archive built at this one, which `release_dsc.take`
+# and each row's PROVENANCE.txt check refuse. A resume at the same commit
+# writes the same bytes, so nothing downstream reruns for it.
+step libds-version-header
+  tool    sh
+  effect  external
+  run     python3 scripts/release/libds_version_header.py .build/release/libds_version.h
+  reads   scripts/release/libds_version_header.py scripts/build/ds-version.py VERSION
+  makes   .build/release/libds_version.h
+
+# ── libds's own sources: what every row compiles ────────────────────────────
+#
+# ci.build's `libds_src`, again: a fileset is its own file's, and an import
+# does not bring it. The two copies are equal, so a file ci.build's `libds.a` is keyed on is a file
+# every row is keyed on, and a libds fix on a release branch re-keys every
+# row. The reasons for its shape are there: dsc/, rfcs/ and reader/ are named
+# file by file because protoc-c generates into them.
+#
+# Beyond the set, what the libds build reads from outside it: the protos
+# protoc-c compiles, VERSION through ds-version.py (DS_LIBDS_VERSION),
+# vendor/DIGESTS, which the build checks the vendored trees against, and the
+# smoke program every row links and runs against its own archive.
+fileset libds_src
+  runtime/include/*.h
+  runtime/src/libds/*.c runtime/src/libds/*.cc runtime/src/libds/*.h
+  runtime/src/libds/internal/*.h
+  runtime/src/libds/rete/*.c runtime/src/libds/rete/*.h
+  runtime/src/libds/series/*.c runtime/src/libds/series/*.h
+  runtime/src/libds/port/*.c
+  runtime/src/libds/version/*.c
+  runtime/src/libds/dsc/atom_registry.c runtime/src/libds/dsc/atom_registry.h
+  runtime/src/libds/dsc/ds_pb_alloc.c runtime/src/libds/dsc/ds_pb_alloc.h
+  runtime/src/libds/dsc/dsrt_loader.c runtime/src/libds/dsc/dsrt_loader.h
+  runtime/src/libds/dsc/loader.c runtime/src/libds/dsc/loader.h
+  runtime/src/libds/dsc/pbf_reader.c runtime/src/libds/dsc/pbf_reader.h
+  runtime/src/libds/dsc/pbf_writer.c runtime/src/libds/dsc/pbf_writer.h
+  runtime/src/libds/dsc/rete_loader.c runtime/src/libds/dsc/rete_loader.h
+  runtime/src/libds/rfcs/codec.c runtime/src/libds/rfcs/rfcs.h
+  runtime/src/libds/rfcs/atoms.h
+  runtime/src/libds/reader/atom_reader.c
+  runtime/src/libds/reader/atom_descriptors.c runtime/src/libds/reader/atom_descriptors.h
+  runtime/src/libds/float_text/*.cc
+  vendor/dragonbox/include/dragonbox/*.h vendor/dragonbox/source/*.cpp
+  vendor/fast_float/fast_float.h
+  vendor/core-math/src/binary64/*/*.c vendor/core-math/src/binary64/*/*.h
+  vendor/core-math-u128/*.h vendor/core-math-u128/*.hpp
+  vendor/core-math-u128/binary64/*/*.c vendor/core-math-u128/binary64/*/*.h
+  vendor/musl/src/math/fma.c vendor/musl/src/math/scalbn.c
+  runtime/src/libds/mcu_libm/atomic.h
+
+fileset libds_build
+  @libds_src proto/*.proto VERSION scripts/build/ds-version.py vendor/DIGESTS
+  runtime/src/libds/Makefile runtime/tests/registry_smoke/engine_smoke_link.c
+
+each LibdsTarball w
+  extend {w.step}
+    reads scripts/release/buildlib.py @libds_build
+          scripts/release/provenance.py scripts/vendor/vendor.py scripts/release/hardening_check.py THIRD_PARTY_NOTICES.md
+          stdlib/**/*.ds
+    env   DS_ROW_HARDEN={w.harden}
+    env   DS_ROW_CFI={w.cfi}
+
+# The wasm32 row is not in the table (the ⚠ above) and is built by the same
+# script, so it reads the same. THIRD_PARTY_NOTICES.md is copied into every
+# tarball, so a notices fix re-keys every row. It reads no `stdlib/`: it ships
+# no `dsc` (ROWS_WITHOUT_DSC), so no library beside one.
+extend libds-wasm32-regex
+  reads scripts/release/buildlib.py @libds_build
+        scripts/release/provenance.py scripts/vendor/vendor.py scripts/release/hardening_check.py THIRD_PARTY_NOTICES.md
+
+# The armv6hf row, also outside the table (its section above), reads the same,
+# and no `stdlib/` for wasm32's reason.
+extend libds-linux-glibc-armv6hf
+  reads scripts/release/buildlib.py @libds_build
+        scripts/release/provenance.py scripts/vendor/vendor.py scripts/release/hardening_check.py THIRD_PARTY_NOTICES.md
+
+# ── the row is not done until its artifact passes the corpus ─────────────────
+#
+# A release row builds a thing an integrator will link, so DS's behaviour
+# suite runs against each row's artifact.
+#
+# On the same host, which is why `require` is on the table: the suite runs
+# where the artifact was built, or it tests a different machine's toolchain.
+#
+# Against the artifact, not the tree:
+# scripts/release/test_libds_tarball.py unpacks the row's own tarball
+# and puts its `lib/libds.a` where pyds's meson looks before building the
+# binding. A test that builds its own subject is not testing the shipped
+# bytes.
+#
+# `src-bundle` reads these stamps, and `manifest` reads the bundle, so
+# SHA256SUMS cannot be produced for a release in which any row's suite did
+# not pass (see the src-bundle section).
+#
+# The full corpus on every row, the riscv64 board included: a subset weakens
+# the guarantee the suite exists to make.
+each LibdsTarball w
+  step {w.step}-test
+    tool    sh
+    require {w.teston}
+    run     python3 scripts/release/test_libds_tarball.py {version} {w.triple}
+    reads   scripts/release/test_libds_tarball.py scripts/release/buildlib.py scripts/vendor/vendor.py
+            scripts/release/release_dsc.py
+            builds/ds-libds-{version}-{w.triple}.tar.gz
+    env     DS_VENDORED=1
+    makes   .build/rowtest/{w.triple}.stamp
+
+# NetBSD's `python3` is pkgsrc's, which the build's own scripts run on. pyds
+# is built and the corpus run with the record's `python3.12`, which carries
+# ds-python's toolchain (scripts/release/netbsd_preflight.py), and the
+# preflight stamp says the host holds it.
+extend libds-netbsd-amd64-test
+  env   DS_TEST_PYTHON=python3.12
+  reads scripts/release/netbsd_preflight.py .build/netbsd/preflight.stamp
+
+# ── the row's doubles are shown correct on the row ([NDET.1.4]) ──────────────
+#
+# A hosted row ships only once its double arithmetic is shown correct on that
+# row, in three parts. Parts 1 and 2, TestFloat and the helper set, run here
+# against the row's shipped archive; `scripts/release/double_backend_row.py`
+# says how. Part 3, the CORE-MATH probe, is the `cmprobe` steps below.
+#
+# On the row's own host (`require {w.teston}`): the claim is about that row's
+# FPU and its runtime.
+#
+# What it reads is what ci.build's `testfloat.stamp` reads, less the tree's
+# libds.a and plus the tarball: the two drivers, the vendored SoftFloat and
+# TestFloat the reference is built from, the subject and the helper harness.
+#
+# Gated through `src-bundle`, as the row tests are: a row whose doubles are
+# not shown correct produces no SHA256SUMS, and its stamp is no asset.
+#
+# Parts 1 and 3 are measured against the shipped archive, or carry from the
+# release that last measured the row while its toolchain, pins, arithmetic
+# objects and helper set are that archive's ([NDET.1.4.1]). Each step decides
+# for itself, from `evidence` below; the census and part 2 run either way.
+# `evidence` is the record, the pins it compares, and helper_check's
+# derivation of the row's helper set, with what helper_check imports.
+fileset evidence
+  scripts/release/backend_evidence.py scripts/release/double_backend_evidence.json
+  scripts/release/helper_check.py scripts/release/testfloat_check.py
+  scripts/release/build_libds_tarball.py scripts/release/buildlib.py scripts/release/provenance.py
+  scripts/release/hardening_check.py scripts/vendor/vendor.py scripts/release/release_dsc.py
+  scripts/release/vendor_private.py scripts/release/vendor_source.py vendor/source.lock
+  vendor/core-math-u128/cr_u128.hpp vendor/core-math-u128/cr_u128_prelude.h
+  vendor/core-math-u128/binary64/*/*
+
+fileset double_backend
+  scripts/release/double_backend_row.py scripts/release/js_dsc_build.py
+  scripts/release/testfloat_check.py scripts/release/helper_check.py
+  scripts/release/f2u_census.py scripts/release/gen_libds_makefile.py libds.build
+  scripts/release/build_libds_tarball.py scripts/release/buildlib.py scripts/release/provenance.py
+  scripts/release/hardening_check.py scripts/vendor/vendor.py scripts/release/release_dsc.py scripts/release/vendor_private.py
+  scripts/release/vendor_source.py vendor/source.lock runtime/src/libds/core_math.h
+  runtime/tests/testfloat/*.c runtime/tests/testfloat/*.h
+  vendor/softfloat/COPYING.txt vendor/softfloat/source/*.c
+  vendor/softfloat/source/8086-SSE/*.c vendor/softfloat/source/8086-SSE/*.h
+  vendor/softfloat/source/include/*.h
+  vendor/testfloat/COPYING.txt vendor/testfloat/source/*.c
+  vendor/testfloat/source/*.h
+  scripts/release/libds_row.py
+  @evidence
+
+# ── exclusions 2 and 3's census on each row ─────────────────────────────────
+#
+# TestFloat's exclusions 2 and 3 rest on a census of every floating-to-integer
+# conversion the row's archive compiles (scripts/release/f2u_census.py). The
+# census is of the row's own
+# compiles: its plan is the closure of the row's `LibdsArchive` archive, read from this graph
+# on the coordinator with the release's own `-D`s, so the units, flags and
+# defines are the ones the archive was built with. The generator's (`protoc`,
+# `protoc_gen_c`) are not passed: the plan is the compiles, which read the
+# generated bodies and not how they were generated, and `{protoc_gen_c}` here
+# is the prefixed `--plugin=` flag, which a `-D` would prefix again. The `-backend` step then
+# compiles each unit again on the row's host, through the row's
+# scripts/release/libds_row.py, before parts 1 and 2. The version object
+# is one of those units and force-includes the provenance header, so the step
+# reads it; it already reruns at every commit, since its tarball does.
+#
+# A coordinator step (no `require`), one per row: it loads this graph with
+# build-unit, which only the coordinator has. wasm32 is not in LibdsTarball,
+# so its plan step is its own, below; emcc is clang, so its census reads
+# clang's IR.
+each LibdsTarball w
+  step {w.step}-f2u-plan
+    tool    sh
+    run     python3 scripts/release/f2u_census.py plan-rows --buildfile runtime/docker/release.build
+            -D version={version} -D source_date_epoch={source_date_epoch}
+            -D commit={commit} --out-dir .build/f2u {w.triple}
+    reads   scripts/release/f2u_census.py scripts/release/gen_libds_makefile.py scripts/release/libds_row.py
+            libds.build runtime/docker/release.build
+    makes   .build/f2u/{w.triple}.plan.json
+
+each LibdsTarball w
+  step {w.step}-backend
+    tool    sh
+    require {w.teston}
+    run     python3 scripts/release/double_backend_row.py {version} {w.triple}
+    reads   @double_backend builds/ds-libds-{version}-{w.triple}.tar.gz
+            .build/f2u/{w.triple}.plan.json .build/release/libds_version.h
+    makes   .build/backend/{w.triple}.stamp .build/backend/{w.triple}.decision.json
+
+step libds-wasm32-regex-f2u-plan
+  tool    sh
+  run     python3 scripts/release/f2u_census.py plan-rows --buildfile runtime/docker/release.build
+          -D version={version} -D source_date_epoch={source_date_epoch}
+          -D commit={commit} --out-dir .build/f2u emscripten-wasm32-regex
+  reads   scripts/release/f2u_census.py scripts/release/gen_libds_makefile.py scripts/release/libds_row.py
+          libds.build runtime/docker/release.build
+  makes   .build/f2u/emscripten-wasm32-regex.plan.json
+
+# wasm32, which is not in the table (the ⚠ above), on its own row's host:
+# emcc builds the subject, and emsdk's Node runs it.
+step libds-wasm32-regex-backend
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/double_backend_row.py {version} emscripten-wasm32-regex
+  reads   @double_backend builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz
+          .build/f2u/emscripten-wasm32-regex.plan.json .build/release/libds_version.h
+  makes   .build/backend/emscripten-wasm32-regex.stamp
+          .build/backend/emscripten-wasm32-regex.decision.json
+
+# The armv6hf device row, not in the table either (its tarball's section):
+# its plan as every row's, then the check built in ds-armv6hf, where the row's
+# compiler is, and judged on the Zero (double_backend_row.py's device mode).
+# The build step runs the census and makes the decision and a tar holding
+# what the device runs; the device step, on the coordinator, the one host
+# that reaches the Zero (`arm1176`, build.ini [caps]), takes that tar there
+# through device_run.py and makes the stamp. It reads what the device mode
+# imports, not `double_backend`: the tar carries the drivers and the bundles,
+# and a TestFloat run on the Zero is long enough that only what it runs
+# should move it. The stamp gates `src-bundle`, as every row's does.
+step libds-linux-glibc-armv6hf-f2u-plan
+  tool    sh
+  run     python3 scripts/release/f2u_census.py plan-rows --buildfile runtime/docker/release.build
+          -D version={version} -D source_date_epoch={source_date_epoch}
+          -D commit={commit} --out-dir .build/f2u linux-glibc-armv6hf
+  reads   scripts/release/f2u_census.py scripts/release/gen_libds_makefile.py scripts/release/libds_row.py
+          libds.build runtime/docker/release.build
+  makes   .build/f2u/linux-glibc-armv6hf.plan.json
+
+step libds-linux-glibc-armv6hf-backend-build
+  tool    sh
+  require amd64 linux armv6hf-clang22.1.8 py3.12
+  run     python3 scripts/release/double_backend_row.py {version} linux-glibc-armv6hf --build
+  reads   @double_backend builds/ds-libds-{version}-linux-glibc-armv6hf.tar.gz
+          .build/f2u/linux-glibc-armv6hf.plan.json .build/release/libds_version.h
+          scripts/release/test_device_row.py
+  makes   .build/backend/linux-glibc-armv6hf.device.tar
+          .build/backend/linux-glibc-armv6hf.decision.json
+
+step libds-linux-glibc-armv6hf-backend
+  tool    sh
+  require arm1176
+  run     python3 scripts/release/double_backend_row.py {version} linux-glibc-armv6hf --device
+  reads   .build/backend/linux-glibc-armv6hf.device.tar
+          scripts/release/double_backend_row.py scripts/release/device_run.py
+          scripts/release/test_device_row.py scripts/release/buildlib.py
+          scripts/release/_release_paths.py scripts/release/backend_evidence.py
+          scripts/release/vendor_source.py scripts/release/js_dsc_build.py
+  makes   .build/backend/linux-glibc-armv6hf.stamp
+
+# ── part 3: the CORE-MATH probe in each row's shipped archive ────────────────
+#
+# Part 3 of a row's double backend, with the probe's core compiled against the
+# archive the row ships: `scripts/release/core_math_probe.py` says
+# how, in four steps.
+#
+#   cmprobe-hardcases   on the coordinator: CORE-MATH's `.wc` hard cases at
+#                       core_math_wc.lock's [core-math-wc] pin, each file
+#                       checked against its digest there.
+#   cmprobe-reference   on the coordinator, whose image carries MPFR: the
+#                       probe against linux-glibc-amd64's shipped libds.a,
+#                       every result compared with MPFR, and the inputs
+#                       written as binary records every row reads.
+#   <row>-cmprobe       on each row's own host, `require {w.teston}`: the
+#                       probe against that row's shipped libds.a, with a
+#                       planted-wrong exp beside it. No row needs MPFR.
+#   cmprobe-compare     on the coordinator: every row set against the
+#                       reference, and every planted exp refused.
+#
+# The hard cases come from the cache, not a fetch: a release container
+# reaches no network. They are the assets of the build-inputs release
+# core_math_wc.lock pins, which the host fetches into
+# /ds-cache/core-math-wc/<release> once per pin. Whatever is there,
+# `hardcases` checks every file against core_math_wc.lock, so the cache
+# cannot change what is used.
+#
+# The reference runs locally, on the coordinator, which is amd64: it links
+# the linux-glibc-amd64 archive with the coordinator image's compiler.
+#
+# Gated through `src-bundle` by its verdict, as the row tests are: a row not
+# shown correct produces no SHA256SUMS, and the verdict is no asset.
+fileset cmprobe
+  scripts/release/core_math_probe.py scripts/release/core_math_wc.lock
+  scripts/release/vendor_source.py vendor/source.lock
+  dev/probes/cr_compat.h dev/probes/cr_dadd_check.c dev/probes/cr_pow_probe.c
+  dev/probes/cr_probe.c dev/probes/cr_probe_core.c dev/probes/cr_probe_core.h
+  dev/probes/cr_probe_mcu.c dev/probes/cr_probe_plant.c dev/probes/cr_soft_floatuntidf.c
+  dev/probes/cr_soft_fma.c dev/probes/cr_soft_roundeven.c
+  dev/probes/cr_probe_compare.py dev/probes/cr_compare_selftest.py dev/probes/cr_probe_run.py
+  @evidence
+
+# The functions libds.a exports as ds_cm_<fn> (runtime/src/libds/core_math.h),
+# each a hard-case file and a binary input; the table equals
+# core_math_probe.FUNCTIONS.
+table CoreMathFn
+  """One CORE-MATH function libds.a ships, by its name."""
+  fn
+  acos
+  asin
+  atan
+  atan2
+  cos
+  cosh
+  exp
+  log
+  log10
+  log2
+  pow
+  sin
+  sinh
+  tan
+  tanh
+
+step cmprobe-hardcases
+  run     python3 scripts/release/core_math_probe.py hardcases --cache /ds-cache/core-math-wc
+  reads   scripts/release/core_math_probe.py scripts/release/core_math_wc.lock
+          scripts/release/vendor_source.py vendor/source.lock
+  makes   .build/cmprobe/hardcases/core-math-wc/vendor/core-math/LICENSE
+
+step cmprobe-reference
+  run     python3 scripts/release/core_math_probe.py reference {version} linux-glibc-amd64
+  reads   @cmprobe builds/ds-libds-{version}-linux-glibc-amd64.tar.gz
+  makes   .build/cmprobe/reference.log .build/cmprobe/reference.json
+
+each CoreMathFn f
+  extend cmprobe-hardcases
+    makes .build/cmprobe/hardcases/core-math-wc/vendor/core-math/src/binary64/{f.fn}/{f.fn}.wc
+  extend cmprobe-reference
+    reads .build/cmprobe/hardcases/core-math-wc/vendor/core-math/src/binary64/{f.fn}/{f.fn}.wc
+    makes .build/cmprobe/bin/{f.fn}.bin
+
+each LibdsTarball w
+  step {w.step}-cmprobe
+    tool    sh
+    require {w.teston}
+    run     python3 scripts/release/core_math_probe.py row {version} {w.triple}
+    reads   @cmprobe builds/ds-libds-{version}-{w.triple}.tar.gz
+    makes   .build/cmprobe/{w.triple}.json .build/backend/{w.triple}.probe-decision.json
+  extend cmprobe-compare
+    reads .build/cmprobe/{w.triple}.json
+
+# wasm32 on its own row's host: emcc builds the probe and emsdk's Node runs
+# it, arguments the driver holds for the row (`_row_defaults`), as
+# double_backend_row.py holds TestFloat's.
+step libds-wasm32-regex-cmprobe
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/core_math_probe.py row {version} emscripten-wasm32-regex
+  reads   @cmprobe builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz
+          scripts/release/js_dsc_build.py
+  makes   .build/cmprobe/emscripten-wasm32-regex.json
+          .build/backend/emscripten-wasm32-regex.probe-decision.json
+
+each CoreMathFn f
+  with LibdsTarball w
+  extend {w.step}-cmprobe
+    reads .build/cmprobe/bin/{f.fn}.bin
+
+each CoreMathFn f
+  extend libds-wasm32-regex-cmprobe
+    reads .build/cmprobe/bin/{f.fn}.bin
+
+# The rows' JSON in the order the table gives them, then wasm32's, then the
+# armv6hf device row's.
+step cmprobe-compare
+  run     python3 scripts/release/core_math_probe.py compare .build/cmprobe/linux-glibc-amd64.json .build/cmprobe/linux-glibc-arm64.json .build/cmprobe/linux-glibc-rv64gc.json .build/cmprobe/netbsd-amd64.json .build/cmprobe/linux-musl-amd64.json .build/cmprobe/linux-musl-arm64.json .build/cmprobe/linux-musl-rv64gc.json .build/cmprobe/emscripten-wasm32-regex.json .build/cmprobe/linux-glibc-armv6hf.json
+  reads   @cmprobe .build/cmprobe/reference.log .build/cmprobe/reference.json
+          .build/cmprobe/emscripten-wasm32-regex.json
+          .build/cmprobe/linux-glibc-armv6hf.json
+  makes   .build/cmprobe/verdict.txt
+
+# The armv6hf device row: the probe built in ds-armv6hf with the row's own
+# compiler and nm, and packed with its build record (`row --build-only`); run
+# on the Zero from the coordinator, the one host that reaches it (`arm1176`),
+# with both logs brought back (`row-device`). A row that carries packs its
+# record alone and runs nothing, so each step makes the same files whatever
+# the decision. A cut judges its JSON in `cmprobe-compare` with every row's.
+#
+# The row's gate (`release-armv6hf`) also sets it against the reference alone,
+# into a verdict of its own that no step of a cut reads: `cmprobe-compare`
+# reads every row's JSON, so building it would build the fleet.
+step libds-linux-glibc-armv6hf-cmprobe-build
+  tool    sh
+  require amd64 linux armv6hf-clang22.1.8 py3.12
+  run     python3 scripts/release/core_math_probe.py row {version} linux-glibc-armv6hf --build-only --cc armv6hf-cc --nm arm-linux-gnueabihf-nm
+  reads   @cmprobe builds/ds-libds-{version}-linux-glibc-armv6hf.tar.gz
+  makes   .build/cmprobe/linux-glibc-armv6hf.device.tar
+          .build/backend/linux-glibc-armv6hf.probe-decision.json
+
+step libds-linux-glibc-armv6hf-cmprobe
+  tool    sh
+  require arm1176
+  run     python3 scripts/release/core_math_probe.py row-device linux-glibc-armv6hf
+  reads   .build/cmprobe/linux-glibc-armv6hf.device.tar
+          scripts/release/core_math_probe.py scripts/release/device_run.py
+          scripts/release/test_device_row.py scripts/release/buildlib.py
+          scripts/release/_release_paths.py scripts/release/backend_evidence.py
+          scripts/release/vendor_source.py
+  makes   .build/cmprobe/linux-glibc-armv6hf.json
+
+each CoreMathFn f
+  extend libds-linux-glibc-armv6hf-cmprobe-build
+    reads .build/cmprobe/bin/{f.fn}.bin
+  extend libds-linux-glibc-armv6hf-cmprobe
+    reads .build/cmprobe/bin/{f.fn}.bin
+
+step libds-linux-glibc-armv6hf-cmprobe-compare
+  run     python3 scripts/release/core_math_probe.py compare --verdict .build/cmprobe/linux-glibc-armv6hf.verdict.txt .build/cmprobe/linux-glibc-armv6hf.json
+  reads   @cmprobe .build/cmprobe/reference.log .build/cmprobe/reference.json
+          .build/cmprobe/linux-glibc-armv6hf.json
+  makes   .build/cmprobe/linux-glibc-armv6hf.verdict.txt
+
+# ── ds-lexer: the Pygments lexer the books highlight DS with, shipped so a
+#    site outside this repository highlights DS with the same lexer.
+#
+# Stamped, so "the same" is checkable: the wheel's filename carries the
+# release's version, which the manifest and SHA256SUMS record. `ds_lexer.py`
+# declares no `__version__`, so the pyproject is the whole surface.
+#
+# `amd64` co-locates the stamp with the wheel; it is not an arch requirement,
+# and the wheel is pure Python. The stamp edits pyproject.toml in the host
+# checkout and the wheel reads it there (build-unit stages no inputs onto a
+# remote host), so a split placement would build an unstamped wheel, and
+# `py3.12 wheel` alone matches both ds-build rows.
+step lexer-stamp
+  tool    sh
+  require amd64 py3.12 wheel
+  run     python3 scripts/release/stamp-version.py {version} tools/ds_lexer/pyproject.toml
+  reads   scripts/release/stamp-version.py
+  makes   tools/ds_lexer/pyproject.toml
+
+step lexer-wheel
+  tool    sh
+  require amd64 py3.12 wheel
+  run     pip wheel --no-build-isolation --no-deps -w dist ./tools/ds_lexer
+  reads   tools/ds_lexer/pyproject.toml tools/ds_lexer/ds_lexer.py tools/ds_lexer/LICENSE
+  makes   lexer-wheel = dist/ds_lang_lexer-{version}-*.whl
+
+# ── ds-ast: DS programs as syntax trees, shipped ────────────────────────────
+# A tool beside dsdb and ds_lexer: pure Python, stdlib only, and it parses
+# by running the `dsc` a user already has. Stamped and built exactly as the
+# lexer is, on the same host for the same reason, so the tree it reads is the
+# one its release's `dsc dump-ast` writes.
+step ast-stamp
+  tool    sh
+  require amd64 py3.12 wheel
+  run     python3 scripts/release/stamp-version.py {version} tools/ds_ast/pyproject.toml
+  reads   scripts/release/stamp-version.py
+  makes   tools/ds_ast/pyproject.toml
+
+step ast-wheel
+  tool    sh
+  require amd64 py3.12 wheel
+  run     pip wheel --no-build-isolation --no-deps -w dist ./tools/ds_ast
+  reads   tools/ds_ast/pyproject.toml tools/ds_ast/ds_ast/*.py tools/ds_ast/LICENSE
+  makes   ast-wheel = dist/ds_lang_ast-{version}-*.whl
+
+# ── what PyPI shows: each wheel's links, licence and summary ────────────────
+# PyPI builds a project's page from the metadata inside the wheel it was
+# sent, and a published version keeps it, so a wheel without its links or
+# licence stops the release here, before anything is signed
+# (scripts/release/package_metadata.py). On the wheel's own host, as
+# the pyds wheels' import gates are. The pyds wheels' own are in the wheels
+# section, beside `table PydsWheel`.
+step lexer-metadata
+  tool    sh
+  require amd64 py3.12 wheel
+  run     python3 scripts/release/package_metadata.py wheel --dist ds_lang_lexer --version {version} --stamp .build/package-metadata/ds_lang_lexer.stamp
+  reads   scripts/release/package_metadata.py lexer-wheel
+  makes   .build/package-metadata/ds_lang_lexer.stamp
+
+step ast-metadata
+  tool    sh
+  require amd64 py3.12 wheel
+  run     python3 scripts/release/package_metadata.py wheel --dist ds_lang_ast --version {version} --stamp .build/package-metadata/ds_lang_ast.stamp
+  reads   scripts/release/package_metadata.py ast-wheel
+  makes   .build/package-metadata/ds_lang_ast.stamp
+
+extend src-bundle
+  reads .build/package-metadata/ds_lang_lexer.stamp
+        .build/package-metadata/ds_lang_ast.stamp
+
+# ── ds-textmate: the TextMate grammar, shipped ──────────────────────────────
+# What VS Code, Sublime Text, TextMate, GitHub's Linguist and Shiki read:
+# tools/textmate-ds/ds.tmLanguage.json, generated from [LLEX.9.6] and
+# [LEXP.17.2] by gen.mjs beside it. The step asks the generator first and packs
+# nothing if the committed grammar is stale against its clauses, so a stale one
+# cannot ship. Its inputs are the generator's: the script, the grammar and the
+# two clauses it reads.
+#
+# On the lexer's host, for nothing but `node`: every image carries Debian's
+# from ds-base, and gen.mjs uses only Node's built-ins.
+step textmate-pack
+  tool    sh
+  require amd64 py3.12 wheel
+  run     python3 scripts/release/textmate_pack.py {version}
+  reads   scripts/release/textmate_pack.py scripts/release/buildlib.py
+          scripts/release/textmate/gen.mjs tools/textmate-ds/ds.tmLanguage.json
+          specs/language/LEXER/LLEX.9.6.json
+          specs/language/EXPRESSIONS/LEXP.17.2.json
+          LICENSE
+  makes   builds/ds-textmate-{version}.tar.gz
+
+# ── ds-tree-sitter: the tree-sitter grammar ──────────────────────────────────
+# What Neovim, Helix, Zed and Emacs's treesit load: tools/tree-sitter-ds with
+# the parser `tree-sitter generate` makes from grammar.js, which the tree does
+# not commit. The step generates it with the js lane's pinned CLI and packs
+# nothing unless the lane's checks hold: the queries are gen.mjs's, the
+# grammar's corpus passes, the queries compile, and every standard library
+# program parses with no ERROR or MISSING node (tree_sitter_pack.py).
+#
+# In ds-build, for `node`, which generate runs grammar.js on, and the C
+# compiler `tree-sitter test` and `parse` build the parser with.
+step tree-sitter-pack
+  tool    sh
+  require amd64 linux gcc14.2 py3.12 wheel
+  run     python3 scripts/release/tree_sitter_pack.py {version}
+  reads   scripts/release/tree_sitter_pack.py scripts/release/buildlib.py
+          scripts/release/js_build.py scripts/js/check.py
+          scripts/release/tree-sitter/gen.mjs scripts/release/textmate/gen.mjs
+          tools/tree-sitter-ds/grammar.js tools/tree-sitter-ds/tree-sitter.json
+          tools/tree-sitter-ds/src/scanner.c tools/tree-sitter-ds/queries/highlights.scm
+          tools/tree-sitter-ds/test/corpus/*.txt
+          tools/dsdb/test/fixtures/dsdb_dap.ds
+          specs/language/LEXER/LLEX.9.6.json
+          specs/language/EXPRESSIONS/LEXP.17.2.json
+          stdlib/**/*.ds
+          LICENSE
+  makes   builds/ds-tree-sitter-{version}.tar.gz
+
+# ── source bundle: the public tree ───────────────────────────────────────────
+# The release commit's tree minus PUBLICATION.toml's excludes, packed. No git:
+# `release_coord.py` copies the tree to `.build/public-tree` (`public_tree.py`)
+# before the graph runs, when `_check_tree_untouched` has just held every file to
+# the commit, so no build output is in it, and refuses the copy if it holds a
+# path the list leaves out or a `refuse` pattern matches in it. `src_bundle.py`
+# packs it. Runs on the coordinator (no require, so local), once; arch-neutral.
+#
+# The row tests', the double backends' and the CORE-MATH probe's verdicts, and
+# the pyds wheels' import stamps (in the wheels section), gate here, not on
+# `manifest`: `build.manifest` builds its rows from every input
+# Product carrying a pathname and a digest and cannot tell an ordering input
+# from an artifact, so a stamp `manifest` read would become a SHA256SUMS row.
+# `manifest` reads this bundle, so a release in which any of those checks did
+# not pass cannot produce SHA256SUMS. A source bundle has no relationship to
+# those checks; the edge buys ordering and nothing else, and `src-bundle` has
+# one Output and no other coupling.
+#
+# The step reads no PUBLICATION.toml, which the public tree does not carry:
+# the driver copies the tree by it and refuses the copy before the graph runs
+# (public_tree.problems), and a release rebuilt from the public tree copies
+# that tree whole.
+fileset src_bundle
+  scripts/release/src_bundle.py scripts/release/public_tree.py
+  scripts/release/publication.py scripts/release/buildlib.py
+
+each LibdsTarball w
+  extend src-bundle
+    reads .build/rowtest/{w.triple}.stamp
+          .build/backend/{w.triple}.stamp
+
+extend src-bundle
+  reads .build/backend/emscripten-wasm32-regex.stamp
+        .build/cmprobe/verdict.txt
+
+# The armv6hf device row, outside the table: its corpus run and its parts 1
+# and 2 on the Zero gate here as every row's do (part 3 is in the verdict
+# above), and its wheel's import and metadata stamps beside the table's (the
+# wheels section).
+extend src-bundle
+  reads .build/rowtest/linux-glibc-armv6hf.stamp
+        .build/backend/linux-glibc-armv6hf.stamp
+        pyds-linux-armv6hf-import.stamp
+        pyds-linux-armv6hf-metadata.stamp
+
+# ── the make-only build ──────────────────────────────────────────────────────
+# Someone without build-unit must be able to build the whole system from the
+# source bundle, with make or a language's own build system. `make-only-bundle`
+# makes the bundle as `src-bundle` does, into .build/make-only/, and each
+# `make-only-<part>` builds a part of it with make or the part's own build,
+# never build-unit (scripts/release/make_only.py's docstring says what
+# each builds, and with what). The bundle comes from the coordinator and is
+# staged out.
+#
+# In the build images the bundle ships: ds-build, and ds-emsdk for the wasm
+# tools, whose Dockerfiles PUBLICATION.toml keeps. No image is built for this
+# alone. Each step is placed as the rows that run in those images are, on
+# amd64.
+#
+# `make-only-c` builds the C binding against the shipped linux-glibc-amd64
+# tarball, on that row's host, as the row's own tests are placed.
+#
+# Run beside the release, never part of it: release_coord.py asks for these
+# results beside the manifest, so every release build runs them, but no step
+# reads a result, and make_only.py exits 0 and writes pass or fail into the
+# result. A part that hangs delays the build's end.
+#
+# `effect external` for `src-bundle`'s reason: the bundle is the public tree,
+# so a carried one would test an older tree than the release ships. The
+# archive is reproducible, so each `make-only-<part>` still answers from cache
+# when the tree has not moved.
+step make-only-bundle
+  tool    sh
+  effect  external
+  run     python3 scripts/release/make_only.py bundle {version}
+  env     DS_PUBLIC_TREE=/ds/.build/public-tree
+  reads   scripts/release/make_only.py @src_bundle
+  makes   .build/make-only/ds-src-{version}.tar.gz .build/make-only/bundle.result
+
+step make-only-libds
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/make_only.py libds {version} .build/make-only/ds-src-{version}.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+  makes   .build/make-only/libds.result
+
+step make-only-libds-u128
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/make_only.py libds-u128 {version} .build/make-only/ds-src-{version}.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+  makes   .build/make-only/libds-u128.result
+
+step make-only-dsc
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/make_only.py dsc {version} .build/make-only/ds-src-{version}.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+  makes   .build/make-only/dsc.result
+
+step make-only-pyds
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/make_only.py pyds {version} .build/make-only/ds-src-{version}.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+  makes   .build/make-only/pyds.result
+
+step make-only-mercury
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/make_only.py mercury {version} .build/make-only/ds-src-{version}.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+  makes   .build/make-only/mercury.result
+
+step make-only-js
+  tool    sh
+  require amd64 linux emscripten3.1.74
+  run     python3 scripts/release/make_only.py js {version} .build/make-only/ds-src-{version}.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+  makes   .build/make-only/js.result
+
+step make-only-c
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/make_only.py c {version} .build/make-only/ds-src-{version}.tar.gz builds/ds-libds-{version}-linux-glibc-amd64.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+          builds/ds-libds-{version}-linux-glibc-amd64.tar.gz
+  makes   .build/make-only/c.result
+
+# The PydsWheel equivalent is not here: `each` expands against a table the
+# expander has already read, so a `table` declared further down the file
+# expands to nothing, silently. `table PydsWheel` sits beside the pyds wheel
+# steps it describes, so its `extend src-bundle` sits there too.
+
+# Never answered from cache (`effect external`), as `mercury-runtime-version`
+# is not: the bundle is every public file of the tree, and the step declares
+# only what packs it, so a carried bundle would ship an older tree beside a
+# manifest naming the newer commit.
+#
+# The tree is named absolutely: a local step runs in a slot, a clone of the
+# ref, and release_coord.py's copy is in the workspace, which the coordinator
+# mounts at /ds.
+step src-bundle
+  tool    sh
+  effect  external
+  run     python3 scripts/release/src_bundle.py {version}
+  env     DS_PUBLIC_TREE=/ds/.build/public-tree
+  reads   @src_bundle
+  makes   builds/ds-src-{version}.tar.gz
+
+# ── the release notes: RELEASE_NOTES.md's section for this release ──────────
+# RELEASE_NOTES_<version>.md, a row of SHA256SUMS beside what it describes.
+# release_notes.py refuses a release the file has no section for, an empty
+# one, and a file whose `## ` headings are not versions, newest first, so a cut
+# whose notes are not written does not build. On the coordinator: it reads one
+# committed file.
+step release-notes
+  tool    sh
+  run     python3 scripts/release/release_notes.py {version}
+  reads   scripts/release/release_notes.py RELEASE_NOTES.md
+  makes   builds/RELEASE_NOTES_{version}.md
+
+# ── SOURCE_DATE_EPOCH, on every step in the graph ───────────────────────────
+# One block rather than an env line per step: `every step` reaches the wheel
+# and render steps in the sections below, and a row added later.
+#
+# It has to be an Env fact and cannot be inherited: remote steps go over ssh,
+# which propagates no environment, and build-unit's command is direct-exec'd
+# with no shell to export one. The Python archive writers
+# (scripts/release/buildlib.py's reproducible_tar) read it, and the wheel
+# backends read it themselves, which is why it is an env var rather than an
+# argument: setuptools and hatchling honour SOURCE_DATE_EPOCH by name.
+#
+# It rides in the step key like any other Env, so changing the epoch
+# invalidates the graph, as it changes the bytes.
+extend every step when source_date_epoch
+  env SOURCE_DATE_EPOCH={source_date_epoch}
+
+# ── manifest over the whole set ─────────────────────────────────────────────
+# build.manifest reads its input Products straight from build-unit's table:
+# the digests it writes are the recorded ones (a projection, no re-hash). It
+# reads the per-host tarballs and the imported wheel and docs handles
+# (build-unit fetches each from its fs-host first); the glob-discovered wheel
+# names resolve from their Products. The commit is a fourth argument, not
+# something the builtin reads for itself: build-unit folds a step's command
+# into its key, so a different commit is a different step, and a warm store
+# cannot answer with a manifest carrying an earlier build's commit.
+#
+# The debug packs, one beside every libds row: each is the unstripped archive
+# its neighbour ships stripped, and it is a manifest row so the pair is
+# provable. A debug pack that cannot be tied by digest to a particular
+# stripped archive invites debugging a binary against another build's symbols.
+# `scripts/release/build_libds_tarball.py` strips and packs on every
+# row.
+#
+# Only assets are read here: `build.manifest` lists every input Product
+# carrying a pathname and a digest, so a gate's stamp read here would become a
+# row. Gates reach `manifest` through `src-bundle`. Every manifest input
+# stages under builds/ or dist/, and each wheel's import stamp is read by
+# something.
+step manifest
+  tool    build.manifest
+  run     builds/SHA256SUMS builds/manifest.json {version} {commit}
+  reads   builds/ds-libds-{version}-linux-glibc-amd64.tar.gz
+          builds/ds-libds-{version}-linux-glibc-arm64.tar.gz
+          builds/ds-libds-{version}-linux-musl-amd64.tar.gz
+          builds/ds-libds-{version}-linux-musl-arm64.tar.gz
+          builds/ds-libds-{version}-linux-musl-rv64gc.tar.gz
+          builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz
+          builds/ds-libds-{version}-linux-glibc-amd64-debug.tar.gz
+          builds/ds-libds-{version}-linux-glibc-arm64-debug.tar.gz
+          builds/ds-libds-{version}-linux-musl-amd64-debug.tar.gz
+          builds/ds-libds-{version}-linux-musl-arm64-debug.tar.gz
+          builds/ds-libds-{version}-linux-musl-rv64gc-debug.tar.gz
+          builds/ds-libds-{version}-emscripten-wasm32-regex-debug.tar.gz
+          builds/ds-libds-{version}-linux-glibc-rv64gc.tar.gz
+          builds/ds-libds-{version}-linux-glibc-rv64gc-debug.tar.gz
+          builds/ds-libds-{version}-netbsd-amd64.tar.gz
+          builds/ds-libds-{version}-netbsd-amd64-debug.tar.gz
+          builds/ds-libds-{version}-linux-glibc-armv6hf.tar.gz
+          builds/ds-libds-{version}-linux-glibc-armv6hf-debug.tar.gz
+          pyds-linux-amd64
+          pyds-linux-arm64
+          pyds-linux-rv64gc
+          pyds-netbsd-amd64
+          pyds-linux-musl-amd64
+          pyds-linux-musl-arm64
+          pyds-linux-armv6hf
+          lexer-wheel
+          ast-wheel
+          builds/ds-textmate-{version}.tar.gz
+          builds/ds-tree-sitter-{version}.tar.gz
+          builds/ds-tools-{version}.tgz
+          builds/ds-lang-ds-{version}.tgz
+          builds/ds-docs-{version}.tar.gz
+          builds/ds-src-{version}.tar.gz
+          builds/RELEASE_NOTES_{version}.md
+  makes   builds/SHA256SUMS builds/manifest.json
+
+
+# ══ section: vendor ═══════════════════════════════════════════════════════════
+
+#
+# The pinned dependency set, as build-unit steps.
+#
+# Abseil -> RE2, protobuf -> protobuf-c: the projects libds.a is built
+# against. `vendor/deps.lock` holds the pins; `scripts/vendor/vendor.py`
+# fetches, verifies and builds one row; this graph orders them and makes each
+# installed prefix a Product with a digest.
+#
+# A graph and not a Dockerfile run: each stamp is an ordinary Product that
+# `libds.a` reads, so RE2's version is part of `libds.a`'s identity and
+# bumping RE2 invalidates it. That is what makes [LREG.7.1] (RE2 is DS's
+# regex) something the build enforces.
+#
+# ── native lineages, as data ────────────────────────────────────────────────
+#
+# The set is built once per (arch, libc): glibc and musl are different libcs
+# and amd64, arm64 and riscv64 are different machines, and `libds.a` is built
+# for each pair shipped — glibc and musl on amd64, arm64 and riscv64, and
+# NetBSD on amd64 — plus the wasm rows. Written as table rows rather than a
+# step per row, so the dependency graph is stated once.
+#
+# `require` names the architecture on every row: `placement.resolve`
+# load-balances with `sha256(step) % len(eligible)`, so a bare
+# `linux gcc14.2`, matching both ds-build rows, would send abseil to one host
+# and re2 to the other. `test_vendor.py` asserts it.
+#
+# The store keeps the lineages apart underneath. `/ds-cache` is one host
+# directory; the prefix key is (source digest + toolchain identity +
+# arch/libc), so an amd64/glibc RE2 cannot answer a musl lookup. Placement
+# decides where a step runs, the key decides what it may reuse, and neither
+# substitutes for the other.
+#
+# The output is a stamp, not the installed tree. A prefix is a directory of
+# many files under a content-addressed path; what a consumer needs is "this
+# dep is installed, and which one". The stamp names the store key, so a
+# changed pin changes the stamp and everything downstream re-runs.
+
+# ── the rows ─────────────────────────────────────────────────────────────────
+#
+# `require` for musl names the libc rather than a compiler version: ds-musl's
+# caps row is `<arch> linux musl`, and its gcc is Alpine's rather than a
+# token.
+table VendorDep
+  """One (dependency, lineage) build. `name` is a deps.lock section; `lineage` is the (libc, arch) pair the prefix is keyed under; `require` is the caps token set that places it. All three are key: the same dependency in two lineages is two distinct builds producing two prefixes, not one fact re-asserted."""
+  name        lineage      require
+  abseil      glibc-amd64  "amd64 linux gcc14.2"
+  re2         glibc-amd64  "amd64 linux gcc14.2"
+  protobuf    glibc-amd64  "amd64 linux gcc14.2"
+  protobuf-c  glibc-amd64  "amd64 linux gcc14.2"
+  abseil      glibc-arm64  "arm64 linux gcc14.2"
+  re2         glibc-arm64  "arm64 linux gcc14.2"
+  protobuf    glibc-arm64  "arm64 linux gcc14.2"
+  protobuf-c  glibc-arm64  "arm64 linux gcc14.2"
+  abseil      musl-amd64   "amd64 linux musl"
+  re2         musl-amd64   "amd64 linux musl"
+  protobuf    musl-amd64   "amd64 linux musl"
+  protobuf-c  musl-amd64   "amd64 linux musl"
+  abseil      musl-arm64   "arm64 linux musl"
+  re2         musl-arm64   "arm64 linux musl"
+  protobuf    musl-arm64   "arm64 linux musl"
+  protobuf-c  musl-arm64   "arm64 linux musl"
+  abseil      musl-rv64gc "riscv64 linux musl"
+  re2         musl-rv64gc "riscv64 linux musl"
+  protobuf    musl-rv64gc "riscv64 linux musl"
+  protobuf-c  musl-rv64gc "riscv64 linux musl"
+  # glibc on the same silicon, a container on build-rv64gc-linux that vendors
+  # like every other native lineage. `/ds-cache` keys prefixes on toolchain and
+  # libc, so these cannot be answered by the musl rows' entries sitting beside
+  # them on the same host.
+  abseil      glibc-rv64gc "riscv64 linux gcc14.2"
+  re2         glibc-rv64gc "riscv64 linux gcc14.2"
+  protobuf    glibc-rv64gc "riscv64 linux gcc14.2"
+  protobuf-c  glibc-rv64gc "riscv64 linux gcc14.2"
+  # NetBSD, the only lineage here that compiles outside a container. Every row
+  # above names an image's caps; these name a machine, because NetBSD has no
+  # container to compile in. test_v2_caps_policy.py's rule is that a bare host
+  # must not advertise a compiler token, and `netbsd` is not one. The toolchain
+  # is the one pkgsrc put there.
+  #
+  # `amd64` is here for the rule the section header states, not because
+  # anything would scatter: one row carries `netbsd`, so the eligible set is a
+  # single host either way.
+  abseil      netbsd-amd64 "amd64 netbsd"
+  re2         netbsd-amd64 "amd64 netbsd"
+  protobuf    netbsd-amd64 "amd64 netbsd"
+  protobuf-c  netbsd-amd64 "amd64 netbsd"
+  # wasm, without `protobuf`: the native rows carry it only to build
+  # `protoc-gen-c`, and the emscripten protobuf-c row configures
+  # `--disable-protoc`, since a cross-built code generator cannot run where
+  # code is generated.
+  #
+  # `abseil` and `re2` are here although a `re2=stub` archive links neither:
+  # the per-lineage fan-in below keys on protobuf-c and unconditionally reads
+  # `vendor-re2-{lineage}.stamp`, and an unused prefix is inert. That leaves
+  # the regex decision where it lives, the `re2` param on the libds build.
+  #
+  # `emscripten3.1.74` is a toolchain token, ds-emsdk's, which also carries
+  # `py3.12`: these rows run scripts/vendor/vendor.py, the repository's Python
+  # tooling.
+  abseil      wasm         "amd64 linux emscripten3.1.74 py3.12"
+  re2         wasm         "amd64 linux emscripten3.1.74 py3.12"
+  protobuf-c  wasm         "amd64 linux emscripten3.1.74 py3.12"
+  # armv6hf, the Raspberry Pi OS row on the Pi Zero: a cross lineage like wasm,
+  # and without `protobuf` for wasm's reason. Built in ds-armv6hf with the
+  # row's own clang (`armv6hf-clang22.1.8`, a toolchain token as emscripten's
+  # is), offline from the source store: the step fetches nothing.
+  abseil      armv6hf      "amd64 linux armv6hf-clang22.1.8 py3.12"
+  re2         armv6hf      "amd64 linux armv6hf-clang22.1.8 py3.12"
+  protobuf-c  armv6hf      "amd64 linux armv6hf-clang22.1.8 py3.12"
+
+# The edges, per lineage. re2 finds the pinned Abseil through
+# CMAKE_PREFIX_PATH and protobuf through find_package(absl); protobuf bundles
+# none, so without the edge it resolves to the system's. protobuf-c needs
+# abseil transitively: its configure probes for
+# google/protobuf/compiler/command_line_interface.h, which includes absl
+# headers. Nothing here computes closures, so the transitive edge is stated.
+table VendorEdge
+  """A dependency between two rows of the SAME lineage. Separate from VendorDep because the edges are not uniform across the four projects — re2 needs abseil, protobuf-c needs protobuf AND abseil transitively, abseil needs nothing — and encoding that as a slot on VendorDep would make it a list. `scripts/vendor/vendor.py`'s NEEDS table states the same order and `test_vendor.py` checks the two agree."""
+  dep         needs     lineage
+  re2         abseil    glibc-amd64
+  protobuf    abseil    glibc-amd64
+  protobuf-c  protobuf  glibc-amd64
+  protobuf-c  abseil    glibc-amd64
+  re2         abseil    glibc-arm64
+  protobuf    abseil    glibc-arm64
+  protobuf-c  protobuf  glibc-arm64
+  protobuf-c  abseil    glibc-arm64
+  re2         abseil    musl-amd64
+  protobuf    abseil    musl-amd64
+  protobuf-c  protobuf  musl-amd64
+  protobuf-c  abseil    musl-amd64
+  re2         abseil    musl-arm64
+  protobuf    abseil    musl-arm64
+  protobuf-c  protobuf  musl-arm64
+  protobuf-c  abseil    musl-arm64
+  re2         abseil    musl-rv64gc
+  protobuf    abseil    musl-rv64gc
+  protobuf-c  protobuf  musl-rv64gc
+  protobuf-c  abseil    musl-rv64gc
+  re2         abseil    glibc-rv64gc
+  protobuf    abseil    glibc-rv64gc
+  protobuf-c  protobuf  glibc-rv64gc
+  protobuf-c  abseil    glibc-rv64gc
+  # NetBSD takes the native edges unchanged: it is a native lineage that is
+  # not Linux, not a cross one. `scripts/vendor/vendor.py`'s CROSS_NEEDS
+  # relaxation applies to `wasm` alone, so protobuf-c keeps both of its edges
+  # here: the generator is built, it links protobuf, and its configure probes
+  # command_line_interface.h, which pulls absl headers in.
+  re2         abseil    netbsd-amd64
+  protobuf    abseil    netbsd-amd64
+  protobuf-c  protobuf  netbsd-amd64
+  protobuf-c  abseil    netbsd-amd64
+  # wasm, one edge: with `--disable-protoc` protobuf-c's runtime is standalone
+  # C and probes for neither protobuf nor absl, which is also why `CROSS_NEEDS`
+  # in scripts/vendor/vendor.py gives protobuf-c no needs under a cross
+  # toolchain. `re2 → abseil` is unchanged.
+  re2         abseil    wasm
+  # armv6hf, the same one edge, for the same reason.
+  re2         abseil    armv6hf
+
+# ── what upstream publishes ──────────────────────────────────────────────────
+#
+# deps.lock records `sig` per row: what upstream publishes beside the tarball.
+# A sha256 recorded from a first download is trust-on-first-use: it proves the
+# bytes are the ones recorded, not the ones upstream published. build-unit
+# itself verifies no signature, and the record says so, per product, with the
+# reason, so "pinned" and "verified against upstream" do not read alike.
+#
+# A second copy of the field, for the reason VendorEdge restates
+# scripts/vendor/vendor.py's NEEDS table: a rule cannot read an ini file.
+# `test_vendor.py` asserts the two agree.
+
+table VendorAttest
+  """What upstream publishes alongside the tarball, per dependency — deps.lock's `sig` field restated so rules can join on it. `method` is that value verbatim ('none' or 'sigstore'). Keyed by name and not by lineage: what upstream signed is a property of the release, not of the libc it is built against."""
+  name        method:mutable
+  abseil      none
+  re2         sigstore
+  protobuf    none
+  protobuf-c  none
+
+# One rule over every row, with the method interpolated, rather than one rule
+# per method, so no value of `method` can match nothing and leave no record.
+#
+# `product` names the deps.lock section here, not a graph Product: the
+# upstream tarball is fetched inside scripts/vendor/vendor.py's recipe and is
+# not a Product. Nothing joins on this; it is a record entry, which is why the
+# build stays green (scheduler.ds `verify_failed`).
+each VendorAttest a
+  row Unverified
+    product {a.name}
+    reason  "sig={a.method}: build-unit does not verify upstream signatures. The pinned sha256 in vendor/deps.lock is the only control on these bytes, and it proves they are the bytes DS recorded, not that they are the bytes upstream published."
+
+# ── the derived graph ────────────────────────────────────────────────────────
+
+each VendorDep d
+  step vendor-{d.name}-{d.lineage}
+    tool    sh
+    require {d.require}
+    run     python3 scripts/vendor/vendor.py {d.name} {{outputs}}
+    reads   vendor/deps.lock scripts/vendor/vendor.py
+    makes   vendor-{d.name}-{d.lineage}.stamp
+    # The provenance verdict, as a fact rather than a log line.
+    # scripts/vendor/vendor.py runs inside this recipe and cannot assert into
+    # the engine, so it writes what it found and the harness parses it into
+    # Verified / Unverified facts. A step declaring an attestation and
+    # producing none fails. One file per step, so no two steps write one path.
+    makes   vendor-{d.name}-{d.lineage}.attest = vendor-{d.name}-{d.lineage}.attest.tsv
+    report  attest vendor-{d.name}-{d.lineage}.attest
+
+each VendorEdge e
+  extend vendor-{e.dep}-{e.lineage}
+    reads vendor-{e.needs}-{e.lineage}.stamp
+
+# ── the cross lineage carries its toolchain per step ────────────────────────
+#
+# The wasm rows run in ds-emsdk, which sets none of the cross toolchain as
+# image ENV, so every toolchain value is per step:
+#
+#   * Without the toolchain vars, `cross_toolchain()` returns "" and these rows
+#     build natively while calling themselves `wasm`. `tool_identity` follows
+#     $CC, so they would also key identically to glibc-amd64: one store entry,
+#     two meanings, the collision `store_key`'s docstring describes.
+#
+#   * Without DS_VENDOR_STORE, they resolve ds-deps' baked-in
+#     `/opt/ds-deps/vendor`, the image's native set, instead of the mounted
+#     store where a cross prefix belongs, and fold x86-64 objects into a wasm
+#     archive.
+#
+# The `wasm` literal here and `CROSS_LINEAGES` in scripts/vendor/vendor.py must
+# agree; a lineage listed in one and not the other is a row that
+# cross-compiles without keying apart, or keys apart without cross-compiling.
+#
+# The fan-in takes the same toolchain as the steps it checks: `vendor.py all`
+# recomputes each prefix's store key, and the key follows the toolchain, so a
+# fan-in without it would check the native prefixes.
+each VendorDep d where d.lineage == "wasm"
+  extend vendor-{d.name}-{d.lineage}
+    env CC=emcc
+    env CXX=em++
+    env AR=emar
+    env LD=/emsdk/upstream/bin/wasm-ld
+    env DS_VENDOR_TOOLCHAIN_FILE=/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake
+    env DS_VENDOR_STORE=/ds-cache/vendor
+  extend vendor-{d.lineage}
+    env CC=emcc
+    env CXX=em++
+    env AR=emar
+    env LD=/emsdk/upstream/bin/wasm-ld
+    env DS_VENDOR_TOOLCHAIN_FILE=/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake
+    env DS_VENDOR_STORE=/ds-cache/vendor
+
+# The armv6hf rows, in ds-armv6hf, the same way: the image's wrappers, its
+# cmake toolchain file (runtime/docker/armv6hf.cmake), the row's GNU triple,
+# which names the lineage, and the mounted store. DS_VENDOR_OFFLINE makes the
+# source store the only source: a pinned file it does not hold stops the step,
+# and nothing is fetched.
+each VendorDep d where d.lineage == "armv6hf"
+  extend vendor-{d.name}-{d.lineage}
+    env CC=armv6hf-cc
+    env CXX=armv6hf-c++
+    env AR=armv6hf-ar
+    env LD=arm-linux-gnueabihf-ld
+    env DS_VENDOR_TOOLCHAIN_FILE=/opt/armv6hf/toolchain.cmake
+    env DS_VENDOR_CROSS_HOST=arm-linux-gnueabihf
+    env DS_VENDOR_STORE=/ds-cache/vendor
+    env DS_VENDOR_OFFLINE=1
+  extend vendor-{d.lineage}
+    env CC=armv6hf-cc
+    env CXX=armv6hf-c++
+    env AR=armv6hf-ar
+    env LD=arm-linux-gnueabihf-ld
+    env DS_VENDOR_TOOLCHAIN_FILE=/opt/armv6hf/toolchain.cmake
+    env DS_VENDOR_CROSS_HOST=arm-linux-gnueabihf
+    env DS_VENDOR_STORE=/ds-cache/vendor
+    env DS_VENDOR_OFFLINE=1
+
+# ── the per-lineage fan-in ───────────────────────────────────────────────────
+#
+# One name per lineage, so `libds.a` and the vendor check can demand the
+# set rather than a stamp per dependency. It builds nothing, since the edges
+# have already forced the set, but `vendor.py all` re-checks each prefix
+# instead of trusting the graph, and refuses to write the stamp if one is
+# missing: with an edge dropped, the stamp would otherwise certify a set that
+# is not there and every consumer would link the distro copies.
+each VendorDep d where d.name == "protobuf-c"
+  step vendor-{d.lineage}
+    tool    sh
+    require {d.require}
+    run     python3 scripts/vendor/vendor.py all {{outputs}}
+    reads   vendor-re2-{d.lineage}.stamp vendor-protobuf-c-{d.lineage}.stamp
+    makes   vendor-{d.lineage}.stamp
+
+
+# ══ section: wheels ═══════════════════════════════════════════════════════════
+
+# The pyds wheels, as build-unit steps in pinned images. The build deps are
+# baked into the image, so there is no in-graph deps step: every step here
+# produces a repository artifact, content-addressed and cacheable, with the
+# toolchain pinned by image digest.
+#
+#   build -D version=0.9.2 runtime/docker/release.build pyds-linux-arm64
+#
+# pyds is native, so its wheel is platform- and Python-specific: one per build
+# host, each in its host's ds-build image (the NetBSD one bare).
+#
+# Each wheel links its row's archive: the `libds.a` the libds section's
+# `LibdsArchive` row builds from libds.build on the same host, the one its
+# tarball packs. The step reads `.build/libds-release/<triple>/libds.a` and
+# names it in DS_LIBDS_ARCHIVE, and `buildlib.take_row_archive` puts it where
+# meson links it. A wheel row's hardening is its archive row's: every wheel
+# has an archive row of the same triple, mitigations and host. The archive is never
+# carried from another commit: it links the row's version object, which reads
+# `libds-version-header`'s output, `<version>+<sha>`, written at every build.
+#
+# ── the wheels take the vendored set ────────────────────────────────────────
+#
+# The wheel is the one artifact that carries RE2 in its own bytes: the libds
+# tarballs ship `libprotobuf-c.a` beside `libds.a` and leave the RE2 link to
+# the integrator, while `_pyds.so` resolves `ds_re2.o` at build time and takes
+# RE2 in whole. A wheel built against the distro's RE2, from a `libds.a`
+# compiled with the vendored headers, would join two RE2s in one object.
+#
+# The wheels are hardened as the glibc libds rows are: the portable set, and
+# the architecture's CFI switch, for libds.a and for the glue linked against
+# it, `_pyds.so`. The wheel scripts read `DS_ROW_HARDEN` and `DS_ROW_CFI`
+# (`buildlib.row_hardening`). Each wheel's `_pyds`, as it ships, is read by
+# `scripts/release/hardening_check.py --shared` before the wheel
+# reaches `dist` (`buildlib.pip_wheel_pyds`), so every wheel step reads that
+# check. It holds the extension to its own row's WHEEL_EXPECTED_ABSENT, the
+# row each step names as `DS_WHEEL_ROW` (`buildlib.wheel_row`).
+
+# `python3 scripts/release/build_pyds_wheel.py`, not a bare `pip
+# wheel`: the vendored prefixes are content-addressed paths (a store key over
+# sources, toolchain and every dependency's key), so PKG_CONFIG_PATH cannot be
+# a literal `env` line here; it is computed at step time. The script calls
+# `buildlib.pip_wheel_pyds()`, which the amd64 native row uses too, so the two
+# rows cannot drift into building against different RE2s.
+#
+# The version is not stamped into the source: meson.build takes DS_BUILD_VERSION
+# at configure time (scripts/python/version.py), so the wheel's
+# filename, its metadata and `pyds.__version__` are the one value {version}.
+step pyds-wheel
+  tool    sh
+  require arm64 gcc14.2 py3.12 wheel
+  run     python3 scripts/release/build_pyds_wheel.py
+  env     DS_VENDORED=1
+  env     DS_BUILD_VERSION={version}
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=-mbranch-protection=standard
+  env     DS_WHEEL_ROW=linux-glibc-arm64
+  env     DS_WHEEL_PLAT=manylinux_2_39_aarch64
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-glibc-arm64/libds.a
+  reads   scripts/release/build_pyds_wheel.py @pyds_src
+          .build/libds-release/linux-glibc-arm64/libds.a
+          scripts/release/buildlib.py scripts/release/hardening_check.py
+          scripts/release/pypi_tags.py
+          THIRD_PARTY_NOTICES.md vendor-glibc-arm64.stamp
+          scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/arm64/dsc
+          stdlib/**/*.ds
+  env     DS_RELEASE_DSC=.build/mdsc-release/arm64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   pyds-linux-arm64 = dist/ds_lang-{version}-*-manylinux_2_39_aarch64.whl
+
+# The binding the wheels compile, one statement for all three rows.
+fileset pyds_src
+  bindings/python/meson.build bindings/python/meson.options
+  bindings/python/pyproject.toml bindings/python/README.md
+  bindings/python/LICENSE scripts/python/*.py
+  bindings/python/src/pyds/*.py bindings/python/src/pyds/py.typed
+  bindings/python/src/pyds/*.pyi
+  bindings/python/src/pyds/proto/*.py
+  bindings/python/src/_pyds/*.c bindings/python/src/_pyds/*.h
+  runtime/src/bindings/*.h
+
+# pyds linux-amd64 — same image on the amd64 docker host; the arch-agnostic
+# native script links its row's archive into the wheel at {version}.
+#
+# It reads what the glue compiles: the binding as `pyds-wheel` does, and
+# libds's sources, whose internal headers meson.build includes.
+step pyds-wheel-amd64
+  tool    sh
+  require amd64 gcc14.2 py3.12 wheel
+  run     python3 scripts/release/build_pyds_wheel_native.py {version}
+  env     DS_VENDORED=1
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=-fcf-protection=full
+  env     DS_WHEEL_ROW=linux-glibc-amd64
+  env     DS_WHEEL_PLAT=manylinux_2_39_x86_64
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-glibc-amd64/libds.a
+  reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
+          vendor-glibc-amd64.stamp @libds_build @pyds_src
+          .build/libds-release/linux-glibc-amd64/libds.a
+          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/pypi_tags.py
+          scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/amd64/dsc
+          stdlib/**/*.ds
+  env     DS_RELEASE_DSC=.build/mdsc-release/amd64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   pyds-linux-amd64 = dist/ds_lang-{version}-*-manylinux_2_39_x86_64.whl
+
+# pyds linux-rv64gc — the same native script as amd64 above, on
+# build-rv64gc-linux, linking the linux-glibc-rv64gc row's archive.
+#
+# The harness substrate (`scripts/release/buildlib.py`) installs a
+# published pyds wheel, so a shipping architecture's behaviour suite needs
+# this row's wheel to exist.
+#
+step pyds-wheel-rv64gc
+  tool    sh
+  require riscv64 gcc14.2 py3.12 wheel
+  run     python3 scripts/release/build_pyds_wheel_native.py {version}
+  env     DS_VENDORED=1
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=none
+  env     DS_WHEEL_ROW=linux-glibc-rv64gc
+  env     DS_WHEEL_PLAT=manylinux_2_39_riscv64
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-glibc-rv64gc/libds.a
+  reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
+          vendor-glibc-rv64gc.stamp @libds_build @pyds_src
+          .build/libds-release/linux-glibc-rv64gc/libds.a
+          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/pypi_tags.py
+          scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/rv64gc/dsc
+          stdlib/**/*.ds
+  env     DS_RELEASE_DSC=.build/mdsc-release/rv64gc/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   pyds-linux-rv64gc = dist/ds_lang-{version}-*-manylinux_2_39_riscv64.whl
+
+# pyds netbsd-amd64 — the same native script, linking the netbsd-amd64 row's
+# archive, bare on build-amd64-netbsd as the NetBSD tarball is, with the
+# record's python3.12 and its pinned toolchain
+# (scripts/release/netbsd_preflight.py, whose stamp it reads) and the
+# NetBSD `dsc`, held to the C library only, so no DS_RELEASE_DSC_FULLY_STATIC.
+# Hardened as the netbsd-amd64 tarball is: the portable set, no CFI
+# (NO_CFI_ROWS).
+#
+# The tag is the interpreter's platform, `netbsd_11_0_amd64`: NetBSD's
+# release is in it, as the record's pkgsrc path is, so a host upgrade moves
+# both and this glob refuses the old name rather than taking it.
+step pyds-wheel-netbsd-amd64
+  tool    sh
+  require netbsd
+  run     python3 scripts/release/build_pyds_wheel_native.py {version}
+  env     PY=python3.12
+  env     DS_VENDORED=1
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=none
+  env     DS_WHEEL_ROW=netbsd-amd64
+  env     DS_WHEEL_PLAT=netbsd_11_0_amd64
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/netbsd-amd64/libds.a
+  reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
+          vendor-netbsd-amd64.stamp @libds_build @pyds_src
+          .build/libds-release/netbsd-amd64/libds.a
+          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/pypi_tags.py
+          scripts/release/netbsd_preflight.py .build/netbsd/preflight.stamp
+          scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/netbsd-amd64/dsc
+          stdlib/**/*.ds
+  env     DS_RELEASE_DSC=.build/mdsc-release/netbsd-amd64/dsc
+  makes   pyds-netbsd-amd64 = dist/ds_lang-{version}-*-netbsd_11_0_amd64.whl
+
+# pyds linux-musl-amd64 and linux-musl-arm64 — the musllinux wheels, so `pip
+# install ds-lang` takes a wheel on Alpine and in Home Assistant's container.
+# The same native script, in ds-musl-wheel (build.ini [caps] `muslwheel`), whose
+# `python3` is CPython 3.12 with the pinned wheel toolchain, linking the
+# linux-musl row's archive. Hardened as that row's tarball: the `musl` profile
+# and the architecture's CFI. Its `dsc` is the architecture's fully static one,
+# the binary the glibc wheel and both tarballs of the architecture ship.
+#
+# A musllinux wheel may need libc alone, so the extension links libstdc++ and
+# libgcc into itself (`DS_WHEEL_STATIC_CXX`, meson.options' `static_cxx`), as
+# the release `dsc` links libstdc++. The tag is measured by auditwheel and held
+# to the one named, as the manylinux wheels' are (`buildlib._wheel_platform`):
+# `musllinux_1_2`, Alpine 3.22's musl 1.2.5.
+step pyds-wheel-musl-amd64
+  tool    sh
+  require amd64 linux muslwheel
+  run     python3 scripts/release/build_pyds_wheel_native.py {version}
+  env     DS_VENDORED=1
+  env     DS_ROW_HARDEN=musl
+  env     DS_ROW_CFI=-fcf-protection=full
+  env     DS_WHEEL_ROW=linux-musl-amd64
+  env     DS_WHEEL_PLAT=musllinux_1_2_x86_64
+  env     DS_WHEEL_STATIC_CXX=1
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-musl-amd64/libds.a
+  reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
+          vendor-musl-amd64.stamp @libds_build @pyds_src
+          .build/libds-release/linux-musl-amd64/libds.a
+          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/pypi_tags.py
+          scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/amd64/dsc
+          stdlib/**/*.ds
+  env     DS_RELEASE_DSC=.build/mdsc-release/amd64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   pyds-linux-musl-amd64 = dist/ds_lang-{version}-*-musllinux_1_2_x86_64.whl
+
+step pyds-wheel-musl-arm64
+  tool    sh
+  require arm64 linux muslwheel
+  run     python3 scripts/release/build_pyds_wheel_native.py {version}
+  env     DS_VENDORED=1
+  env     DS_ROW_HARDEN=musl
+  env     DS_ROW_CFI=-mbranch-protection=standard
+  env     DS_WHEEL_ROW=linux-musl-arm64
+  env     DS_WHEEL_PLAT=musllinux_1_2_aarch64
+  env     DS_WHEEL_STATIC_CXX=1
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-musl-arm64/libds.a
+  reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
+          vendor-musl-arm64.stamp @libds_build @pyds_src
+          .build/libds-release/linux-musl-arm64/libds.a
+          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/pypi_tags.py
+          scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/arm64/dsc
+          stdlib/**/*.ds
+  env     DS_RELEASE_DSC=.build/mdsc-release/arm64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   pyds-linux-musl-arm64 = dist/ds_lang-{version}-*-musllinux_1_2_aarch64.whl
+
+# pyds linux-armv6hf — the Raspberry Pi OS row's wheel, cross-built in
+# ds-armv6hf as the row's tarball is, linking the linux-glibc-armv6hf row's
+# archive, by the same native script. The row's compilers and machine are the
+# image's meson cross file, and the Python it builds against is the sysroot's
+# 3.13, described by the build-details.json armv6hf_sysroot.py writes
+# (`buildlib._cross_wheel`). The vendored set is the `armv6hf` lineage's, found
+# by the same variables the tarball step sets.
+#
+# The interpreter running the build is ds-test's x86-64 3.12, so the tag is
+# set, not read: `linux_armv6l`, what pip on the Pi Zero takes, and no tag PyPI
+# takes. Hardened as the row's tarball: the portable set, no CFI. No `dsc`
+# (`release_dsc.ROWS_WITHOUT_DSC`), so no `stdlib/`.
+#
+# Outside table PydsWheel, as the row's tarball is outside LibdsTarball: the
+# table's import and suite steps run on the wheel's own machine, which is the
+# Zero, so the row has its own (`pyds-linux-armv6hf-import`, below). A manifest
+# row, and a Gitea asset alone: PyPI has no armv6l tag (registry_publish's
+# PYPI_EXCLUDED).
+step pyds-wheel-armv6hf
+  tool    sh
+  require amd64 linux armv6hf-clang22.1.8 py3.12
+  run     python3 scripts/release/build_pyds_wheel_native.py {version}
+  env     DS_VENDORED=1
+  env     DS_VENDOR_TOOLCHAIN_FILE=/opt/armv6hf/toolchain.cmake
+  env     DS_VENDOR_CROSS_HOST=arm-linux-gnueabihf
+  env     DS_VENDOR_STORE=/ds-cache/vendor
+  env     CC=armv6hf-cc
+  env     CXX=armv6hf-c++
+  env     AR=armv6hf-ar
+  env     LD=arm-linux-gnueabihf-ld
+  env     DS_WHEEL_CROSS=/opt/armv6hf/meson-cross.ini
+  env     DS_WHEEL_PYTHON=/opt/sysroot/armv6hf/usr/lib/python3.13/build-details.json
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=none
+  env     DS_WHEEL_ROW=linux-glibc-armv6hf
+  env     DS_WHEEL_PLAT=linux_armv6l
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-glibc-armv6hf/libds.a
+  reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
+          vendor-armv6hf.stamp @libds_build @pyds_src
+          .build/libds-release/linux-glibc-armv6hf/libds.a
+          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/pypi_tags.py
+          scripts/release/release_dsc.py scripts/release/notices_check.py
+  makes   pyds-linux-armv6hf = dist/ds_lang-{version}-*-linux_armv6l.whl
+
+# The armv6hf row's corpus, on the Pi Zero: the device row's
+# form of a LibdsTarball row's `-test` step. On the coordinator, the one host
+# that reaches the device (`arm1176`, build.ini [caps]),
+# scripts/release/test_device_row.py runs the corpus against the amd64 wheel
+# of this build, keeping every compile its `dsc` makes (dsc_replay.py), then
+# runs it on the Zero against the row's wheel, through device_run.py, with
+# each compile answered from what was kept. Nothing is compiled or fetched on
+# the Zero. It reads what the corpus reads, as the conformance gate does, and
+# the pinned wheels the device's venv installs come from the harness store.
+#
+# Its stamp gates `src-bundle`, as every row test's does.
+step libds-linux-glibc-armv6hf-test
+  tool    sh
+  require arm1176
+  run     python3 scripts/release/test_device_row.py {version} linux-glibc-armv6hf
+  reads   scripts/release/test_device_row.py scripts/release/dsc_replay.py
+          scripts/release/device_corpus.py scripts/release/device_run.py
+          scripts/release/buildlib.py
+          pyds-linux-armv6hf pyds-linux-amd64
+          proto/*.proto stdlib/**/*.ds
+          specs/conformance/**/*.json specs/conformance/**/*.py
+          specs/conformance/**/*.yaml
+          specs/runtime/CONFORMANCE_TESTS/*.json
+          compiler/mercury/test/test_behave.m
+  makes   .build/rowtest/linux-glibc-armv6hf.stamp
+
+# The armv6hf wheel's import gate and pyds suite, on the Pi Zero: the device
+# row's form of table PydsWheel's `-import` step, below, whose stamp it makes
+# by the same name. scripts/release/test_device_pyds.py, in two steps, so only
+# the second holds the device:
+#
+# - record, on the amd64 wheel's host: the suite against the amd64 wheel of
+#   this build, every compile its `dsc` makes kept (dsc_replay.py); the suite
+#   answered from that store at another path, passing less the tests the
+#   device's run leaves out (`test_device_pyds.LEFT_OUT`), each of which it
+#   shows failing so; check_pyds_import's program
+#   compiled; and the row's wheel with its extension emptied, the negative
+#   fixture. It reads what the suite reads, which the bundle carries and
+#   nothing else.
+# - run, on the coordinator, the one host that reaches the device (`arm1176`):
+#   scripts/release/device_pyds.py on the Zero, through device_run.py, holds the
+#   row's wheel to pyproject's stable ABI, has the check refuse the planted
+#   wheel, runs check_pyds_import against the recorded program (the wheel
+#   carries no `dsc`, and must not), then the suite, with every compile
+#   answered from the store. Nothing is compiled or fetched on the Zero.
+#
+# The import and metadata stamps gate `src-bundle` (the libds section, beside
+# the row's other device stamps), as table PydsWheel's do.
+step pyds-linux-armv6hf-import-record
+  tool    sh
+  require amd64 gcc14.2 py3.12 wheel
+  run     python3 scripts/release/test_device_pyds.py record {version} linux-glibc-armv6hf
+  reads   scripts/release/test_device_pyds.py scripts/release/test_device_row.py
+          scripts/release/device_pyds.py scripts/release/dsc_replay.py
+          scripts/release/check_pyds_import.py scripts/release/wheel_import_gate.py
+          scripts/release/buildlib.py scripts/release/_release_paths.py
+          pyds-linux-armv6hf pyds-linux-amd64
+          bindings/python/pyproject.toml bindings/python/conftest.py
+          bindings/python/LICENSE LICENSE
+          bindings/python/tests/*.py bindings/python/tests/dialects/*.yaml
+          bindings/python/tests/grammar_samples/*.ds
+          bindings/python/examples/*.py bindings/python/examples/*.ds
+          bindings/python/src/pyds/*.py bindings/python/src/pyds/*.pyi
+          bindings/python/src/pyds/py.typed bindings/python/src/pyds/proto/*.py
+          bindings/python/src/_pyds/*.c bindings/python/src/_pyds/*.h
+          proto/*.proto specs/conformance/PBF_FRAMING_VECTORS.json
+          specs/conformance/harness/dsc_seal.py
+          specs/conformance/harness/dialects/restricted_v1.yaml
+  makes   .build/device-pyds/linux-glibc-armv6hf/bundle.tar
+
+step pyds-linux-armv6hf-import
+  tool    sh
+  require arm1176
+  run     python3 scripts/release/test_device_pyds.py run {version} linux-glibc-armv6hf
+  reads   .build/device-pyds/linux-glibc-armv6hf/bundle.tar
+          scripts/release/test_device_pyds.py scripts/release/test_device_row.py
+          scripts/release/check_pyds_import.py scripts/release/device_run.py
+          scripts/release/buildlib.py scripts/release/_release_paths.py
+          pyds-linux-armv6hf
+  makes   pyds-linux-armv6hf-import.stamp = .build/pyds-import/linux_armv6l/PASSED
+
+# What PyPI would show of the armv6hf wheel, held as every wheel's is. It reads
+# the wheel's METADATA and runs nothing of it, so it runs where the lexer's and
+# ast's do, not on the Zero.
+step pyds-linux-armv6hf-metadata
+  tool    sh
+  require amd64 py3.12 wheel
+  run     python3 scripts/release/package_metadata.py wheel --dist ds_lang --version {version} --plat linux_armv6l --stamp .build/package-metadata/linux_armv6l.stamp
+  reads   scripts/release/package_metadata.py pyds-linux-armv6hf
+  makes   pyds-linux-armv6hf-metadata.stamp = .build/package-metadata/linux_armv6l.stamp
+
+# ── a pyds wheel is not done until it imports ───────────────────────────────
+#
+# pyds is a C extension statically linked against libds.a, and a static
+# archive does not resolve its own undefined symbols: an archive missing
+# compile units links without complaint and fails when the dynamic loader
+# loads the extension. So the load is the check.
+#
+# On the wheel's own host: a native wheel imports only on the architecture it
+# was built for. `require` is the table's.
+#
+# Each names its own wheel: `dist/` is one directory on a shared fs-host and
+# holds every architecture's wheel; `--plat` selects this row's, and the gate
+# refuses rather than picks if more than one matches.
+#
+# It is the stable-ABI wheel the package promises: `--abi3` holds the wheel's
+# tags to `cp3N-abi3`, its METADATA's Requires-Python to `>=3.N` and its
+# extension to `_pyds.abi3.so`, where 3.N is pyproject's floor. A cp312-cp312
+# wheel would install on 3.12 alone and import here just the same.
+#
+# And the wheel passes the pyds suite, installed, on the interpreter it is
+# certified for: `--suite` runs bindings/python/tests in the gate's venv,
+# against what pip installed from the wheel, so no step builds its own
+# subject. The tests read the tree beside them as well, the licence copy and
+# the dialect fixtures among them; the wheel is rebuilt at every commit (its
+# `dsc` relinks), so the step never outlives a change to them.
+#
+# `python` is the interpreter the gate runs on, and the venv it makes is that
+# interpreter's: `python3` in ds-build is ds-python's 3.12, and NetBSD's
+# `python3` is pkgsrc's, so its row names the record's python3.12
+# (scripts/release/netbsd_preflight.py), which carries the suite's
+# pinned pytest. The musl wheels import and run the suite in ds-musl-test, on
+# its CPython 3.14 (DS_TEST_PYTHON there), which carries pytest and protobuf:
+# a musl wheel installed on a newer interpreter than its floor, as Home
+# Assistant's is.
+#
+# `plat` is the tag the wheel ships with, the one its build step names as
+# DS_WHEEL_PLAT. A Linux wheel is built `linux_<arch>`, which PyPI refuses, so
+# its step measures the tag auditwheel says the extension is consistent with,
+# holds it to this one, and retags the wheel (`buildlib._wheel_platform`).
+# The number is the wheel's glibc or musl floor, which decides which systems
+# `pip install ds-lang` reaches: a build that measures another stops rather
+# than ship it. The NetBSD wheel keeps pip's tag, and is published only as a
+# release asset: PyPI has no NetBSD platform tag.
+table PydsWheel
+  product                plat                    teston                          python
+  pyds-linux-amd64       manylinux_2_39_x86_64   "amd64 gcc14.2 py3.12 wheel"    python3
+  pyds-linux-arm64       manylinux_2_39_aarch64  "arm64 gcc14.2 py3.12 wheel"    python3
+  pyds-linux-rv64gc      manylinux_2_39_riscv64  "riscv64 gcc14.2 py3.12 wheel"  python3
+  pyds-netbsd-amd64      netbsd_11_0_amd64       netbsd                          python3.12
+  pyds-linux-musl-amd64  musllinux_1_2_x86_64    "amd64 linux musl musltest"     /opt/python314/bin/python3.14
+  pyds-linux-musl-arm64  musllinux_1_2_aarch64   "arm64 linux musl musltest"     /opt/python314/bin/python3.14
+
+each PydsWheel w
+  step {w.product}-import
+    tool    sh
+    require {w.teston}
+    run     {w.python} scripts/release/wheel_import_gate.py --dist ds_lang --plat {w.plat} --abi3 bindings/python/pyproject.toml --check scripts/release/check_pyds_import.py --work .build/pyds-import/{w.plat} --suite bindings/python/tests
+    reads   scripts/release/wheel_import_gate.py scripts/release/check_pyds_import.py {w.product}
+            bindings/python/pyproject.toml bindings/python/conftest.py
+            bindings/python/tests/*.py bindings/python/tests/dialects/*.yaml
+            bindings/python/LICENSE LICENSE
+    makes   {w.product}-import.stamp = .build/pyds-import/{w.plat}/PASSED
+
+# What PyPI shows of each wheel, held as the lexer's and ast's are
+# (scripts/release/package_metadata.py), on the wheel's own host.
+each PydsWheel w
+  step {w.product}-metadata
+    tool    sh
+    require {w.teston}
+    run     {w.python} scripts/release/package_metadata.py wheel --dist ds_lang --version {version} --plat {w.plat} --stamp .build/package-metadata/{w.plat}.stamp
+    reads   scripts/release/package_metadata.py {w.product}
+    makes   {w.product}-metadata.stamp = .build/package-metadata/{w.plat}.stamp
+
+# Via src-bundle, not `manifest` directly: anything `manifest` reads becomes a
+# SHA256SUMS row, and a receipt is not a release asset. Routed here, a wheel
+# that does not import leaves the release unable to produce SHA256SUMS. Here
+# rather than beside the LibdsTarball equivalent because `each` expands
+# against a table already read.
+#
+# By the logical name, not the pathname: `makes <name> = <path>` gives the
+# Output a logical name, and a read is resolved against that name; naming the
+# path would leave an input nothing produces.
+each PydsWheel w
+  extend src-bundle
+    reads {w.product}-import.stamp
+          {w.product}-metadata.stamp
+
+# No macOS wheel: an artifact linking whatever Homebrew serves cannot sit
+# inside a reproducibility guarantee, and macOS's toolchain arrives with
+# the OS rather than as a pinned, independently versioned artifact.
+
+# ══ section: docs ══ the docs tarball and its link gate ══════════════════════════
+
+# The books are rendered by ds_docs.build, which is public and imported above.
+# What is here is the release's: the pack that makes the release's docs
+# tarball from the renders, the link gate that reads them, and the landing
+# step a docs build targets.
+#
+#   build -D version=0.9.2 runtime/docker/release.build builds/ds-docs-{version}.tar.gz
+#
+# Requires ds-build on the docs host, the `py3.12 docs` cap.
+
+# ds_docs.build's Book table, again: a buildfile's tables are its own
+# module's, and an import does not bring them. The two copies are equal, and
+# equal to docs-pack's argv and ds_intersphinx.BOOKS.
+table Book
+  """One rendered JupyterBook (ds_docs.build's table): its directory, and its source globs."""
+  dir                          md_glob                                  cfg_glob
+  docs/references/author        docs/references/author/**/*.md           docs/references/author/*.yml
+  docs/references/integrator    docs/references/integrator/**/*.md       docs/references/integrator/*.yml
+  docs/references/bindings      docs/references/bindings/**/*.md         docs/references/bindings/*.yml
+  docs/references/internals     docs/references/internals/**/*.md        docs/references/internals/*.yml
+  docs/specs                    docs/specs/**/*.md                       docs/specs/*.yml
+
+# The pack and the link gate read every book's render, so both wait on all of
+# them. A render is one archive of the whole book (ds_docs.build): the one
+# file build-unit brings to the tree the pack or the gate runs in.
+each Book b
+  extend docs-pack
+    reads {b.dir}/_build/html.tar.gz
+  extend docs-link-gate
+    reads {b.dir}/_build/html.tar.gz
+    reads glob {b.md_glob} glob {b.cfg_glob}
+
+# ── local landing. docs-pack runs on the docs host, so the tarball is produced
+#    there, and build-unit fetches an artifact to the coordinator only when a
+#    local step reads it. The manifest fan-in does that in a release; this
+#    coordinator-local step does it when the docs tarball is driven alone. It
+#    is the root a docs build targets.
+step docs-here
+  stamp
+  run   true
+  reads builds/ds-docs-{version}.tar.gz docs-link-gate.stamp
+  makes docs-here.stamp
+
+# ── the link gate. A broken cross-book reference does not fail the render: an
+#    unresolved markdown link renders as its own text with no anchor, and an
+#    unresolved `inv:` target renders as nothing, dropping the words
+#    mid-sentence. Neither is visible in a green build or findable from the
+#    source tree, since the source path is real and only the rendered one is
+#    missing. So the check reads the render.
+#
+#    It reads each book's archive, and refuses one that lacks a page its
+#    `PAGES` names, as the pack does. The script writes its own stamp:
+#    build-unit execs the command rather than running a shell, so `&& touch`
+#    is not available.
+#
+#    The budgets are ratchets: drive them down, never up. Every book is held at
+#    zero (`--zero`), and `--max-dead` and `--max-linkify` are 0, so a new
+#    unresolved reference fails the build wherever it appears. To classify a
+#    dead link, compute its target from source, not from the rendered link
+#    text: a *.md scan cannot see a link to a directory or to a file outside
+#    the book.
+#
+#    The conservation check (`--sources`) counts the `inv:` links on the pages
+#    each book's `_toc.yml` names, the only pages a render emits. The specs book
+#    is not a source: its pages are generated, and neither they nor its
+#    committed pages write `inv:`.
+step docs-link-gate
+  require py3.12 docs
+  run     python3 scripts/release/docs_link_gate.py --max-dead 0 --max-linkify 0
+          --zero docs/references --zero docs/specs --stamp docs-link-gate.stamp
+          --sources docs/references/author --sources docs/references/integrator
+          --sources docs/references/bindings --sources docs/references/internals
+          docs/references/author/_build/html.tar.gz
+          docs/references/integrator/_build/html.tar.gz
+          docs/references/bindings/_build/html.tar.gz
+          docs/references/internals/_build/html.tar.gz
+          docs/specs/_build/html.tar.gz
+  reads   scripts/release/docs_link_gate.py scripts/release/book_archive.py
+  makes   docs-link-gate.stamp
+
+# The pack's copy of the book catalogue, the one that decides what ships. It
+# is archive:label pairs, so it cannot be derived from Book rows the way the
+# renders are: the {{objs}} fan-in materializes input pathnames, and
+# site_pack needs path:label. It and the link gate's archives match the Book
+# tables.
+step docs-pack
+  # `docs`: the image that renders the books packs them, and the release
+  # graph has one host for both (build.ini [caps]). The renders reach the pack
+  # as their archives, so nothing here depends on sharing a tree with them.
+  require docs
+  # --theme-from=author: the landing page links the stylesheets the author
+  # book's index.html links, so it wears the books' theme (site_pack.theme_links).
+  run     python3 scripts/release/site_pack.py --version={version} --theme-from=author
+          builds/ds-docs-{version}.tar.gz ds-docs-{version} runtime/docker/docs-index.html
+          docs/references/author/_build/html.tar.gz:author
+          docs/references/integrator/_build/html.tar.gz:integrator
+          docs/references/bindings/_build/html.tar.gz:bindings
+          docs/references/internals/_build/html.tar.gz:internals
+          docs/specs/_build/html.tar.gz:specs
+  # The files the command names: none is the step's `tool`, so none is read
+  # by any other route, and an input the key does not fold is one the cache
+  # ignores.
+  reads   scripts/release/site_pack.py scripts/release/book_archive.py
+          runtime/docker/docs-index.html
+  makes   builds/ds-docs-{version}.tar.gz
+
+
+# ══ section: @ds-lang/ds ══ the JavaScript binding's WASM lane ═══════════════════
+#
+# The native lane is ci.build's `js.stamp`; this is the wasm target, driven by
+# the `js-wasm` check. Two steps: the
+# native step, in ds-build, produces the fixtures as a tar, and the wasm step,
+# in ds-emsdk, consumes them, builds the glue with emcc and runs the suite.
+#
+# Inputs are declared the way this graph's other rows declare them — the
+# driving script and the upstream products — because a release graph always
+# runs on a cold clone; ci.build's filesets are that file's, not this one's.
+#
+# The fixtures' compiler is the amd64 row's own `dsc`, the static link above
+# (`mercury-release-amd64-dsc`), read as a product: the step builds no
+# compiler, and the one it uses needs nothing from the image it runs in.
+step js-native-inputs
+  tool    sh
+  require amd64 linux gcc14.2 py3.12 wheel
+  run     python3 scripts/release/js_build.py native-inputs builds/js-native-inputs.tar
+  reads   scripts/release/js_build.py scripts/js/check.py scripts/dsdb/check.py scripts/vendor/vendor.py
+          .build/mdsc-release/amd64/dsc
+          bindings/js/test/fixtures/*.ds
+          tools/dsdb/test/fixtures/*.ds
+  env     DS_MERCURY_DSC=.build/mdsc-release/amd64/dsc
+  makes   builds/js-native-inputs.tar
+
+# The libds this target runs is the regex row's shipped tarball, read as that
+# step's product; this step builds none. The glue compiles and links with the
+# row's toolchain and store. Under Node the target compiles with ds_dsc, so
+# the step reads the release's ds_dsc-{version}.tgz and runs the suite on
+# emsdk's Node (js_dsc_build.py's EMSDK_NODE). It reads every dsdb directory,
+# since each runs on this target.
+step js-wasm
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/js_build.py wasm builds/js-native-inputs.tar builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz builds/js-wasm.junit.xml builds/ds_dsc-{version}.tgz
+  reads   builds/js-native-inputs.tar vendor-wasm.stamp builds/ds_dsc-{version}.tgz
+          builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz
+          scripts/release/js_build.py scripts/js/check.py scripts/dsdb/check.py
+          scripts/release/js_dsc_build.py scripts/vendor/vendor.py
+          bindings/js/src/*.c bindings/js/lib/*.js bindings/js/test/*.mjs
+          tools/dsdb/lib/*.js tools/dsdb/lib/core/*.js tools/dsdb/lib/text/*.js
+          tools/dsdb/lib/api/*.js tools/dsdb/lib/cli/*.js
+          tools/dsdb/lib/lsp/*.js tools/dsdb/lib/mcp/*.js tools/dsdb/lib/serve/*.js
+          tools/dsdb/lib/ast/*.js tools/dsdb/lib/dap/*.js
+          tools/dsdb/test/*.mjs
+          runtime/src/bindings/*.h
+  env     DS_VENDORED=1
+  env     DS_TARGET=wasm32
+  env     DS_VENDOR_TOOLCHAIN_FILE=/emsdk/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake
+  env     DS_VENDOR_STORE=/ds-cache/vendor
+  env     CC=emcc
+  env     CXX=em++
+  env     AR=emar
+  env     LD=/emsdk/upstream/bin/wasm-ld
+  makes   builds/js-wasm.junit.xml
+          bindings/js/build/ds_wasm.mjs bindings/js/build/ds_wasm.wasm
+  report  junit builds/js-wasm.junit.xml
+
+# ── local landing, as docs-here. The `js-wasm` check targets it.
+step js-wasm-here
+  stamp
+  run   true
+  reads builds/js-wasm.junit.xml
+  makes js-wasm-here.stamp
+
+# ── ds_dsc: the Mercury dsc for wasm32, grade hlc, packaged as
+#    ds_dsc-{version}.tgz and gated byte for byte against the native dsc over
+#    the lowering corpus and the compiler conformance corpus posed as command
+#    lines, through @ds-lang/ds's wasm runner (js_dsc_build.py; the `js-dsc`
+#    check).
+#
+#    The compiler is mercury.build's wasm32 `dsc_cli`; nothing here compiles
+#    or links. The reference is the amd64 row's static `dsc`
+#    (`mercury-release-amd64-dsc`), read as a product. It links a native RE2
+#    that ds-emsdk lacks, so there are two steps. Each source is compiled as
+#    compile_corpus.py's `as_program` gives it, and the step fails unless every
+#    source its `expected_refusal` lets through compiles.
+step js-dsc-native-inputs
+  tool    sh
+  require amd64 linux gcc14.2 py3.12 wheel
+  run     python3 scripts/release/js_dsc_build.py native-inputs builds/js-dsc-native-inputs.tar
+  reads   scripts/release/js_dsc_build.py .build/mdsc-release/amd64/dsc
+          scripts/release/compile_corpus.py
+          runtime/mercury/test/fixtures/*.ds runtime/mercury/test/fixtures/*.dsrt
+          specs/conformance/compiler/*.json specs/conformance/harness/dialects/*.yaml
+          stdlib/**/*.ds
+  env     DS_MERCURY_DSC=.build/mdsc-release/amd64/dsc
+  makes   builds/js-dsc-native-inputs.tar
+
+# The package and the gate, beside the compiler on ds-emsdk: mercury.build's
+# `mercury-wasm32-dsc_cli` makes `dsc_cli` and `dsc_cli.wasm` there, so they
+# are read where they were made. Both `dsc`s stamp the one
+# `.build/mercury/runtime/ds.version.m`, which `mercury-wasm32-stage` and
+# `mercury-release-stage` both copy. The gate runs under emsdk's own Node. The
+# dialects are read because the compiler corpus's argv names them with `-d`.
+step ds_dsc
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/js_dsc_build.py wasm {version} builds/js-dsc-native-inputs.tar builds/js-dsc.junit.xml builds/ds_dsc-{version}.tgz .build/wasm32/mdsc/dsc_cli
+  reads   builds/js-dsc-native-inputs.tar
+          .build/wasm32/mdsc/dsc_cli .build/wasm32/mdsc/dsc_cli.wasm
+          scripts/release/js_dsc_build.py scripts/release/js_dsc_gate.mjs
+          scripts/js/check.py bindings/js/lib/*.js
+          runtime/mercury/test/fixtures/*.ds runtime/mercury/test/fixtures/*.dsrt
+          specs/conformance/harness/dialects/*.yaml
+          stdlib/**/*.ds
+  makes   builds/js-dsc.junit.xml builds/ds_dsc-{version}.tgz
+  report  junit builds/js-dsc.junit.xml
+
+step js-dsc-here
+  stamp
+  run   true
+  reads builds/js-dsc.junit.xml builds/ds_dsc-{version}.tgz
+  makes js-dsc-here.stamp
+
+# ── ds-tools: dsdb, @ds-lang/ds and the compiler, one portable package ──
+#
+# dsdb on wasm @ds-lang/ds, with ds_dsc and the standard library, in one
+# ds-tools-{version}.tgz that runs wherever Node runs. Its layout is
+# scripts/dsdb/pack.mjs's, run on the release's own glue and ds_dsc, so libds
+# and the compiler come from one commit ([LDET.1.10]). Every entry's time is
+# SOURCE_DATE_EPOCH.
+#
+# It runs where js-wasm and ds_dsc do, since their products are on that host.
+# Node 24 is js_dsc_build's, verified against the keys ds-check pins.
+step ds-tools
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/ds_tools_build.py pack {version} builds/ds_dsc-{version}.tgz builds
+  reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
+          scripts/js/check.py scripts/dsdb/check.py runtime/docker/node-release-keys.asc
+          runtime/docker/ds-check.Dockerfile
+          scripts/dsdb/pack.mjs tools/dsdb/package.json tools/dsdb/npm/README.md
+          tools/dsdb/lib/*.js tools/dsdb/lib/*/*.js tools/dsdb/skills/*/*.md
+          bindings/js/package.json bindings/js/npm/README.md bindings/js/lib/*.js bindings/js/src/*.c
+          bindings/js/types/*.d.ts
+          LICENSE THIRD_PARTY_NOTICES.md stdlib/**/*.ds
+          bindings/js/build/ds_wasm.mjs bindings/js/build/ds_wasm.wasm
+          builds/ds_dsc-{version}.tgz
+  makes   builds/ds-tools-{version}.tgz
+
+# The clean install, as a user does it: a fresh prefix, `npm install
+# --offline` of the tarball alone, no `dsc` on PATH and no variable naming a DS
+# binary, on Node 24 and on emsdk's Node 20, the floor the packages declare,
+# which is why the step is placed in the emscripten image. `ds --version` names
+# the release, wasm libds and ds_dsc; `ds test` runs a two-case program and
+# reports one pass and one fail; `ds lsp` answers initialize with the
+# release's version. Before either, the tarball must carry
+# tools/dsdb/npm/README.md as package/README.md, npm's page for the package,
+# and the links and licence that page shows (package_metadata.py).
+# src-bundle reads its stamp, as it does the row tests', so a package that
+# does not install and run produces no SHA256SUMS.
+step ds-tools-install
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/ds_tools_build.py install {version} builds/ds-tools-{version}.tgz .build/ds-tools/install.stamp
+  reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
+          scripts/js/check.py scripts/dsdb/check.py scripts/release/notices_check.py builds/ds-tools-{version}.tgz
+          tools/dsdb/npm/README.md bindings/js/npm/README.md scripts/release/package_metadata.py
+  makes   .build/ds-tools/install.stamp
+
+extend src-bundle
+  reads .build/ds-tools/install.stamp
+
+# ── @ds-lang/ds: the JavaScript binding's package, on its wasm build ──────────
+#
+# The tools package's @ds-lang/ds, byte for byte, at the top of its own
+# ds-lang-ds-{version}.tgz, with @emnapi/runtime bundled: what npm publishes as
+# @ds-lang/ds. The packer's --binding, on the same glue, compiler and
+# standard library as `ds-tools`, so the two packages carry one build.
+step ds-lang-ds
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/ds_tools_build.py pack-binding {version} builds/ds_dsc-{version}.tgz builds
+  reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
+          scripts/js/check.py scripts/dsdb/check.py runtime/docker/node-release-keys.asc
+          runtime/docker/ds-check.Dockerfile
+          scripts/dsdb/pack.mjs
+          bindings/js/package.json bindings/js/npm/README.md bindings/js/lib/*.js bindings/js/src/*.c
+          bindings/js/types/*.d.ts
+          LICENSE THIRD_PARTY_NOTICES.md stdlib/**/*.ds
+          bindings/js/build/ds_wasm.mjs bindings/js/build/ds_wasm.wasm
+          builds/ds_dsc-{version}.tgz
+  makes   builds/ds-lang-ds-{version}.tgz
+
+# The clean install of the binding alone, as `ds-tools-install` is of the tools
+# package, on Node 24 and the floor: `npm install --offline` of the tarball,
+# then a program that imports @ds-lang/ds, compiles a rule with the bundled
+# compiler and runs it on wasm. The rule fires for one of two readings, so a
+# load that ran nothing cannot pass. Before either, the tarball must carry
+# bindings/js/npm/README.md as package/README.md. Gates src-bundle, as the
+# other installs do.
+step ds-lang-ds-install
+  tool    sh
+  require amd64 linux emscripten3.1.74 py3.12
+  run     python3 scripts/release/ds_tools_build.py install-binding {version} builds/ds-lang-ds-{version}.tgz .build/ds-lang-ds/install.stamp
+  reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
+          scripts/js/check.py scripts/dsdb/check.py scripts/release/notices_check.py builds/ds-lang-ds-{version}.tgz
+          tools/dsdb/npm/README.md bindings/js/npm/README.md scripts/release/package_metadata.py
+  makes   .build/ds-lang-ds/install.stamp
+
+extend src-bundle
+  reads .build/ds-lang-ds/install.stamp

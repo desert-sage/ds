@@ -176,17 +176,20 @@
 % Replay classification
 %-----------------------------------------------------------------------------%
 
-    % Every atom is exactly one of three classes [RFCS.3.4, 17.5].
+    % What replay does with an event ([LFST.9.2]).
     %
 :- type event_class
     --->    inject
-            % Recorded external input; delivered to the engine as recorded.
+            % It records a host call or a clock sample the engine took; replay
+            % makes it again.
 
     ;       compare
-            % Engine-produced; re-derived and byte-compared, never delivered.
+            % The engine produced it; replay re-derives it and checks it, and
+            % never delivers it.
 
     ;       structural.
-            % Framing, schema, seek, attestation. No event has this class.
+            % Framing, schema, seek, attestation, which replay neither makes nor
+            % checks. No event is one.
 
 :- func event_class(stream_event) = event_class.
 

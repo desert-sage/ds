@@ -1,0 +1,11 @@
+{
+    "id": "LNLS.3.2_conversion_refused",
+    "category": "compiler",
+    "deprecated": "[LNLS.3.2] is a tombstone: under `linear_scan: false` a `String` a rule computes may reach a fact it asserts. The refusal is `realtime`'s, [LCAP.2.1.2.1], which this edition defers.",
+    "scenario": "[LNLS.3.2] / [LCST.4.5.6]: under `linear_scan: false`, an `emit` slot whose expression converts a non-constant `Int` to `String` is a compile error at the conversion. Companion `LNLS.3.2_constant_conversion_ok.json` converts a constant. PATH PINNED: `dsc.validate.lnls_3_2_novel_string`, an `emit` slot's expression, `lnls_3_2_producer`'s conversion arm.",
+    "rules_ds": "use default:\n    linear_scan: false\n\nschema Reading scope logical:\n    id: Int key\n    label: String mutable\n    n: Int mutable\n\nschema Out scope ttl 1_h:\n    s: String\n\nrule r:\n    Reading d\n->\n    emit Out s: d.n::String\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_NOLINSCAN_NOVEL_STRING"
+    }
+}

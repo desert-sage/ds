@@ -1,0 +1,10 @@
+{
+    "id": "LSER.6.8.8_all_time_and_sample_mean_refused",
+    "category": "compiler",
+    "scenario": "[LSER.6.8.8]: an `all_time` line and a `sample <n>` line of one series block must not declare the same aggregation, whatever their labels; a read carries its window and not its backing ([RDSC.5a.8.1]), and both have window 0. The compiler refuses the later line with DS_VALIDATE_SERIES_AMBIGUOUS_BACKING. Pin: `mean all_time as ever` then `mean sample 8 as recent` in one block. PATH PINNED: `dsc.series.lser_6_8_8_ambiguous_backing`, through `lser_6_8_8_agg`'s arm for an aggregation whose first such line had the other time model.",
+    "rules_ds": "use default\n\nschema Temp scope logical:\n    entity_id: String key\n    celsius: Float mutable\n\nseries Temp.celsius:\n    mean all_time as ever\n    mean sample 8 as recent\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_SERIES_AMBIGUOUS_BACKING"
+    }
+}

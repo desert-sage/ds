@@ -353,6 +353,11 @@ The correctly rounded transcendental functions — `exp`, `log`, `log2`,
 `pow` ([LEXP.3.9.1]). The CORE-MATH project's binary64 functions, compiled
 unmodified from the files `vendor/source.lock` pins, each checked
 against its digest, with every entry point renamed to a libds-private name.
+`vendor/core-math-u128/` carries seven of the same functions — `log`, `log10`,
+`sin`, `cos`, `tan`, `atan2` and `pow` — from the same commit and under
+the same licence, adjusted to compile as C++ where the compiler has no 128-bit
+integer type; its README names every change. No artefact in the table above
+compiles it.
 
 - Upstream: https://gitlab.inria.fr/core-math/core-math, at commit
   `6b84457310ad90b644b3335af2faa8c7301e1c47`

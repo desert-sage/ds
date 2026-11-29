@@ -1,0 +1,19 @@
+{
+    "id": "LUNI.7.2_a_formula_into_integer_storage_rounds_half_even",
+    "clauses": ["LUNI.4.5"],
+    "category": "logical",
+    "scenario": "[LUNI.7.2]: a `unit formula` ([LUNI.4.5]) whose result lands in integer storage takes the `Float` its body computes through `round`'s cast, ties to even. `store_lib`'s `lvl_to_bit` takes a `lvl` (a `Float` dimension's base unit) to a `bit` (an `Int` dimension's base unit), and its body is its parameter. Rule `two_bits` holds where `lvl_to_bit(r.v) == 2_bit`. Over `v = 1.5` and `v = 2.5`, half to even takes both to 2, so `two_bits` fires for `a` and then `b`. What it discriminates: a lowering with no cast compares 1.5 and 2.5 with 2, and neither fires; truncation takes 1.5 to 1 and rounding half up takes 2.5 to 3, so each of those fires once. PATH PINNED: dsc.rete `lgra_9_8_11_formula_call` emitting `FN_ROUND` around the body when the return unit's dimension stores an integer and is not `time`, then each runtime's `round`: libds's `builtin_round`, the Mercury runtime's `ds.eval`.",
+    "rules_ds": "from store_lib import lvl, bit, lvl_bits\n\nschema Reading scope logical:\n    id: String key\n    v: lvl mutable\n\nrule two_bits:\n    Reading r where lvl_to_bit(r.v) == 2_bit\n->\n    log info \"two bits {r.id}\"\n",
+    "libraries": {
+        "store_lib": "unit dimension data storage Int base bit\nunit bit: data\nunit dimension level storage Float base lvl\nunit lvl: level\n\nunit formula lvl_bits:\n    lvl_to_bit(x: lvl): bit   = x\n    bit_to_lvl(x: bit): lvl   = x\n"
+    },
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Reading", "slots": { "id": "a", "v": 1.5 } },
+            { "op": "assert", "schema": "Reading", "slots": { "id": "b", "v": 2.5 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["two bits a", "two bits b"]
+    }
+}

@@ -665,7 +665,8 @@ run_suite(!IO) :-
     test_rfcs_reader_nul(T15d1, T15d2, !IO),
     test_rfcs_reader_ref(T15d2, T15d3, !IO),
     test_rfcs_bytes_json(T15d3, T15e, !IO),
-    test_sha256(T15e, T15e2, !IO),
+    test_sha256(T15e, T15e1, !IO),
+    test_rbnd_4b_2_canonical_integers(T15e1, T15e2, !IO),
     test_temporal_schema_hash(T15e2, T15f, !IO),
     test_binding(T15f, T16, !IO),
     test_effect_log(T16, T17, !IO),
@@ -2364,24 +2365,6 @@ test_action(!T, !IO) :-
         ( if K = make_kwargs(["alpha" - e_now, "zulu" - e_now])
           then no else yes ), !T, !IO),
 
-    % One verb degrades, two abort, the rest substitute: a malformed log line
-    % is worth emitting and a malformed outbound call is not.
-    check("log degrades on an argument that cannot be evaluated",
-        ( if arg_error_policy(a_log(log_info, e_now)) = degrade
-          then yes else no ), !T, !IO),
-    % The service is a bare name with no module qualification: `ActionCall`
-    % carries `service` as a string and no `module_id`. Only `ServiceDef` has one.
-    check("call ABORTS",
-        ( if arg_error_policy(a_call(make_intern_ref(1u32),
-                                     correlated(make_intern_ref(2u32)),
-                                     make_kwargs([]), no))
-                = abort
-          then yes else no ), !T, !IO),
-    check("emit substitutes",
-        ( if arg_error_policy(a_emit(make_schema_id(1u32), [], plain, no))
-                = substitute
-          then yes else no ), !T, !IO),
-
     % DEBUG = 0 .. CRITICAL = 4, with no sentinel: zero is a level.
     check("log level 0 is DEBUG, not a sentinel",
         ( if log_level(0i64, log_debug) then yes else no ), !T, !IO),
@@ -3010,9 +2993,9 @@ test_rfcs_writer(!T, !IO) :-
         ( if HostUnenc = [_] then yes else no ), !T, !IO),
 
     % [RFCS.7a.2]: a reader carries a cause the enum does not hold: it
-    % accepts the atom and keeps the number, the reserved 4 included. The atom
-    % is compare class, so an unknown cause is a difference a comparison
-    % finds, not a decode error.
+    % accepts the atom and keeps the number, the reserved 4 included. The engine
+    % produces the atom and replay checks it ([LFST.9.2]), so an unknown cause is
+    % a difference the check finds, not a decode error.
     % `Emitted`'s FactWithdraw (fact 12, `rc_ttl`: fields `08 0c 10 02`) is
     % re-pointed at 4 and at 9, and each must decode to `se_fact_withdraw_unnamed` of
     % fact 12 with its own number. The unpatched stream is the control that
@@ -3325,6 +3308,36 @@ test_sha256(!T, !IO) :-
     check("sha256 of a million `a`s -- FIPS 180-4's long message",
         ( if hex(sha256(list.duplicate(1000000, 0x61u8))) =
              "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+          then yes else no ), !T, !IO).
+
+    % [RBND.4b.2]'s integers are unsigned decimals, as libds's
+    % `emit_canonical` writes them, at every width a contract field holds:
+    % 2^32 in `pump_wcet_ns`, 2^32 - 1 in a node's capacity, and 2^64 - 1 in
+    % `cache_bytes_cap`, which prints negative through a signed `int` on every
+    % grade. The compiler hashes this text for `rt_config_sha256`.
+    %
+:- pred test_rbnd_4b_2_canonical_integers(tally::in, tally::out,
+                                          io::di, io::uo) is det.
+
+test_rbnd_4b_2_canonical_integers(!T, !IO) :-
+    C = contract(1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 4294967296u64,
+        [node_cap(1u32, "alpha", 0xFFFFFFFFu32)], [], [],
+        0u32, 0xFFFFFFFFFFFFFFFFu64, 0u32, 0u32, [], []),
+    % @spec [RBND.4b.2]
+    check("[RBND.4b.2] the canonical text writes each integer unsigned, "
+            ++ "past 2^31, 2^32 and 2^63",
+        ( if canonical(C, appended) =
+                "ds.contract.v1\n" ++
+                "wm_max=1\n" ++
+                "agenda_cap=2\n" ++
+                "max_fires_per_pump=3\n" ++
+                "token_pool_cap=4\n" ++
+                "intern_cap=5\n" ++
+                "intern_bytes_cap=6\n" ++
+                "pump_wcet_ns=4294967296\n" ++
+                "nodes=1:alpha:4294967295\n" ++
+                "series=\n" ++
+                "cache_bytes_cap=18446744073709551615\n"
           then yes else no ), !T, !IO).
 
     % [RFCS.23.3]: a temporal slot's declared type is in the hash. The
@@ -4433,9 +4446,10 @@ test_recorder(!T, !IO) :-
 :- pred test_replay_gate(tally::in, tally::out, io::di, io::uo) is det.
 
 test_replay_gate(!T, !IO) :-
-    % [RFCS.3.4]: "a `call` is never a replay input." Both failure modes are
-    % silent: delivering a compare-class atom corrupts determinism, skipping an
-    % inject-class one drops a real input.
+    % [LFST.9.2]: replay makes again only what records a host call or a clock
+    % sample, so a `call` is never delivered. Both failure modes are silent:
+    % delivering an atom the engine produced corrupts determinism, skipping a
+    % recorded host call drops a real input.
     check("a fact assert is deliverable",
         ( if deliverable(se_fact_assert(make_fact_id(1u64),
                 make_schema_id(1u32), [], no))
@@ -4461,7 +4475,7 @@ test_replay_gate(!T, !IO) :-
 
     % CacheGet has no constructor at all, so "cache_get is re-derived on replay
     % rather than recorded" [RARC.5.7.9] cannot be broken by emitting one.
-    check("a cache SET is compare-class, not inject",
+    check("a cache SET is the engine's, never delivered on replay",
         ( if event_class(se_cache_set("k", "1", no)) = compare then yes
           else no ),
         !T, !IO).
@@ -6001,6 +6015,30 @@ test_slot_decode(!T, !IO) :-
         ( if float_from_bits(0x7FF8000000000000u64) = 0.0
           then yes else no ), !T, !IO),
 
+    % Every finite pattern decodes to the double those bits are, read back
+    % with `float.float64_bits_string`, which shares no code with
+    % `float_from_bits`. Each fraction has a bit at or above 2^32: normal,
+    % negative, the largest finite, and subnormal. WIDTH: on a 64-bit grade
+    % these hold whether or not the fraction passes through `int`; they fail
+    % only on a grade whose `int` is 32 bits. No shipped build of that width
+    % decodes through `float_from_bits`: the wasm32 `ds_dsc` imports no
+    % decoder, and the engine ships on no 32-bit row.
+    list.foldl2(
+        ( pred(Bits::in, T0::in, T1::out, IO0::di, IO1::uo) is det :-
+            check("float_from_bits keeps a fraction past 2^32: "
+                    ++ string.int64_to_string(int64.cast_from_uint64(Bits)),
+                ( if float.float64_bits_string(float_from_bits(Bits))
+                        = string.int64_to_string(int64.cast_from_uint64(Bits))
+                  then yes else no ), T0, T1, IO0, IO1)
+        ),
+        [0x3FF0000100000000u64,         % 1 + 2^-20: fraction bit 32 alone
+         0x3FFFFFFFFFFFFFFFu64,         % 2 - 2^-52: every fraction bit
+         0xC00921FB54442D18u64,         % -pi
+         0x7FEFFFFFFFFFFFFFu64,         % the largest finite double
+         0x000FFFFFFFFFFFFFu64,         % the largest subnormal
+         0x0000000100000000u64],        % a subnormal: fraction bit 32 alone
+        !T, !IO),
+
     % ...and so is a +Inf tolerance, `within(+inf)`, which suppresses every
     % finite re-assert: `abs(new - old) <= T` ([RLOW.3.7.4]), and [RDSC.9.10]
     % does not refuse an infinity. libds reads it so.
@@ -7144,6 +7182,25 @@ test_rdsc_9_10_nan_doubles(!T, !IO) :-
              schemas(P) = [S],
              S ^ s_lifecycle = lc_logical([L], _),
              L ^ ls_tolerance = within(1.5)
+          then yes else no ), !T, !IO),
+
+    % A finite double whose fraction needs more than 32 bits loads, and is
+    % held to its last bit. 0x3FF0000100000000 is 1 + 2^-20: fraction bit 32
+    % alone, so a reader that took the fraction through a 32-bit `int` would
+    % hold 1.0. The bits are read back with `float.float64_bits_string`, which
+    % shares no code with `float_from_bits`. WIDTH: on a 64-bit grade `int`
+    % holds the fraction either way, so this check fails only on a grade whose
+    % `int` is 32 bits. The WIDTH note on `float_from_bits`'s own checks says
+    % why no shipped build is one.
+    Wide = [0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0xF0, 0x3F],
+    % @spec [RDSC.9.10]
+    check("[RDSC.9.10] a tolerance whose fraction is past 2^32 loads, "
+            ++ "and holds every bit",
+        ( if load_dsc(sealed(TolArt(Wide)), loaded(PW)),
+             schemas(PW) = [SW],
+             SW ^ s_lifecycle = lc_logical([LW], _),
+             LW ^ ls_tolerance = within(TolW),
+             float.float64_bits_string(TolW) = "4607182423094984704"
           then yes else no ), !T, !IO).
 
 %-----------------------------------------------------------------------------%
@@ -11635,13 +11692,13 @@ without_window(Item) =
 
 is_withdrawal(ri_event(_, se_fact_withdraw(_, _))).
 
-    % [LFST.9.6], [LFST.9.3.1]: a replay compares every compare-class atom,
+    % [LFST.9.2], [LFST.9.3.1]: a replay checks every atom the engine produces,
     % as libds's does: `RuleFireAnnotation`, `CallIssued`, `FactEmit`,
-    % `BoundsError` and `FactWithdraw`.
+    % `BoundsError` and `FactWithdraw` here.
     %
     % Each run is recorded, and the recording replayed into a fresh engine
     % three ways (`check_compare_atom`): as recorded, which replays clean;
-    % with one compare-class record altered, which parts from the recording
+    % with one such record altered, which parts from the recording
     % at that record's `seq`; and with it taken out, which parts from the
     % recording, because the replay re-derives an atom the recording does
     % not hold. libds's `verify_match` and `ds_rfcs_replay_finish` refuse both
@@ -11975,7 +12032,7 @@ refire(F, Fire) =
 begins_other_than(A, ri_event(_, se_fire_begin(Fire))) :-
     timetag_value(Fire ^ fi_timetag) \= A.
 
-    % The three replays of one compare-class record, `Target`, in the
+    % The three replays of one checked record, `Target`, in the
     % recording of a run that ended in `Run`.
     %
 :- pred check_compare_atom(program::in, engine::in, string::in,
@@ -18311,14 +18368,11 @@ replay_recording(ArtefactPath, RecordingPath, !IO) :-
     ).
 
 %-----------------------------------------------------------------------------%
-% `schemas` -- the loaded slot table, which is where hydration is visible
+% `schemas` -- the loaded slot table
 %-----------------------------------------------------------------------------%
 %
-% [RHIM.2] makes the compiler responsible for the whole of hydration's schema
-% surface: it injects a `hydrated_corr` slot, appends it last, marks it
-% `mutable` on a logical schema, and injects it into exactly the literal
-% `schema:` targets and nowhere else. Each is a statement about what an
-% artefact's Slot atoms look like.
+% Each schema's slots as the artefact's Slot atoms give them, with whether each
+% is hydratable ([RDSC.5.6.3]).
 %
 % Read through `ds.dsc.schemas`, the loader, for the same reason `atoms` walks
 % with `ds.atom.next_frame`: a second decoder is a second implementation of one
@@ -20798,20 +20852,30 @@ run_step(Mode, P, st_assert(SchemaName, Assigns), !E, !Handles, !Acc, !IO) :-
     ( if find_schema(engine_schemas(!.E), IT0, SchemaName, Schema) then
         ( if
             % An omitted non-nullable slot is refused, as pyds
-            % (`pyds_build_slot_values`) refuses it for the libds half.
-            % `hydrated_corr` is pyds's one exception; `slot_value_for`
-            % fills it.
+            % (`pyds_build_slot_values`) refuses it for the libds half, and
+            % nothing is asserted. A slot named `hydrated_corr` is an
+            % author's slot like any other: no clause in force gives the name
+            % a meaning. `trace_libds.py` prints the same line for pyds's
+            % refusal. On the trace only.
             list.find_first_match(
                 (pred(C::in) is semidet :-
                     C ^ sc_nullable = non_null,
                     expand(IT0, C ^ sc_name, N),
-                    N \= "hydrated_corr",
                     not assoc_list.search(Assigns, N, _)),
                 slot_commons(Schema), Missing),
             expand(IT0, Missing ^ sc_name, MissingName)
         then
-            io.format("REFUSED %s: missing kwarg for slot `%s`\n",
-                [s(SchemaName), s(MissingName)], !IO)
+            (
+                Mode = rm_trace,
+                io.format("missing_slot %s %s\n", [s(SchemaName), s(MissingName)],
+                    !IO)
+            ;
+                Mode = rm_tms_audit
+            ;
+                Mode = rm_silent
+            ;
+                Mode = rm_order_audit
+            )
         else
             % By slot name, in the schema's declaration order.
             list.map_foldl(slot_value_for(P, Assigns), slot_commons(Schema),
@@ -21278,10 +21342,10 @@ dump_tms_justification(IT, Metas, {Terminal, Token, Derived}, !IO) :-
         !IO).
 
     % A slot's value from the scenario, by name. An omitted slot is what pyds
-    % makes of it, as the libds half asserts through pyds: `hydrated_corr` is
-    % `""` and a nullable slot `null` ([LNUL.4.1]); `run_step` has refused a
-    % non-nullable one. `compiler/mercury/test/test_behave.m`'s `slot_value`
-    % makes the same cases.
+    % makes of it, as the libds half asserts through pyds: a nullable slot is
+    % `null` ([LNUL.4.1]); `run_step` has refused a non-nullable one.
+    % `compiler/mercury/test/test_behave.m`'s `slot_value` makes the same
+    % cases.
     %
 :- pred slot_value_for(program::in, assoc_list(string, raw_value)::in,
                        slot_common::in, ds_value::out,
@@ -21337,9 +21401,6 @@ slot_value_for(_P, Assigns, Common, Value, !E) :-
                 Value = null
             )
         )
-    else if expand(IT0, Common ^ sc_name, "hydrated_corr") then
-        engine_intern("", Ref, !E),
-        Value = str(Ref)
     else
         Value = null
     ).

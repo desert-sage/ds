@@ -394,7 +394,7 @@ Each DS operator is one binop or unop kind.
 | `not` | UNOP, LOGICAL_NOT |
 | `-x` | UNOP, NEGATE |
 
-In a program compiled with `linear_scan: false`, the pump path never reaches a `DS_RETE_EXPR_JSON_PATH` node, or a `DS_RETE_EXPR_INTERP` node producing a novel string.
+In a program compiled with [`linear_scan: false`](inv:author:std:doc#capabilities/linear-scan), the pump path never reaches a `DS_RETE_EXPR_JSON_PATH` node.
 
 *(Spec: [IRET.9.7], [IRET.9.8])*
 

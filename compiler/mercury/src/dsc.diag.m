@@ -1,15 +1,16 @@
 % SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 % SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 %-----------------------------------------------------------------------------%
-% dsc.diag -- the compiler's diagnostics: the carrier, its constructors, and
-% the front end's own codes.
+% dsc.diag -- the compiler's diagnostics: the carrier and its constructors.
 %
 % The `DS_VALIDATE_*` set is `dsc.validate_codes`, generated from
-% `specs/registry/validate.ebnf`. Codes are pinned; wordings are free. A live code
-% may be raised nowhere yet.
+% `specs/registry/validate.ebnf`; the `DS_LEX_*` and `DS_PARSE_*` set is
+% `dsc.parse_codes`, generated from `specs/registry/parse.ebnf` ([RCLI.5.4]).
+% Codes are pinned; wordings are free. A live code may be raised nowhere yet.
 %-----------------------------------------------------------------------------%
 :- module dsc.diag.
 :- interface.
+:- import_module dsc.parse_codes.
 :- import_module dsc.token.
 :- import_module dsc.validate_codes.
 :- import_module list.
@@ -81,31 +82,20 @@
     %@helper
 :- func front_error_at(ds_front, pos, string) = diagnostic.
 
-%-----------------------------------------------------------------------------%
-
-    % `DS_PARSE_*` and `DS_LEX_*`: a constructor is the code minus `DS_`,
-    % lowercased.
+    % The candidate a misspelt name is a slip for, for a "did you mean" hint:
+    % the first, in sorted order, one edit away (one character replaced,
+    % inserted or dropped) or one swap of adjacent characters away, as `ds`'s
+    % command line reads a slip for a subcommand. `no` when none is, or the
+    % name is itself a candidate.
     %
     %@helper
-:- type ds_front
-    --->    parse_bad_escape
-    ;       parse_duplicate_use
-    ;       parse_dup_rate_mod
-    ;       parse_expected_label
-    ;       parse_float_range
-    ;       parse_generic
-    ;       parse_int_range
-    ;       parse_kwarg_modifier_duplicate
-    ;       parse_missing_colon
-    ;       lex_generic
-    ;       lex_invalid_identifier.
-
-    %@helper
-:- func ds_front_name(ds_front) = string.
+:- func near_miss(string, list(string)) = maybe(string).
 
 %-----------------------------------------------------------------------------%
 :- implementation.
 %-----------------------------------------------------------------------------%
+
+:- import_module char.
 
 error_at(Code, Pos, Message) =
     diagnostic(dc_validate(Code), sev_error, Pos, no, Message, [], no, no).
@@ -127,21 +117,42 @@ with_end(D, End) = D ^ dg_end := yes(End).
 rcli_1_9_in_file(File, D) =
     ( if D ^ dg_file = yes(_) then D else D ^ dg_file := yes(File) ).
 
+near_miss(Name, Candidates) = Found :-
+    Sorted = list.sort_and_remove_dups(Candidates),
+    ( if list.member(Name, Sorted) then
+        Found = no
+    else if
+        list.find_first_match(
+            ( pred(C::in) is semidet :-
+                one_slip(string.to_char_list(Name), string.to_char_list(C))
+            ), Sorted, Match)
+    then
+        Found = yes(Match)
+    else
+        Found = no
+    ).
+
+    % Two distinct spellings one replacement, insertion, deletion or adjacent
+    % swap apart.
+    %
+    %@helper
+:- pred one_slip(list(char)::in, list(char)::in) is semidet.
+
+one_slip([], [_]).
+one_slip([_], []).
+one_slip([X | Xs], [Y | Ys]) :-
+    ( if X = Y then
+        one_slip(Xs, Ys)
+    else
+        ( Xs = Ys
+        ; Xs = [Y | Ys]
+        ; Ys = [X | Xs]
+        ; Xs = [Y | Rest], Ys = [X | Rest]
+        )
+    ).
+
 code_name(dc_validate(Code)) = ds_validate_name(Code).
 code_name(dc_front(Code)) = ds_front_name(Code).
-
-ds_front_name(parse_bad_escape) = "DS_PARSE_BAD_ESCAPE".
-ds_front_name(parse_duplicate_use) = "DS_PARSE_DUPLICATE_USE".
-ds_front_name(parse_dup_rate_mod) = "DS_PARSE_DUP_RATE_MOD".
-ds_front_name(parse_expected_label) = "DS_PARSE_EXPECTED_LABEL".
-ds_front_name(parse_float_range) = "DS_PARSE_FLOAT_RANGE".
-ds_front_name(parse_generic) = "DS_PARSE_GENERIC".
-ds_front_name(parse_int_range) = "DS_PARSE_INT_RANGE".
-ds_front_name(parse_kwarg_modifier_duplicate) =
-    "DS_PARSE_KWARG_MODIFIER_DUPLICATE".
-ds_front_name(parse_missing_colon) = "DS_PARSE_MISSING_COLON".
-ds_front_name(lex_generic) = "DS_LEX_GENERIC".
-ds_front_name(lex_invalid_identifier) = "DS_LEX_INVALID_IDENTIFIER".
 
 %-----------------------------------------------------------------------------%
 :- end_module dsc.diag.

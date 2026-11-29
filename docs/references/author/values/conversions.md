@@ -102,8 +102,8 @@ Identity and this table are the complete set of legal conversions.
 |---|---|---|
 | `Int` to `Float` | total | widening |
 | `Float` to `Int` | total | the truncation toward zero; a trap if that is no `Int`, as for a non-finite value or one outside `Int` |
-| unit to its storage kind | total | `Float` for a `float64` dimension, `Int` for an `int64` or `int32` one; a [strip](../units/checking.md#assertion-and-strip), a runtime identity |
-| storage kind to unit | total | `Float` to a `float64` unit, `Int` to an `int64` or `int32` unit; the number is in that unit, and the result is held in the base unit ([assertion](../units/checking.md#assertion-and-strip)). A negative `Int` to a `time` unit gives `0_s` |
+| unit to its storage kind | total | the type its dimension's `storage` names, `Float` or `Int`; a [strip](../units/checking.md#assertion-and-strip), a runtime identity |
+| storage kind to unit | total | `Float` to a unit of a `storage Float` dimension, `Int` to one of a `storage Int` dimension; the number is in that unit, and the result is held in the base unit ([assertion](../units/checking.md#assertion-and-strip)). A negative `Int` to a `time` unit gives `0_s` |
 | `Duration` to a `time` unit, and back | total | a runtime identity |
 | `Int`, `Float`, `Bool` to `String` | total | see [String rendering](#string-rendering) |
 | `Time`, `Date`, `Duration` to `String` | total | see [Temporal text](#temporal-text) |

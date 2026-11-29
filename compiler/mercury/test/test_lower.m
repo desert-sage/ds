@@ -36,6 +36,7 @@
 
 :- import_module dsc.
 :- import_module dsc.diag.
+:- import_module dsc.parse_codes.
 :- import_module dsc.validate_codes.
 :- import_module dsc.driver.
 :- import_module dsc.encode.

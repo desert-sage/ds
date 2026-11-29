@@ -90,14 +90,10 @@ ds_pbf_container_t ds_pbf_container_of(const uint8_t *data, size_t len);
 const ds_atom_reg_entry_t *ds_pbf_lookup(uint32_t field);
 
 /* ------------------------------------------------------------------ */
-/*  Container legality and replay class                                */
+/*  Container legality                                                 */
 /* ------------------------------------------------------------------ */
 
 /* [RFCS.17.3]. False for an atom with no entry. */
 bool ds_pbf_legal_in(uint32_t field, ds_pbf_container_t container);
-
-/* [RFCS.17.5], [RFCS.3.4]. DS_ATOM_CLASS_NONE for an atom that is not stream-legal or
-   not known. */
-ds_atom_class_t ds_pbf_stream_class(uint32_t field);
 
 #endif /* DS_DSC_PBF_READER_H */

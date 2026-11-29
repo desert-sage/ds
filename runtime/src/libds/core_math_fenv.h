@@ -11,6 +11,30 @@
 #ifndef LIBDS_CORE_MATH_FENV_H
 #define LIBDS_CORE_MATH_FENV_H
 
+/* Under C++ (the portable 128-bit layer, libds.build's `u128`): the compile's
+ * `-Dprintf=ds_cm_unreachable_report -Dexit=ds_cm_unreachable_exit` rename
+ * the C library's own declarations, and libstdc++'s <cstdio> and <cstdlib>
+ * `#undef` each name and re-export it (`using ::exit;`), which then names
+ * nothing. So the renames are lifted while the standard headers are read,
+ * and restated after them with core_math.h's declarations, in C linkage as
+ * core_math_unreachable.c defines them. This header is force-included ahead
+ * of the layer's prelude, which reads <stdlib.h> itself. In C the renames
+ * stand as the command line gives them. */
+#if defined(__cplusplus) && defined(printf) && defined(exit)
+#undef printf
+#undef exit
+#include <cstdio>
+#include <cstdlib>
+#include <stdio.h>
+#include <stdlib.h>
+extern "C" {
+int ds_cm_unreachable_report(const char *text, ...);
+void ds_cm_unreachable_exit(int status) __attribute__((noreturn));
+}
+#define printf ds_cm_unreachable_report
+#define exit ds_cm_unreachable_exit
+#endif
+
 #include <fenv.h>
 
 #ifndef FE_DIVBYZERO
@@ -109,6 +133,11 @@ static inline double ds_cm_roundeven(double x)
  * compiler emits a call to the C library's `fma`, which not every libc rounds once.
  * The builtin's name is mapped, for roundeven's reason. */
 #if !defined(__FP_FAST_FMA)
+/* C linkage under C++ too: the portable 128-bit layer compiles its CORE-MATH
+   files as C++ (libds.build's `u128`), and libm_fma.o defines the C name. */
+#ifdef __cplusplus
+extern "C"
+#endif
 double ds_libm_fma(double x, double y, double z);
 #undef fma
 #define fma ds_libm_fma

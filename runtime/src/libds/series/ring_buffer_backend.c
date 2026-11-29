@@ -61,30 +61,51 @@ static ds_result_t sbrb_instance_clone(const void *state, void **out_state)
     return DS_OK_R;
 }
 
+/* A sample is absorbed as the ring's element type, never by its own kind: every
+ * reader takes the ring's type (ring_buffer.c's ring_sample_as_double reads
+ * value.f64 on a FLOAT ring), so a sample written as another union member would be
+ * read as a type it is not. The loader refuses a backing whose element type is not
+ * its slot's ([RDSC.5a.5.3]), so only an Int sample on a FLOAT ring is converted,
+ * as absorption converts ([RDSC.5a.5.3]); any other mismatch is refused. */
 static ds_result_t sbrb_update(void                   *state,
                                 const ds_slot_value_t *value,
                                 uint64_t                ts_ns)
 {
     ds_series_ring_buffer_t *rb = state;
-    switch (value->kind) {
-    case DS_SLOT_FLOAT:
-        ds_series_ring_buffer_update_float(rb, value->v.f, ts_ns);
+    switch (rb->element_type) {
+    case DS_SERIES_RING_ELEM_FLOAT:
+        if (value->kind == DS_SLOT_FLOAT) {
+            ds_series_ring_buffer_update_float(rb, value->v.f, ts_ns);
+            return DS_OK_R;
+        }
+        if (value->kind == DS_SLOT_INT) {
+            ds_series_ring_buffer_update_float(rb, (double) value->v.i, ts_ns);
+            return DS_OK_R;
+        }
         break;
-    case DS_SLOT_INT:
-        ds_series_ring_buffer_update_int(rb, value->v.i, ts_ns);
+    case DS_SERIES_RING_ELEM_INT:
+        if (value->kind == DS_SLOT_INT) {
+            ds_series_ring_buffer_update_int(rb, value->v.i, ts_ns);
+            return DS_OK_R;
+        }
         break;
-    case DS_SLOT_STRING:
-        ds_series_ring_buffer_update_string(rb, value->v.s, ts_ns);
+    case DS_SERIES_RING_ELEM_STRING:
+        if (value->kind == DS_SLOT_STRING) {
+            ds_series_ring_buffer_update_string(rb, value->v.s, ts_ns);
+            return DS_OK_R;
+        }
         break;
-    case DS_SLOT_BOOL:
-        ds_series_ring_buffer_update_bool(rb, value->v.b, ts_ns);
+    case DS_SERIES_RING_ELEM_BOOL:
+        if (value->kind == DS_SLOT_BOOL) {
+            ds_series_ring_buffer_update_bool(rb, value->v.b, ts_ns);
+            return DS_OK_R;
+        }
         break;
     default:
-        return DS_ERR_R(
-            DS_ERR_INVAL,
-            "ds-ring-buffer: update value kind unsupported");
+        break;
     }
-    return DS_OK_R;
+    return DS_ERR_R(DS_ERR_INVAL,
+                    "ds-ring-buffer: a sample's kind is not the ring's element type");
 }
 
 /* [LSER.17.2]: a cold window reads `null`; an OOM is a failed query. */
@@ -117,11 +138,22 @@ static ds_result_t sbrb_query(void                 *state,
     case DS_SERIES_AGG_AVG:
         out_value->v.f = ds_series_ring_buffer_avg(rb);
         break;
+    /* [LSER.17.2]: over an Int slot, the observed sample, in int64, as `sum`. */
     case DS_SERIES_AGG_MIN:
-        out_value->v.f = ds_series_ring_buffer_min(rb);
+        if (rb->element_type == DS_SERIES_RING_ELEM_INT) {
+            out_value->kind = DS_SLOT_INT;
+            out_value->v.i  = ds_series_ring_buffer_min_int(rb);
+        } else {
+            out_value->v.f  = ds_series_ring_buffer_min(rb);
+        }
         break;
     case DS_SERIES_AGG_MAX:
-        out_value->v.f = ds_series_ring_buffer_max(rb);
+        if (rb->element_type == DS_SERIES_RING_ELEM_INT) {
+            out_value->kind = DS_SLOT_INT;
+            out_value->v.i  = ds_series_ring_buffer_max_int(rb);
+        } else {
+            out_value->v.f  = ds_series_ring_buffer_max(rb);
+        }
         break;
     case DS_SERIES_AGG_COUNT:
         out_value->kind = DS_SLOT_INT;

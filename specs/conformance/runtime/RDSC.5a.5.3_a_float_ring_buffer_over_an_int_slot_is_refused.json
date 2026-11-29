@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.5a.5.3_a_float_ring_buffer_over_an_int_slot_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.5a.5.3]: a series backing whose `element_type` is set but is not the element type of the slot it names is refused at load with DS_ERR_DSC_SEMANTIC (-504). The harness compiles `p50 sliding 1_h` over `Sample.level`, an `Int` slot, so the artefact carries one `SeriesBackendRingBuffer` atom (field 313) whose `element_type` (its field 4) is `SERIES_ELEMENT_INT`. `runtime_error`'s `tamper: {set_field: {atom: [313, 0], path: [4], value: 1}}` ([RCTS.1.2.21]) writes `SERIES_ELEMENT_FLOAT` there and re-seals `dsc_sha256` ([RDSC.3.6]). The vectors with the field removed refuse an unspecified type; this one refuses a disagreeing one, so a loader that checks only for unspecified fails here. What it discriminates: a loader that builds a `FLOAT` ring over the `Int` slot loads, and the vector fails as unrefused. PATHS: libds's `rdsc_5a_5_3_element_types` in `dsc_apply`; the Mercury runtime's `rdsc_5a_5_3_element_mismatch` in `ds.dsc`'s `commit_schemas`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Sample scope ttl 1_d:\n    dev: String\n    level: Int\n\nseries Sample.level (by: dev):\n    p50 sliding 1_h\n\nrule r:\n    Sample s where s.p50 is not null\n->\n    log info \"{s.dev} {s.p50}\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [313, 0], "path": [4], "value": 1}},
+        "code": "-504"
+    }
+}

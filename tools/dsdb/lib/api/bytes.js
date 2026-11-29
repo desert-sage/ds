@@ -55,11 +55,13 @@ export function bytesLoad(ds, { compile = null, write = null } = {}) {
                                      files: Object.fromEntries([...files].map(([name, t]) => [`${STAGE}/${name}`, t])) });
           };
     /**
-     * The compiler or the engine refusing what it was given.
+     * The compiler or the engine refusing what it was given, or the compiler
+     * stopping before it finished ([RCLI.3.1]'s exit 3).
      * @param {unknown} err
      * @returns {err is Error}
      */
-    const refused = (err) => err instanceof Error && (err.name === "CompileRefused" || err.name === "DsError");
+    const refused = (err) => err instanceof Error
+        && (err.name === "CompileRefused" || err.name === "InternalCompilerError" || err.name === "DsError");
     return {
         description: "Load a DS program and, optionally, a trace to replay, as base64: the program a `.dsc`, or "
             + "its `.ds` when the compiler is here, or none when the trace embeds it; with no trace, a live session "

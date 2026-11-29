@@ -76,7 +76,8 @@ Without Docker, install what the Dockerfiles for that part install.
 
 ### Commands
 
-`<protobuf-c>` is the fifth column of protobuf-c's row in `manifest.tsv`, which
+`<protobuf>` and `<protobuf-c>` are the fifth column of protobuf's and
+protobuf-c's rows in `manifest.tsv`, which
 `python3 scripts/vendor/vendor.py --write-manifest` writes in the vendor store: in the images
 `/opt/ds-deps/vendor`, otherwise `DS_VENDOR_STORE`, or `/ds-cache/vendor` where
 `/ds-cache` exists.
@@ -85,8 +86,32 @@ libds, to `runtime/src/libds/libds.a`:
 
 ```sh
 make -j "$(nproc)" -C runtime/src/libds \
-    PROTOC_C=<protobuf-c>/bin/protoc-c CFLAGS_EXTRA=-I<protobuf-c>/include
+    PROTOC=<protobuf>/bin/protoc PROTOC_GEN_C=<protobuf-c>/bin/protoc-gen-c \
+    CFLAGS_EXTRA=-I<protobuf-c>/include
 ```
+
+`PROTOC` is protobuf's `protoc`, and `PROTOC_GEN_C` the absolute path of
+protobuf-c's `protoc-gen-c` plugin, which `protoc` runs. With `PROTOC_GEN_C`
+unset, `protoc` finds `protoc-gen-c` on `PATH`.
+
+libds with CORE-MATH's seven functions that compute in 128 bits built from the
+portable layer in `vendor/core-math-u128`, as a target with no 128-bit integer
+builds them. The layer builds with clang only:
+
+```sh
+make -j "$(nproc)" -C runtime/src/libds \
+    PROTOC=<protobuf>/bin/protoc PROTOC_GEN_C=<protobuf-c>/bin/protoc-gen-c \
+    CFLAGS_EXTRA=-I<protobuf-c>/include \
+    CC=/opt/llvm/bin/clang CXX=/opt/llvm/bin/clang++ \
+    U128_SRC=vendor/core-math-u128/binary64 \
+    'U128_LANG=-x c++ -std=gnu++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics -Wno-error=reserved-user-defined-literal -I../../../vendor/core-math-u128 -include ../../../vendor/core-math-u128/cr_u128_prelude.h' \
+    U128=forced
+```
+
+`U128` is `native`, the default, `none` or `forced`. `forced` builds the layer
+with a compiler that has a 128-bit integer, as here. A target with none, such
+as 32-bit ARM, takes `U128=none`, which a compiler with one refuses at
+`u128_statement.o`. A cross build also names the target's `CC`, `CXX` and `AR`.
 
 `dsc` to `.build/mdsc/dsc_cli`, the standard library to
 `.build/share/ds/stdlib`, and the Mercury suites to `.build/mdsc/test_dsc` and
@@ -125,7 +150,7 @@ The wasm32 libds, the JavaScript binding's glue, the wasm32 `dsc`, and
 
 ```sh
 python3 scripts/dsdb/check.py --target wasm \
-    --protoc-c <protobuf-c>/bin/protoc-c \
+    --protoc <protobuf>/bin/protoc --protoc-gen-c <protobuf-c>/bin/protoc-gen-c \
     --mmc-wasm32 /opt/mercury-wasm32/bin/mmc --pack <dir>
 ```
 

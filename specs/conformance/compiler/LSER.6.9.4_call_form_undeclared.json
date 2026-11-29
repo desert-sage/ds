@@ -1,0 +1,10 @@
+{
+    "id": "LSER.6.9.4_call_form_undeclared",
+    "category": "compiler",
+    "scenario": "[LSER.6.9.4]: an aggregation the bound series does not declare is DS_VALIDATE_NO_SERIES_FOR_COMPANION_SLOT, in the call form as in the companion-slot form (LSER.10.5). `Sensor.state`'s series declares `max` only, and the rule reads `mean(t.state)`: `mean` is an aggregation ([LSER.17.2]), so this is a series read and not a call of an unknown function, and no line of the series covers it. Its sibling `LGRA.9.8.11_call_form_not_an_aggregation` reads `wibble(t.state)`, a name that is no aggregation, which is DS_VALIDATE_UNKNOWN_FUNCTION. A compiler that sent an undeclared aggregation to the plain call path reports DS_VALIDATE_UNKNOWN_FUNCTION here. PATH PINNED: dsc.typecheck `lser_16_1_cursor_call`, then dsc.series `lser_6_11_1_cursor`, whose empty cover reaches `lser_6_9_4_absent`.",
+    "rules_ds": "schema Sensor scope logical:\n    entity_id: String key\n    state: Float mutable\n\nseries Sensor.state (by: entity_id):\n    max sliding 1_h\n\nrule r:\n    Sensor t\n->\n    let m = mean(t.state)\n    log info \"{m}\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_NO_SERIES_FOR_COMPANION_SLOT"
+    }
+}

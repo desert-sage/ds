@@ -63,8 +63,15 @@ So `_seed_fuzz_corpus` rewrites, on the way in (`_restamp_pinned`), only what a
 format rule newer than the capture refuses: `compiler_version` becomes the
 archive's own version; `dialect_def_sha256` becomes 32 bytes if it is not
 ([RDSC.3.7]); an empty CapabilityInfo follows the DscHeader if the input has
-none ([RDSC.16.2.4]); and a SchemaLogical with no `lifecycle` gets LOGICAL,
-which is what a SchemaLogical atom meant when these were captured. A field that is present is never
+none ([RDSC.16.2.4]); a SchemaLogical with no `lifecycle` gets LOGICAL,
+which is what a SchemaLogical atom meant when these were captured; and an atom
+whose number `proto/atom.proto` reserves, one the captures' compilers wrote and
+that is retired now, becomes a DocString of the same length. A number that
+names no atom is a malformed frame ([RFCS.19.3], [RDSC.11.1]); a reader then
+stepped over it, and a loader steps over a DocString unread ([RDSC.9.4]), so
+the load walks what it walked when the input was captured and every offset
+after the frame is unmoved. A number neither allocated nor reserved is left as
+committed. A field that is present is never
 changed, and nothing past the first malformed frame is touched, so the
 deformation the pin is for is as captured. The committed `.b64` is unchanged.
 The fuzz-dsc log says, per input, what was rewritten.

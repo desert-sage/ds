@@ -558,8 +558,10 @@ export class Api {
         try {
             opened = await host.open(args, say);
         } catch (err) {
-            // The engine or compiler refusing what it was given.
-            if (!(err instanceof Error) || (err.name !== "DsError" && err.name !== "CompileRefused")) throw err;
+            // The engine or compiler refusing what it was given, or the
+            // compiler stopping before it finished ([RCLI.3.1]'s exit 3).
+            if (!(err instanceof Error)
+                || !["DsError", "CompileRefused", "InternalCompilerError"].includes(err.name)) throw err;
             throw new OpError(err.message);
         }
         if (typeof opened === "number") return [...said.map(/** @returns {Result} */ (text) => ({ type: "error", text })),

@@ -1,0 +1,14 @@
+{
+    "id": "LGRA.9.8.11_formula_function_of_an_unimported_formula_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.9.8.11], [LIMP.7.7]: a formula's functions are callable \"in a file that declares the formula or imports it\", and \"a formula is imported by its formula name\". `lib` declares `unit formula bc` with `to_c`; the file imports the units `ub` and `uc` and not `bc`, and a rule's `where` calls `to_c` on a `ub` slot. Importing a unit brings no formula's function, so the call is refused. Its control is `LGRA.9.8.11_formula_function_of_an_imported_formula_compiles`. PATH PINNED: `dsc.typecheck`'s call typing, through `dsc.quantity.lgra_9_8_11_formula_function`, which looks among the formulas the file declares or imports by name.",
+    "rules_ds": "from lib import ub, uc\n\nschema Reading scope logical:\n    v: ub key\n    w: uc mutable\n\nrule r:\n    Reading s where to_c(s.v) > s.w\n->\n    log info \"x\"\n",
+    "libraries": {
+        "lib": "unit dimension db storage Float base ub\nunit ub: db\nunit dimension dc storage Float base uc\nunit uc: dc\n\nunit formula bc:\n    to_c(x: ub): uc = x\n    to_b(x: uc): ub = x\n"
+    },
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_UNKNOWN_FUNCTION",
+        "expected_line": 8
+    }
+}

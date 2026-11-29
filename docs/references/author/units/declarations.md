@@ -23,12 +23,12 @@ Every unit-system declaration begins with `unit`, and the second token selects i
 unit_dimension ::= 'unit' 'dimension' NAME 'storage' NAME 'base' TYPE_SYM NEWLINE
 ```
 
-`unit dimension` declares a physical dimension, its runtime storage type and its base unit.
+`unit dimension` declares a physical dimension, its storage type and its base unit.
 
-A dimension is an integer exponent vector over the axis set, the seven axes of [`units.core`](literals.md#unitscore) and any declared independent axis. `watt` is `(length=2, mass=1, time=−3)`. A dimension that the existing axes do not span introduces a new independent axis, such as `data` (`base bit`, `int64`).
+`storage` names the numeric type every value of the dimension is held as, [`Float`](../values/numbers.md#float) or [`Int`](../values/numbers.md#int). A dimension is an integer exponent vector over the axis set, the seven axes of [`units.core`](literals.md#unitscore) and any declared independent axis. `watt` is `(length=2, mass=1, time=−3)`. A dimension that the existing axes do not span introduces a new independent axis, such as `data` (`base bit`, `Int`).
 
 ```ds declaration
-unit dimension width storage float64 base pica
+unit dimension width storage Float base pica
 unit pica: width label "pc"
 unit point: width = x / 12 alias pt
 ```
@@ -37,11 +37,17 @@ unit point: width = x / 12 alias pt
 
 ### Storage types
 
-| Storage | Width | Use |
-|---|---|---|
-| `int32` | 4 B inline | small counted quantities |
-| `int64` | 8 B inline | time in nanoseconds, counted quantities |
-| `float64` | 8 B inline | IEEE 754 binary64, physical quantities |
+| Storage | Use |
+|---|---|
+| `Float` | physical quantities (length, mass, temperature, …) |
+| `Int` | quantities counted in whole base units: time (nanoseconds), data (bits), currency (minor units) |
+
+Every value of the dimension or scalar group is a value of its storage type. A `unit dimension` or `unit scalar` whose `storage` names any other type is refused at the declaration with `DS_VALIDATE_UNIT_BAD_STORAGE`.
+
+```ds declaration error=DS_VALIDATE_UNIT_BAD_STORAGE
+unit dimension width storage Double base pica
+unit pica: width
+```
 
 *(Spec: [LUNI.4.1.1])*
 
@@ -89,7 +95,7 @@ unit_aliases ::= 'alias' TYPE_SYM (',' TYPE_SYM)*
 A `unit_inline` with no `=` declares the base unit: the one `unit dimension` names as `base`, or the first unit declared in a `unit scalar` group. A `unit_inline` with no `=` that declares any other unit is refused with `DS_VALIDATE_UNIT_BODY_MISSING`. A unit equal to the base writes `= x`. Values are stored in base units. `label` and `alias` are keywords only when a string literal follows `label` or a symbol follows `alias`. A unit of an undeclared dimension is refused with `DS_VALIDATE_UNIT_UNKNOWN_DIMENSION`.
 
 ```ds declaration error=DS_VALIDATE_UNIT_BODY_MISSING
-unit dimension width storage float64 base pica
+unit dimension width storage Float base pica
 unit pica: width
 unit point: width
 ```
@@ -102,12 +108,12 @@ unit point: width
 
 A tier-1 conversion is an expression in `x`, the value in the declared unit, that reduces to `a*x + b` with `a` not zero.
 
-It uses `x`, constants, `+`, `-`, `*`, `/` as Rational division, `**`, parentheses and `math`'s `pi`. A body that is not affine, or whose `x` term vanishes, such as `= 5` or `= x * 0`, is refused with `DS_VALIDATE_UNIT_BODY_NOT_AFFINE`. A negative `a` is admitted. The inverse is derived. `a` and `b` are extracted as exact Rationals, and stored as `float64` in a `float64` dimension. In an `int64` or `int32` dimension they stay exact, and each conversion is `Int` arithmetic over them that gives a whole number of base units or raises a [`ComputationError`](../errors/fault-facts.md#computationerror-fact) of kind `NOT_REPRESENTABLE`.
+It uses `x`, constants, `+`, `-`, `*`, `/` as Rational division, `**`, parentheses and `math`'s `pi`. A body that is not affine, or whose `x` term vanishes, such as `= 5` or `= x * 0`, is refused with `DS_VALIDATE_UNIT_BODY_NOT_AFFINE`. A negative `a` is admitted. The inverse is derived. `a` and `b` are extracted as exact Rationals. Where the dimension's storage is `Float` they are stored as `Float`s. Where it is `Int` they stay exact, and each conversion is `Int` arithmetic over them that gives a whole number of base units or raises a [`ComputationError`](../errors/fault-facts.md#computationerror-fact) of kind `NOT_REPRESENTABLE`.
 
-A constant the compiler cannot emit is refused at the unit's declaration with `DS_VALIDATE_CONSTANT_OUT_OF_RANGE`. In an `int64` or `int32` dimension, that is an integer `P`, `Q` or `R` outside the 64-bit signed range, where `a = P/Q` and `b = R/Q` over their least common denominator. In a `float64` dimension, it is an `a` or `b` that rounds past the largest finite `Float`, or an `a` that is not zero and rounds to zero.
+A constant the compiler cannot emit is refused at the unit's declaration with `DS_VALIDATE_CONSTANT_OUT_OF_RANGE`. In `Int` storage, that is an integer `P`, `Q`, `R` or `-R` outside the 64-bit signed range, where `a = P/Q` and `b = R/Q` over their least common denominator: an `R` of `-2**63` is refused. In `Float` storage, it is an `a` or `b` that rounds past the largest finite `Float`, or an `a` that is not zero and rounds to zero.
 
 ```ds declaration error=DS_VALIDATE_UNIT_BODY_NOT_AFFINE
-unit dimension width storage float64 base pica
+unit dimension width storage Float base pica
 unit pica: width
 unit point: width = x * 0
 ```
@@ -123,7 +129,7 @@ A tier-2 conversion is a non-affine conversion within one dimension, with both d
 The body adds `sqrt`, `abs`, `ln`, `log10`, `log2`, `exp` and `**` with any exponent to the tier-1 vocabulary, each correctly rounded, and evaluates as written, one rounded operation at a time. Anything else is refused with `DS_VALIDATE_UNIT_TIER2_BAD_BODY`. `pi`, `sqrt`, `ln`, `log10`, `log2` and `exp` are `math` members, reached through the file's import of `math`.
 
 ```ds declaration
-unit dimension scale storage float64 base lin
+unit dimension scale storage Float base lin
 unit lin: scale
 unit sq: scale:
     to_base: x ** 2.0

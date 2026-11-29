@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.5a.5.3_a_numeric_integral_with_no_element_type_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.5a.5.3], [RDSC.5a.10.2]: a numeric integral whose `element_type` is `SERIES_ELEMENT_UNSPECIFIED` is refused at load with DS_ERR_DSC_SEMANTIC (-504). The harness compiles `integral sliding 10_min` over `Flow.lpm`, an `Int` slot, so the artefact carries one `SeriesBackendNumericIntegral` atom (field 130) whose `element_type` (its field 4) is `SERIES_ELEMENT_INT`. `runtime_error`'s `tamper: {set_field: {atom: [130, 0], path: [4], value: null}}` ([RCTS.1.2.21]) removes that field, so it reads as unspecified, and re-seals `dsc_sha256` ([RDSC.3.6]). What it discriminates: a loader that takes the field unchecked (libds's `handle_sbni`, the Mercury runtime's series decode) loads, and the vector fails as unrefused. PATHS: libds's `rdsc_5a_5_3_element_types` in `dsc_apply`; the Mercury runtime's `rdsc_5a_5_3_element_mismatch` in `ds.dsc`'s `commit_schemas`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Flow scope logical:\n    entity_id: String key\n    lpm: Int mutable\n\nschema Volume scope ttl 1_h:\n    label: String\n    total: Float\n\nseries Flow.lpm (by: entity_id):\n    integral sliding 10_min\n\nrule volume:\n    Flow f\n->\n    emit Volume label: f.entity_id total: f.integral\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [130, 0], "path": [4], "value": null}},
+        "code": "-504"
+    }
+}

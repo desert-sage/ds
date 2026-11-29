@@ -1,0 +1,16 @@
+{
+    "id": "LNUL.11.1_a_fault_in_a_kwarg_abandons_beside_a_null",
+    "category": "logical",
+    "scenario": "[LNUL.11.1]: a `null` argument to `call` means the call is not made and the firing's other actions run; a fault raised while evaluating an argument never reaches the verb, and abandons the activation by the prefix rule. A fault wins over a `null` beside it. Rule `send` logs `before`, calls `svc.n` with `x` from a Json leaf and `y: 10 / e.d`, then logs `after`. `x` reads a leaf that is present and JSON `null` ([LNUL.8.4]), since a `T?` kwarg is refused at compile time ([LNUL.5.1]). Steps: assert E 1 with `x` null and `d` 0 and pump: `x` is `null` and `y` traps DIVIDE_BY_ZERO (`/` on two Ints yields a Float, and a zero divisor traps before any division, [LEXP.7.15.1]), so `before 1` stands, `after 1` does not run, and `handler` matches the ComputationError fault fact ([LERR.9.1]) and logs its kind and rule. Then the control, E 2 with `x` null and `d` 1: only the `null` is left, so the call is not made, and `before 2` and `after 2` both log. Messages: `before 1`, `DIVIDE_BY_ZERO send`, `before 2`, `after 2`. A runtime that checks for a `null` kwarg before it evaluates the others logs `after 1` and no fault. NOT PINNED here: that the faulted call counts no `ds.calls.arg_error_total` ([NMET.4.1]), since no corpus kind reads a metric. The lockstep pair `162_kwarg_fault_beside_null` / `127_kwarg_fault_beside_null` compares the two runtimes' metric lines on the same program. PATH PINNED: libds's operand evaluation before `adapter_ds_call`, so the fault is raised before `bridge_call`'s `null` check (`engine_rete_adapters.c`); the Mercury runtime's `ds.exec.call_verb_admitted`, whose `first_fault` runs over every kwarg before `some_kwarg_null`.",
+    "rules_ds": "service svc.n:\n    kwarg x: Float\n    kwarg y: Float\n    no response\n\nschema E scope logical:\n    id: Int key\n    payload: Json mutable\n    d: Int mutable\n\nrule send:\n    E e\n->\n    log info \"before {e.id}\"\n    call svc.n x: e.payload.x y: 10 / e.d nocooldown\n    log info \"after {e.id}\"\n\nrule handler:\n    ComputationError f\n->\n    log info \"{f.kind} {f.rule}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "E", "slots": { "id": 1, "payload": { "x": null }, "d": 0 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "E", "slots": { "id": 2, "payload": { "x": null }, "d": 1 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["before 1", "DIVIDE_BY_ZERO send", "before 2", "after 2"]
+    }
+}
