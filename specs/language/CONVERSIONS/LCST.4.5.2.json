@@ -7,7 +7,7 @@
   "depth": 3,
   "kind": "table",
   "heading": null,
-  "text": "[LCST.4.5.2] **Defined conversions.** The compiler must classify each defined\n`(source, target)` pair total or fallible per this table:\n\n| source → target | class | note |\n|---|---|---|\n| `Int → Float` | total | widening |\n| `Float → Int` | total | a value whose truncation toward zero is an `Int` ([LEXP.7.13.1]): that `Int`. **Any other — non-finite (±Inf, or a NaN an expression computed, [LEXP.4.2]), or finite and outside `Int` — → hard runtime trap** like an `Int` `÷0` ([LERR.1.4.10]). No `?`; see [LCST.4.5.4]. |\n| numeric `↔` `Bool` | rejected | no implicit truthiness; use an explicit comparison |\n| unit `→` its storage kind | total | `Float` for a `float64` dimension, `Int` for an `int64` or `int32` one ([LUNI.8.7.3]). Strip dimension tag; runtime identity ([LUNI.8.5]); static dim → none ([LUNI.8.7.2]) |\n| storage kind `→ <unit>` | total | `Float → <float64 unit>`, `Int → <int64 or int32 unit>`. The number is in that unit, and the result is held in the base unit ([LUNI.8.5]); result carries the unit's dimension ([LUNI.8.7.1]). A negative `Int` to a `time` unit gives `0_s` ([LTIM.1.3.1]) |\n| unit `↔` the other numeric kind | rejected | convert the number first (`x::Int::byte`); falls to [LCST.4.5.3] |\n| `Int/Float/Bool → String` | total | `Float` = the canonical `[LDET.3.2.7]` form; see [LCST.4.5.6] |\n| `String → Time/Date/Duration` | **rejected** | no temporal text is read ([LTIM.14]); falls to [LCST.4.5.3] |\n| `Time/Date/Duration → String` | total | the canonical text form; see [LCST.4.5.9] |\n| `Duration → Int` | total | its nanoseconds. `(a - b)::Int - (b - a)::Int` is the signed difference of two instants ([LTIM.1.3.1]) |\n| `Duration ↔ <time unit>` | total | one type ([LTIM.1.3.5]); runtime identity |\n| `String → Int/Float/Bool` | fallible | parse — requires `::T?`; accepted inputs per [LCST.4.5.7] (`Int`), [LCST.4.5.8] (`Float`), [LCST.4.5.5] (`Bool`) |\n| `Bytes ↔ String` | **rejected** | no conversion in either direction; `DS_VALIDATE_BYTES_CONVERSION_RETIRED` ([LSTR.4.6]) |\n| any fact-typed `→ Json` | **rejected** | deferred ([LCST.4.5.10]); the compiler must refuse it with `DS_VALIDATE_RULE_NOT_LOWERED` ([RLOW.1.6]) |\n| scalar `→ Json` | **rejected** | `Json` is fact-only — falls to [LCST.4.5.3] |\n| `Json → scalar` | **rejected** | `Json` is fact-only; read via path projection. A leaf a path reads converts as the value it holds ([LCST.4.5.11]) |\n| opaque `→` any non-opaque | rejected | sealed ([LOPQ.4.3]) — the compiler must reject |\n\n",
+  "text": "[LCST.4.5.2] **Defined conversions.** The compiler must classify each defined\n`(source, target)` pair total or fallible per this table:\n\n| source → target | class | note |\n|---|---|---|\n| `Int → Float` | total | widening |\n| `Float → Int` | total | a value whose truncation toward zero is an `Int` ([LEXP.7.13.1]): that `Int`. **Any other — non-finite (±Inf, or a NaN an expression computed, [LEXP.4.2]), or finite and outside `Int` — → hard runtime trap** like an `Int` `÷0` ([LERR.1.4.10]). No `?`; see [LCST.4.5.4]. |\n| numeric `↔` `Bool` | rejected | no implicit truthiness; use an explicit comparison |\n| unit `→` its storage kind | total | the type its dimension's `storage` names, `Float` or `Int` ([LUNI.8.7.3]). Strip dimension tag; runtime identity ([LUNI.8.5]); static dim → none ([LUNI.8.7.2]) |\n| storage kind `→ <unit>` | total | `Float` to a unit of a `storage Float` dimension, `Int` to one of a `storage Int` dimension. The number is in that unit, and the result is held in the base unit ([LUNI.8.5]); result carries the unit's dimension ([LUNI.8.7.1]). A negative `Int` to a `time` unit gives `0_s` ([LTIM.1.3.1]) |\n| unit `↔` the other numeric kind | rejected | convert the number first (`x::Int::byte`); falls to [LCST.4.5.3] |\n| `Int/Float/Bool → String` | total | `Float` = the canonical `[LDET.3.2.7]` form; see [LCST.4.5.6] |\n| `String → Time/Date/Duration` | **rejected** | no temporal text is read ([LTIM.14]); falls to [LCST.4.5.3] |\n| `Time/Date/Duration → String` | total | the canonical text form; see [LCST.4.5.9] |\n| `Duration → Int` | total | its nanoseconds. `(a - b)::Int - (b - a)::Int` is the signed difference of two instants ([LTIM.1.3.1]) |\n| `Duration ↔ <time unit>` | total | one type ([LTIM.1.3.5]); runtime identity |\n| `String → Int/Float/Bool` | fallible | parse — requires `::T?`; accepted inputs per [LCST.4.5.7] (`Int`), [LCST.4.5.8] (`Float`), [LCST.4.5.5] (`Bool`) |\n| `Bytes ↔ String` | **rejected** | no conversion in either direction; `DS_VALIDATE_BYTES_CONVERSION_RETIRED` ([LSTR.4.6]) |\n| any fact-typed `→ Json` | **rejected** | deferred ([LCST.4.5.10]); the compiler must refuse it with `DS_VALIDATE_RULE_NOT_LOWERED` ([RLOW.1.6]) |\n| scalar `→ Json` | **rejected** | `Json` is fact-only — falls to [LCST.4.5.3] |\n| `Json → scalar` | **rejected** | `Json` is fact-only; read via path projection. A leaf a path reads converts as the value it holds ([LCST.4.5.11]) |\n| opaque `→` any non-opaque | rejected | sealed ([LOPQ.4.3]) — the compiler must reject |\n\n",
   "refs": [
     "LCST.4.5.10",
     "LCST.4.5.11",
@@ -38,6 +38,32 @@
     "DS_VALIDATE_RULE_NOT_LOWERED"
   ],
   "checks": {
+    "alloy": [
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "lcst_4_5_2__cast_converts_what_has_an_int",
+        "tag": "spec",
+        "note": "The `Float -> Int` row, both arms: a value whose truncation is an Int converts, and every other -- finite and outside Int, an infinity, a NaN -- is the trap and no conversion. The value the conversion gives, and that the trap abandons the activation ([LCST.4.5.4]), are not modelled."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "lcst_4_5_2__class",
+        "tag": "spec",
+        "note": "A Float as a conversion to Int sees it: with an Int, or finite and outside Int, an infinity, a NaN. One vocabulary for every construct of the model: a binary64 value of magnitude 2^52 or more is whole, so truncation and each rounding agree on which Floats have an Int."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "lcst_4_5_2__dropped_converts_without_an_int",
+        "tag": "derives",
+        "verdict": "proven",
+        "note": "With the row's trap left out and every other clause holding, the cast converts every class of Float with no Int: no other clause of the model speaks of the cast. A `run`: the lane fails when it finds no instance."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "lcst_4_5_2__without_int",
+        "tag": "spec"
+      }
+    ],
     "idris": [
       {
         "path": "formal/idris/Rete/Eval.idr",

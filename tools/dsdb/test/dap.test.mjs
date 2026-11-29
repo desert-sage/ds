@@ -1081,6 +1081,89 @@ describe("replay: inspection", { skip: NO_DSC }, () => {
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.13.7.2]
+    test("evaluate: a bare fact binding answers as Bindings writes it, the fact and its slots", async () => {
+        const c = await session(REPLAY(), async (cl) => {
+            await cl.request("setFunctionBreakpoints", { breakpoints: [{ name: "high" }] });
+        });
+        const r = await c.request("continue");
+        const frame = (await focused(c, r.stopped)).frames[0].id;
+        const got = await c.request("evaluate", { expression: "r", frameId: frame, context: "watch" });
+        assert.ok(got.ok, got.message);
+        const bound = named(await scope(c, frame, "Bindings"), "r");
+        assert.equal(got.body.result, bound.value, "as variables writes the binding");
+        assert.match(got.body.result, /^Reading #\d+$/);
+        const slots = await kids(c, { name: "r", variablesReference: got.body.variablesReference });
+        assert.equal(named(slots, "sensor").value, '"a"');
+        assert.equal(named(slots, "_id").value, got.body.result.replace(/^Reading /, ""));
+        for (const context of ["hover", "repl"]) {
+            const again = await c.request("evaluate", { expression: "r", frameId: frame, context });
+            assert.equal(again.body?.result, got.body.result, `${context}: ${again.message}`);
+        }
+        // A binding the firing does not have is the compiler's to refuse.
+        const none = await c.request("evaluate", { expression: "zz", frameId: frame, context: "watch" });
+        assert.equal(none.ok, false);
+        assert.match(none.message, /DS_VALIDATE_\w+/);
+        await c.request("disconnect");
+    });
+
+    // @spec [NDBG.13.7.2]
+    test("evaluate: a fact reference read through a schema-typed slot answers as the fact it names", async () => {
+        const text = `use default
+
+schema Motion scope logical:
+    room: String key
+
+schema Trace scope ttl 1_h:
+    target: Motion
+
+rule make_trace:
+    Motion m
+->
+    emit Trace target: m
+
+rule traced:
+    Motion m
+    Trace t where t.target == m
+->
+    log info "traced {m.room}"
+`;
+        const src = join(DIR, "dsdb_refs.ds");
+        writeFileSync(src, text);
+        const ds = await openTarget(await loadBinding());
+        const dsc = await compileFile(ds, src, []);
+        const dscPath = join(DIR, "dsdb_refs.dsc");
+        writeFileSync(dscPath, dsc);
+        const { EngineTimeline } = await import("../lib/core/engine-timeline.js");
+        const live = EngineTimeline.live(ds, dsc);
+        live.assertFact("Motion", { room: "hall" });
+        live.advance(1_000_000_000n);
+        const tracePath = join(DIR, "dsdb_refs.trace");
+        writeFileSync(tracePath, live.bytes());
+        live.close();
+
+        const c = await session({ program: dscPath, trace: tracePath, source: src }, async (cl) => {
+            await cl.request("setFunctionBreakpoints", { breakpoints: [{ name: "traced" }] });
+        });
+        const r = await c.request("continue");
+        assert.equal(r.stopped.reason, "breakpoint");
+        const frame = (await focused(c, r.stopped)).frames[0].id;
+        const target = await c.request("evaluate", { expression: "t.target", frameId: frame, context: "watch" });
+        assert.ok(target.ok, target.message);
+        const bound = await scope(c, frame, "Bindings");
+        assert.equal(target.body.result, named(bound, "m").value, "the Motion the trace names, which the rule joined");
+        const slots = await kids(c, { name: "t.target", variablesReference: target.body.variablesReference });
+        assert.equal(named(slots, "room").value, '"hall"');
+        const t = await c.request("evaluate", { expression: "t", frameId: frame, context: "watch" });
+        assert.equal(t.body?.result, named(bound, "t").value, t.message);
+        // A read through a schema-typed slot is not DS ([LGRA.5.7a.2]): the
+        // compiler refuses it, and evaluate does not answer it.
+        const room = await c.request("evaluate", { expression: "t.target.room", frameId: frame, context: "watch" });
+        assert.equal(room.ok, false);
+        assert.match(room.message, /DS_VALIDATE_\w+/);
+        await c.request("disconnect");
+    });
+
     // @spec [NDBG.13.5.2]
     test("a Json slot has no depth cap: seven levels down, the leaf", async () => {
         const c = await session(LIVE());
@@ -1142,6 +1225,93 @@ describe("replay: injects and timelines", { skip: NO_DSC }, () => {
         assert.deepEqual((await c.request("ds/dropTimeline", { timeline: "%1" })).body.dropped, ["%1"]);
         assert.equal((await c.request("ds/timelines")).body.timelines.length, 1);
         assert.equal((await c.request("ds/switchTimeline", { timeline: "%7" })).ok, false);
+        await c.request("disconnect");
+    });
+
+    // @spec [NDBG.14.13.1]
+    test("an inject at a breakpoint, inside a pump, opens a fork where the pump ends; one refused there moves nothing",
+         async () => {
+        let set;
+        const c = await session(REPLAY(), async (cl) => {
+            set = await cl.request("setBreakpoints", { source: { path: SOURCE }, breakpoints: [{ line: lineOf("rule alert:") }] });
+        });
+        assert.equal(set.body.breakpoints[0].verified, true);
+        // !2 alert fires in the pump Reading a began: a breakpoint stops
+        // before its first action ([NDBG.12.1.1]), and a step back stays in
+        // that pump.
+        const hit = await c.request("continue");
+        assert.equal(hit.stopped.reason, "breakpoint");
+        const back = (await c.request("stepBack")).stopped;
+        /** The focused firing's top frame, by what a client shows of it. */
+        const top = async () => {
+            const f = (await c.request("stackTrace", { threadId: back.threadId })).body.stackFrames[0];
+            return [f.name, f.line];
+        };
+        const at = await top();
+        const bad = await c.request("ds/assertFact", { schema: "Nope", slots: {} });
+        assert.equal(bad.message, "no schema 'Nope'");
+        assert.deepEqual(await top(), at, "a refused inject moves nothing");
+        assert.equal((await c.request("ds/timelines")).body.timelines.length, 1);
+        const r = await c.request("ds/assertFact", { schema: "Reading", slots: { sensor: "c", level: 95.0 } });
+        assert.ok(r.ok, r.message);
+        assert.equal(r.body.timeline, "%1");
+        assert.match(r.body.fact_id, /^#\d+$/);
+        assert.match(r.body.message, /^opened fork %1 at T=0\.000s with Reading #\d+ asserted$/);
+        assert.ok(r.output.some((o) => o.output.startsWith("the position is inside a pump: the change is made where it ends")),
+                  `the move to the pump's end is said (said ${JSON.stringify(r.output.map((o) => o.output))})`);
+        const tls = (await c.request("ds/timelines")).body.timelines;
+        assert.deepEqual(tls.map((t) => [t.timeline, t.current]), [["%0", false], ["%1", true]]);
+        const lineage = (await c.request("ds/getFactLineage", { fact_id: r.body.fact_id })).body;
+        assert.equal(lineage.asserter.kind, "input", "the fork holds the injected fact");
+        await c.request("disconnect");
+    });
+
+    // dsdb types a Json slot's text as JSON text and leaves parsing it to
+    // libds, so this inject passes every check before the fork opens and is
+    // refused by the engine after.
+    const UNPARSED = { schema: "Note", slots: { doc: "{not json" } };
+
+    test("an inject the engine refuses opens no fork: the session stays on %0, and the next fork is %1", async () => {
+        const c = await session(REPLAY());
+        await c.request("ds/stepGranularity", { granularity: "pump" });
+        await c.request("next");
+        const bad = await c.request("ds/assertFact", UNPARSED);
+        assert.equal(bad.ok, false);
+        assert.match(bad.message, /JSON parse failed/);
+        assert.equal(bad.stopped, null, "nothing moved, so nothing stops");
+        assert.deepEqual((await c.request("ds/timelines")).body.timelines, [{ timeline: "%0", current: true }]);
+        const good = await c.request("ds/assertFact", { schema: "Reading", slots: { sensor: "c", level: 95.0 } });
+        assert.ok(good.ok, good.message);
+        assert.match(good.body.message, /^opened fork %1 at /);
+        await c.request("disconnect");
+    });
+
+    test("an inject the engine refuses behind a fork's end rebuilds nothing: the fork keeps its change and its records",
+         async () => {
+        const c = await session(REPLAY());
+        await c.request("ds/stepGranularity", { granularity: "pump" });
+        await c.request("next");
+        const a = await c.request("ds/assertFact", { schema: "Reading", slots: { sensor: "c", level: 95.0 } });
+        assert.equal(a.body.timeline, "%1");
+        const change = (await c.request("ds/timelines")).body.timelines[1].change;
+        assert.ok(change);
+        // Back to the settled point the fork opened at, behind its end.
+        await c.request("stepBack");
+        const bad = await c.request("ds/assertFact", UNPARSED);
+        assert.equal(bad.ok, false);
+        assert.match(bad.message, /JSON parse failed/);
+        const tls = (await c.request("ds/timelines")).body.timelines;
+        assert.deepEqual(tls.map((t) => [t.timeline, t.current]), [["%0", false], ["%1", true]]);
+        assert.equal(tls[1].change, change, "the fork keeps its change");
+        // Forward again over the fork's own step: its records are still there.
+        await c.request("next");
+        const lineage = await c.request("ds/getFactLineage", { fact_id: a.body.fact_id });
+        assert.ok(lineage.ok, `the fork keeps the fact its change asserted: ${lineage.message}`);
+        assert.equal(lineage.body.asserter.kind, "input");
+        // The position is in %1: a change made there goes into %1, not a new fork.
+        const good = await c.request("ds/assertFact", { schema: "Reading", slots: { sensor: "d", level: 96.0 } });
+        assert.ok(good.ok, good.message);
+        assert.match(good.body.message, /^asserted Reading #\d+ into %1$/);
         await c.request("disconnect");
     });
 

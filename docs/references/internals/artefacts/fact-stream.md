@@ -84,19 +84,28 @@ A field inside an atom's body that the reader does not know is skipped. Within o
 
 *(Spec: [RFCS.3.2], [RFCS.3.5], [RFCS.16.1], [RFCS.16.3], [RFCS.16.5], [RFCS.16.6])*
 
-### Container legality and stream class
+### Container legality
 
-Each atom has a container legality, `DSC`, `stream` or `both`, and a stream class, `inject`, `compare` or `structural`.
+Each atom has a container legality, `DSC`, `stream` or `both`.
 
-| Class | On replay |
+A known reader rejects a container carrying an atom its legality does not admit.
+
+*(Spec: [RFCS.17.1], [RFCS.17.3])*
+
+### Replay
+
+Replay loads the recorded rule set into an engine configured as the recording engine was, applies the prelude's cache seeds, and then reads the trace's events once, in `seq` order.
+
+| Event atom | On replay |
 |---|---|
-| inject | a recorded input, delivered to the engine as recorded |
-| compare | an engine output, re-derived and byte-compared with the record; never delivered |
-| structural | framing, schema and seek, with no input role |
+| a host call or a clock sample the engine took | made again, or supplied again, and not checked |
+| anything the engine produced | checked against the engine's own atom, as the engine produces it |
 
-A known reader rejects a container carrying an atom its legality does not admit. A replayer's inject path refuses every atom outside the inject class: a `call` is never a replay input.
+The check compares the atom's kind and its whole body, every field byte for byte but a `timetag`, which is compared as an identity, with no exclusion list. A difference fails the replay at once.
 
-*(Spec: [RFCS.3.4], [RFCS.17.1], [RFCS.17.3], [RFCS.17.5], [RFCS.17.6])*
+Nothing leaves the engine during replay: no call reaches the call callback, and no cache write, delete or expiry reaches the cache persistence callbacks. A status a re-made call returns is an outcome, and does not end the replay.
+
+*(Spec: [LFST.9.2], [LFST.9.3.1], [LFST.9.3.6])*
 
 ### Event kinds and atoms
 
@@ -165,7 +174,7 @@ A `CacheSeed` atom records one host cache seed, in the prelude after the schema 
 | `value_json` | the value as the cache holds it, its canonical JSON text |
 | `deadline_ns` | the entry's deadline in engine-clock nanoseconds, or `0` for no expiry |
 
-There is one atom per seeded key the cache holds when the header is written, in ascending order of the key's UTF-8 bytes; a key seeded twice carries the second seed's entry. A refused seed, an `initial` block's cache items and the cache of a recorder attached after the first event have no atom. A `CacheSeed` carries no `seq`. A replayer applies each before the first event, as a host seed, with no cache event and no write-through; an engine that refuses one, or a `CacheSeed` after an event atom, is `DS_ERR_FS_DIVERGENCE`. Stream class inject, field 6.
+There is one atom per seeded key the cache holds when the header is written, in ascending order of the key's UTF-8 bytes; a key seeded twice carries the second seed's entry. A refused seed, an `initial` block's cache items and the cache of a recorder attached after the first event have no atom. A `CacheSeed` carries no `seq`. [Replay](#replay) applies each before the first event, as a host seed, with no cache event and no write-through; an engine that refuses one, or a `CacheSeed` after an event atom, is `DS_ERR_FS_DIVERGENCE`. Field 6.
 
 *(Spec: [RFCS.26.1], [RFCS.26.2], proto: cache_seed.proto)*
 
@@ -211,7 +220,7 @@ A host input is recorded on arrival, before everything its evaluation produces.
 | assert whose TTL deadline falls outside the `Time` range | nothing; refused with `DS_ERR_TIME_RANGE`, the engine unchanged |
 | host call that is not a well-formed input | nothing |
 
-A bounds refusal of a rule's action is a `BoundsError` in the firing that attempted it: the firing stops at the refused action and the pump continues, returning `DS_ERR_CONTRACT_BREACH`. An input during which the engine halts returns `DS_ERR_ENGINE_HALTED`. A replayer treats both statuses as outcomes and compares the re-derived `BoundsError` or `EngineError` with the recorded one.
+A bounds refusal of a rule's action is a `BoundsError` in the firing that attempted it: the firing stops at the refused action and the pump continues, returning `DS_ERR_CONTRACT_BREACH`. An input during which the engine halts returns `DS_ERR_ENGINE_HALTED`. Replay treats both statuses as outcomes and checks the re-derived `BoundsError` or `EngineError` against the recorded one.
 
 A pump that returns `DS_ERR_NAN_REJECTED`, for a refused call, or `DS_ERR_SERIES_NO_BACKING`, for a read no backing can answer, is an outcome as well. No atom records either status, and a call the recording holds and the replay refuses, or the reverse, is a divergence at that `CallIssued`.
 
@@ -244,7 +253,7 @@ u_i = h_i for 0 ≤ i < 16, i ≠ 6, 8;  u_6 = (h_6 & 0x0F) | 0x80;  u_8 = (h_8 
 
 A `FactEmit` atom records a fact the engine produced by firing an author's rule.
 
-It carries `FactAssert`'s fact-bearing fields and a never-empty `rule_name`. `ttl_ns` carries a per-emit TTL override. It is compare class: re-derived and byte-compared, reference slots and `fact_id`s included, and never delivered. An emit that supersedes a live fact under one identity records the `FactEmit`, then the `FactWithdraw` with cause `SUPERSEDED`. A correlation sweep's withdrawal is recorded where its action runs, ahead of the emit. A fault fact's replacement records the `FactWithdraw` with cause `SUPERSEDED`, then the `FactEmit`. A compiler-owned fact, an `after`-clause timer fact or a capture-corr fact, has no `FactEmit` and no `FactWithdraw`. A truth-maintenance retraction the emit causes is ordered by [Consumption loop](../overview/runtime-architecture.md#consumption-loop).
+It carries `FactAssert`'s fact-bearing fields and a never-empty `rule_name`. `ttl_ns` carries a per-emit TTL override. [Replay](#replay) checks it against the engine's re-derived one, reference slots and `fact_id`s included, and delivers nothing. An emit that supersedes a live fact under one identity records the `FactEmit`, then the `FactWithdraw` with cause `SUPERSEDED`. A correlation sweep's withdrawal is recorded where its action runs, ahead of the emit. A fault fact's replacement records the `FactWithdraw` with cause `SUPERSEDED`, then the `FactEmit`. A compiler-owned fact, an `after`-clause timer fact or a capture-corr fact, has no `FactEmit` and no `FactWithdraw`. A truth-maintenance retraction the emit causes is ordered by [Consumption loop](../overview/runtime-architecture.md#consumption-loop).
 
 *(Spec: [RFCS.6a.1], [RFCS.6a.2], [RFCS.6a.3], [RFCS.6a.4], [RFCS.6a.5], proto: fact_emit.proto)*
 
@@ -260,7 +269,7 @@ A `FactPublish` atom records that a rule's `publish` ran.
 | `seq` | the event's sequence number |
 | `timetag` | the firing's timetag |
 
-It holds no slot value and no fact handle. A `publish` the engine refuses records none. It is compare class: a replayer re-derives it by firing the same rule and compares it with the record, and never delivers it. A replay that matches shows the same rule published the same schema at the same point, and nothing of the values. What crosses a tier is the event's [`FactExternal`](#factexternal), which no atom records.
+It holds no slot value and no fact handle. A `publish` the engine refuses records none. [Replay](#replay) checks it against the one the engine re-derives by firing the same rule, and delivers nothing. A replay that matches shows the same rule published the same schema at the same point, and nothing of the values. What crosses a tier is the event's [`FactExternal`](#factexternal), which no atom records.
 
 *(Spec: [RFCS.27.1], [RFCS.27.2], proto: fact_publish.proto)*
 
@@ -285,7 +294,7 @@ A `FactWithdraw` atom records the engine taking back a fact, with its cause.
 | `AUTHOR_WITHDRAWN` | a rule's `withdraw` |
 | `ACTIVATION_COMPLETED` | an activation-scoped fact whose activation completed |
 
-The engine sets the cause where the withdrawal originates and never records `CAUSE_UNSPECIFIED`. A reader accepts a cause the enum lacks and carries its number. The atom is compare class. Its `fact_id` names a `FactEmit` or `FactAssert` in the file; any other is fatal. A withdrawal is recorded before everything its evaluation produces, each cascaded withdrawal before its own consequences.
+The engine sets the cause where the withdrawal originates and never records `CAUSE_UNSPECIFIED`. A reader accepts a cause the enum lacks and carries its number. Its `fact_id` names a `FactEmit` or `FactAssert` in the file; any other is fatal. A withdrawal is recorded before everything its evaluation produces, each cascaded withdrawal before its own consequences.
 
 *(Spec: [RFCS.7a.1], [RFCS.7a.2], [RFCS.7a.3], [RFCS.7a.4])*
 
@@ -295,7 +304,7 @@ The engine sets the cause where the withdrawal originates and never records `CAU
 
 A `ClockAdvance` atom records a new sample of the engine's two clocks: `clock_ns`, the monotonic clock, and `wall_ns`, the wall clock.
 
-Every `ClockAdvance` carries both and writes `has_wall`, false when the wall clock has no value. The engine emits one for every value a sample observes, of either clock, live or mock, with no coalescing or decimation. A replayer advances the replay engine's monotonic clock to `clock_ns` and sets its wall clock to `wall_ns`, or to no value, before the next atom. A stream's start and end are its first and last atoms' `clock_ns`; events are ordered by `seq`, never by `clock_ns`. Stream class inject, field 3.
+Every `ClockAdvance` carries both and writes `has_wall`, false when the wall clock has no value. The engine emits one for every value a sample observes, of either clock, live or mock, with no coalescing or decimation. [Replay](#replay) supplies the sample again: it advances the engine's monotonic clock to `clock_ns` and sets its wall clock to `wall_ns`, or to no value, before the next atom. A stream's start and end are its first and last atoms' `clock_ns`; events are ordered by `seq`, never by `clock_ns`. Field 3.
 
 *(Spec: [RFCS.6.6], [RFCS.10.1], [RFCS.10.2], [RFCS.10.3], [RFCS.10.5], proto: stream_header.proto)*
 
@@ -303,7 +312,7 @@ Every `ClockAdvance` carries both and writes `has_wall`, false when the wall clo
 
 A `RuleFireAnnotation` atom with `end=false` precedes every atom a rule's firing produces, and one with `end=true` follows them.
 
-Every atom between a matching pair is attributed to that activation. `timetag` (field 6) is the firing activation's creation timetag; with `rule_name` it is the join key `CallIssued` carries byte-identically. A timetag identifies a firing within one stream and is never compared with another engine's. The atom is compare class: a replayer never skips it, and an inspecting reader that does not use it skips it. The emitting mechanism is [Rule-fire events](../engine/agenda-and-actions.md#rule-fire-events).
+Every atom between a matching pair is attributed to that activation. `timetag` (field 6) is the firing activation's creation timetag; with `rule_name` it is the join key `CallIssued` carries byte-identically. A timetag identifies a firing within one stream and is never compared with another engine's. [Replay](#replay) checks it, and an inspecting reader that does not use it skips it. The emitting mechanism is [Rule-fire events](../engine/agenda-and-actions.md#rule-fire-events).
 
 *(Spec: [RFCS.11.2], [RFCS.11.3], [RFCS.11.4], [RFCS.11.6], proto: stream_header.proto)*
 
@@ -318,7 +327,7 @@ A `CallIssued` atom records an outbound call the engine issued, one per `action_
 | `correlation` | the `as` value or the compiler-generated one; never empty |
 | `rule_name`, `timetag` | the firing activation's identity |
 
-`(timetag, rule_name)` joins it to its `RuleFireAnnotation`; `correlation` joins it to its answers, which arrive as `FactAssert`s. It is compare class. Its body is canonical by construction. The event is emitted once the call's arguments evaluate, before the call callback, whatever the callback does or whether one is registered; a call with an argument that fails to evaluate or is refused emits none. `call` is the only verb recorded this way. The emitting mechanism is [Action events](../engine/agenda-and-actions.md#action-events).
+`(timetag, rule_name)` joins it to its `RuleFireAnnotation`; `correlation` joins it to its answers, which arrive as `FactAssert`s. Its body is canonical by construction. The event is emitted once the call's arguments evaluate, before the call callback, whatever the callback does or whether one is registered; a call with an argument that fails to evaluate or is refused emits none. `call` is the only verb recorded this way. The emitting mechanism is [Action events](../engine/agenda-and-actions.md#action-events).
 
 *(Spec: [RFCS.15.1], [RFCS.15.2], [RFCS.15.3], [RFCS.15.4], [RFCS.15.5], [RFCS.15.6], [RFCS.15.7], [IDSP.1.4], [IDSP.6.5], proto: call_issued.proto)*
 
@@ -326,7 +335,7 @@ A `CallIssued` atom records an outbound call the engine issued, one per `action_
 
 A `ComputationError` atom records a trap, before the fault fact it asserts, which is recorded as a `FactEmit`.
 
-Its identity is `rule_name` and `timetag`, the pair `CallIssued` and `RuleFireAnnotation` carry. A trap raised while matching has `timetag` 0, which names no activation, and is told apart by its `rule_name` (`$beta_<id>`), `node_id` and `fact_id`. The slot-context fields name the offending operand when it is a slot read. `recoverable` is carried, not derived from `kind`. Container `stream`, class compare, field 325.
+Its identity is `rule_name` and `timetag`, the pair `CallIssued` and `RuleFireAnnotation` carry. A trap raised while matching has `timetag` 0, which names no activation, and is told apart by its `rule_name` (`$beta_<id>`), `node_id` and `fact_id`. The slot-context fields name the offending operand when it is a slot read. `recoverable` is carried, not derived from `kind`. Container `stream`, field 325.
 
 *(Spec: [RFCS.21.1], proto: engine_error.proto)*
 
@@ -334,7 +343,7 @@ Its identity is `rule_name` and `timetag`, the pair `CallIssued` and `RuleFireAn
 
 A `PumpBoundary` atom marks one pump to quiescence, including a pump that fired nothing.
 
-It is inject class, field 4: a replayer performs a pump on meeting one. Its body carries no fire count.
+[Replay](#replay) performs a pump on meeting one. Field 4. Its body carries no fire count.
 
 *(Spec: [RFCS.22], proto: pump_boundary.proto)*
 
@@ -342,7 +351,7 @@ It is inject class, field 4: a replayer performs a pump on meeting one. Its body
 
 An `ExternalAssert` atom records a host input whose fact holds a fact reference, as a `FactExternal` with each referenced fact inlined.
 
-It records both an external delivery holding a reference, as the host passed it, and a direct host assert with a non-null fact-reference slot. Every other host assert is a `FactAssert`. It is written on arrival and is one step: its `clock_ns` is the input's one clock sample. `fact_ids` lists the facts the delivery asserted, innermost inlined copy first and the received fact last; a copy that resolved to a live fact contributes none. The engine emits one `fact_assert` event per listed fact, each with its own `seq`; the atom carries the first's. A delivery refused whole is not recorded. A replayer asserts the `fact` by the receiving rules and binds `fact_ids` in order; a refusal or a different fact count is `DS_ERR_FS_DIVERGENCE`. Inject class, field 5.
+It records both an external delivery holding a reference, as the host passed it, and a direct host assert with a non-null fact-reference slot. Every other host assert is a `FactAssert`. It is written on arrival and is one step: its `clock_ns` is the input's one clock sample. `fact_ids` lists the facts the delivery asserted, innermost inlined copy first and the received fact last; a copy that resolved to a live fact contributes none. The engine emits one `fact_assert` event per listed fact, each with its own `seq`; the atom carries the first's. A delivery refused whole is not recorded. [Replay](#replay) asserts the `fact` by the receiving rules and binds `fact_ids` in order; a refusal or a different fact count is `DS_ERR_FS_DIVERGENCE`. Field 5.
 
 *(Spec: [RFCS.24.1], [RFCS.24.2], [RFCS.24.3], proto: external_assert.proto, Source: runtime/src/libds/rfcs/codec.c)*
 

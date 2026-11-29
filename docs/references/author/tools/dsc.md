@@ -8,27 +8,32 @@
 ### Command line
 
 ```text
-dsc_invocation = "dsc" , ( subcommand | version | help ) ;
-subcommand     = compile | compile_project | dump_schemas | dump_ast | check ;
-version        = "--version" ;
-help           = "--help" | "-h" ;
+dsc_invocation  = "dsc" , ( subcommand | version | head_help | subcommand_help ) ;
+subcommand      = compile | dump_schemas | dump_ast | check ;
+version         = "--version" ;
+help            = "--help" | "-h" ;
+head_help       = help , unread* ;
+subcommand_help = subcommand_name , help , unread* ;
+unread          = ? any argument ? ;
+subcommand_name = "compile" | "dump-schemas" | "dump-ast" | "check" ;
 ```
 
 `dsc` is the DS compiler, and dispatches on a leading subcommand.
 
-*(Spec: [RCLI.1.1], Source: compiler/dsc_cli.ebnf)*
+An invocation with no arguments is a usage error, and exits `2`.
+
+*(Spec: [RCLI.1.1], [RCLI.1.13], [RCLI.3.1], Source: compiler/dsc_cli.ebnf)*
 
 ### Options
 
 | Option | Value | Taken by |
 |---|---|---|
 | `-o`, `--output` | a path, or `-` | `compile`, `dump-schemas`, `dump-ast` |
-| `-L`, `--search-path` | a directory | `compile`, `compile-project`, `dump-schemas`, `check` |
-| `-d`, `--dialect-file` | a [dialect file](../capabilities/dialect-files.md#dialect-yaml) | `compile`, `compile-project`, `dump-schemas`, `check` |
+| `-L`, `--search-path` | a directory | `compile`, `dump-schemas`, `check` |
+| `-d`, `--dialect-file` | a [dialect file](../capabilities/dialect-files.md#dialect-yaml) | `compile`, `dump-schemas`, `check` |
 | `--filename` | a name | `compile`, `dump-ast`, `check` |
 | `--dsrt` | a path | `compile` |
 | `--diagnostics` | `text` or `json` | `compile`, `dump-ast`, `check` |
-| `--no-header` | none | `compile-project` |
 | `--dump-ast` | none | `check` |
 | `--json` | none | `dump-schemas` |
 
@@ -51,18 +56,6 @@ dsc compile rules.ds -o rules.dsc -L lib
 ```
 
 *(Spec: [RCLI.1.2], [RCLI.1.3], [RCLI.2.1], [LDIA.2.10.8], Source: compiler/dsc_cli.ebnf)*
-
-### compile-project
-
-**`compile_project = "compile-project" , sketch_dir , project_option* ;`**
-
-`compile-project` compiles every `.ds` file under a sketch directory's `rules/`, at any depth, each to a `.dsc` beside it under the same basename.
-
-Each module compiles as `compile` compiles it. Unless `--no-header` is given, each artefact is also written beside it as `<basename>_dsc.h`.
-
-A directory with no `rules/`, or a `rules/` with no `.ds` file, exits `2`. A module that cannot be read or does not compile does not stop the others, and the exit code is `1` if any failed. An internal compiler error ends the invocation with `3`, and the artefacts already written stay.
-
-*(Spec: [RCLI.1.2], [RCLI.1.4], Source: compiler/dsc_cli.ebnf)*
 
 ### dump-schemas
 
@@ -88,14 +81,14 @@ The document's `schemas` lists the schemas the input declares, in declaration or
 |---|---|
 | `dimension` | the dimension or scalar group |
 | `base` | that group's base unit |
-| `storage` | its storage type, `int32`, `int64` or `float64` |
+| `storage` | its storage type, `Float` or `Int` |
 | `declared` | the canonical symbol of the unit the slot names; `null` for a slot typed by its dimension or scalar group |
 | `label` | the declared unit's `label`; `null` when it declares none or the slot names no unit |
 | `conversion` | the conversion the compiler bakes; `null` when `declared` is |
 
 A base or tier-1 unit's `conversion` is `{"kind": "affine", "a": …, "b": …}`, with base = `a` × declared + `b`, each constant written as the `Float`'s canonical text, which parses as an IEEE-754 double to the baked constant bit for bit. A base unit's are `1.0` and `0.0`. A tier-2 unit's is `{"kind": "tier2"}`, with no constants.
 
-*(Spec: [RCLI.1.14], [RCLI.1.5], Source: compiler/dsc_cli.ebnf, compiler/dsc_schemas.schema.json)*
+*(Spec: [RCLI.1.14], [RCLI.1.5], [LUNI.4.1.1], Source: compiler/dsc_cli.ebnf, compiler/dsc_schemas.schema.json)*
 
 ### dump-ast
 
@@ -144,11 +137,13 @@ The version invocation takes no other argument.
 
 ### `--help`
 
-**`dsc --help`**, **`dsc -h`**
+**`head_help = help , unread* ;`**, **`subcommand_help = subcommand_name , help , unread* ;`**
 
-At the head of an invocation, `--help` or `-h` writes the usage to standard output and exits `0`, and the compiler reads no input.
+At the head of an invocation, or directly after a subcommand, `--help` or `-h` writes the usage to standard output and exits `0`, and the compiler reads no input.
 
-The usage's wording is not a contract.
+The compiler reads no argument after it. Whatever follows, an option it does not implement included, changes neither what it writes nor its exit.
+
+The usage's wording is not a contract. The usage lists no option this edition refuses.
 
 *(Spec: [RCLI.1.13], Source: compiler/dsc_cli.ebnf, compiler/mercury/src/dsc.cli.m)*
 

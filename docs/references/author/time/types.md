@@ -37,7 +37,7 @@ Every `Date` names a day of the proleptic Gregorian calendar. The range is `1677
 
 ### Duration
 
-A `Duration` is a magnitude in nanoseconds, stored as `int64`, and is never negative.
+A `Duration` is a magnitude, stored as an `Int` of nanoseconds, the `time` dimension's storage, and is never negative.
 
 Wherever a `Duration` would be formed with a negative number of nanoseconds, the compiler and the runtime form `0_s`: by [arithmetic](arithmetic.md#time-and-duration), by a negative `Int` [cast to a `time` unit](../values/conversions.md#defined-conversions), and for a negative value a host asserts into a `Duration` slot. A signed difference of two instants is an `Int`: `(a - b)::Int - (b - a)::Int`.
 

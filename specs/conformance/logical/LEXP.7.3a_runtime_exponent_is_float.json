@@ -1,0 +1,14 @@
+{
+    "id": "LEXP.7.3a_runtime_exponent_is_float",
+    "category": "logical",
+    "scenario": "[LEXP.7.3a]: `Int ** Int` whose exponent is not known at compile time to be non-negative is a `Float`, and so is `math.pow` over two `Int`s ([LEXP.3.2]). [RLOW.6.1.11] lowers each as `FN_POW(FN_INT_TO_FLOAT(x), y)`, so the power is computed as a `Float`. Over `a = 2`, `b = 64`, both slots `Int`, the `Float` result is 2^64, exactly representable and greater than 0, so rule `big` (`t.a ** t.b`) and rule `pw` (`math.pow(t.a, t.b)`) both fire, `big` first. What it discriminates: a compiler that lowers either as `FN_POW(x, y)` over two `Int`s has the runtimes compute an `Int` power, which wraps 2^64 to 0, so the rule does not fire. PATHS: `dsc.rete`'s `bo_pow` and `math.pow` lowerings, through `rlow_6_1_11_float_power`, emitting `FN_INT_TO_FLOAT` around the base; then each runtime's `pow` `Float` path, libds's `builtin_pow` and `ds.eval`'s `power`.",
+    "rules_ds": "use default\n\nimport math\n\nschema T scope logical:\n    entity_id: String key\n    a: Int mutable\n    b: Int mutable\n\nrule big:\n    T t where (t.a ** t.b) > 0\n->\n    log info \"big\"\n\nrule pw:\n    T t where math.pow(t.a, t.b) > 0\n->\n    log info \"pw\"\n",
+    "expect": {
+        "kind": "rule_fire_order",
+        "steps": [
+            { "op": "assert", "schema": "T", "slots": { "entity_id": "t", "a": 2, "b": 64 } },
+            { "op": "pump" }
+        ],
+        "expected_rule_names": ["big", "pw"]
+    }
+}

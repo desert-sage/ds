@@ -4202,15 +4202,15 @@ head_schema_name(RF, atr_bare(Head), Name) :-
         Name = Head ^ id_name
     ).
 head_schema_name(RF, atr_qualified(Lib, Head), Name) :-
-    Key = string.join_list(".", list.map((func(I) = I ^ id_name), Lib))
-        ++ ";" ++ Head ^ id_name,
-    ( if map.search(RF ^ rf_qualified_schemas, Key, Declared) then
+    ( if
+        map.search(RF ^ rf_qualified_schemas, member_key(Lib, Head), Declared)
+    then
         Name = Declared ^ as_own
     else
         Name = Head ^ id_name
     ).
 
-    % The artefact schema an `emit` / `publish` / `record_event` names.
+    % The artefact schema an `emit` or `publish` names.
     %
     %@helper
 :- pred action_schema(ctx::in, intern_table::in, list(schema)::in,
@@ -5226,9 +5226,7 @@ rlow_6_1_1_expr_inner(Ctx, Expr, Result, !IT) :-
         then
             % A library member ([LGRA.22.9]): a constant folds in its own file
             % ([LIMP.1.5]).
-            LibKey = string.join_list(".",
-                list.map((func(I) = I ^ id_name), LibPath))
-                ++ ";" ++ LibMember ^ id_name,
+            LibKey = member_key(LibPath, LibMember),
             ( if
                 map.search(Ctx ^ cx_rf ^ rf_qualified_consts, LibKey, LibConst),
                 LibConst ^ acn_form = acf_value(_, _)
@@ -5236,7 +5234,8 @@ rlow_6_1_1_expr_inner(Ctx, Expr, Result, !IT) :-
                 lgra_13_3_const(limp_1_5_const_ctx(Ctx, LibConst), LibConst,
                     Result, !IT)
             else
-                Result = skipped("`" ++ string.replace_all(LibKey, ";", ".")
+                Result = skipped("`" ++ LibKey ^ qm_binding ++ "."
+                    ++ LibKey ^ qm_name
                     ++ "` is a library member that is not a constant, and is "
                     ++ "not lowered")
             )
@@ -5375,6 +5374,12 @@ rlow_6_1_1_expr_inner(Ctx, Expr, Result, !IT) :-
                     Result = done(e_call(DateFn, [LE, RE]))
                 else if rlow_6_1_6_checked(Ctx, Op, L, R, LE, RE, Checked) then
                     Result = done(Checked)
+                else if
+                    Op = bo_pow,
+                    rlow_6_1_11_float_power(Ctx, Expr, L, R)
+                then
+                    Result = done(e_call(fn_pow,
+                        [e_call(fn_int_to_float, [LE]), RE]))
                 else if rlow_6_1_6_saturating(Ctx, Op, L, R, IntOp, Shape) then
                     Combined = e_binop(IntOp, LE, RE),
                     (
@@ -5527,6 +5532,14 @@ rlow_6_1_1_expr_inner(Ctx, Expr, Result, !IT) :-
                     JsonFn = ( if Fn ^ id_name = "len" then fn_json_len
                         else fn_json_has ),
                     Result = done(e_call(JsonFn, PathArgs))
+                else if
+                    Fn ^ id_name = "math.pow",
+                    Args = [PowL, PowR],
+                    ArgEs = [PowLE, PowRE],
+                    rlow_6_1_11_float_power(Ctx, Expr, PowL, PowR)
+                then
+                    Result = done(e_call(fn_pow,
+                        [e_call(fn_int_to_float, [PowLE]), PowRE]))
                 else if scalar_fn(Fn ^ id_name, list.length(Args), Op) then
                     Result = done(e_call(Op, ltim_14_1_operands(Op, ArgEs)))
                 else
@@ -5814,7 +5827,7 @@ rlow_6_1_10_int(P, R, Q, Time, X) = E :-
     % A tier-2 unit on integer storage: its `to_base` over `x` as `Float`, then
     % [LUNI.7.2]'s cast, `FN_ROUND`, ties to even; on the `time` dimension a
     % negative result is `0`. A `null` operand yields `null`, as a tier-2 body
-    % on `float64` storage does.
+    % on `Float` storage does.
     %
     %@spec [RLOW.6.1.10]
     %@spec [LUNI.7.2]
@@ -6173,6 +6186,27 @@ rlow_6_1_6_saturate(Ctx, Expr, X) = Saturated :-
         Saturated = e_if(e_is_test(X, is_null, no), X, Max)
     ).
 
+    % Whether a power of two `Int` operands, `x ** y` or `math.pow(x, y)`, is
+    % typed `Float` ([LEXP.7.3a]): then its base is converted first, so the power
+    % is computed as a `Float` ([RLOW.6.1.11]). The answer is the whole
+    % expression's type as `dsc.typecheck` gives it, the one test
+    % (`lexp_7_3a_pow_leaf`) its typing and this lowering both read. With no
+    % typing environment, or a type unknown, the power lowers as written.
+    %
+    %@spec [RLOW.6.1.11]
+:- pred rlow_6_1_11_float_power(ctx::in, lgra_9_3_1_expr::in,
+                                lgra_9_3_1_expr::in, lgra_9_3_1_expr::in)
+    is semidet.
+
+rlow_6_1_11_float_power(Ctx, Power, Base, Exponent) :-
+    Ctx ^ cx_env = yes(Env),
+    type_of_expr(Env, Base) = ty_known(BaseType),
+    BaseType ^ dt_leaf = lk_int,
+    type_of_expr(Env, Exponent) = ty_known(ExponentType),
+    ExponentType ^ dt_leaf = lk_int,
+    type_of_expr(Env, Power) = ty_known(PowerType),
+    PowerType ^ dt_leaf = lk_float.
+
 :- func binary(lgra_9_3_1_binary_op, expr, expr) = lowered(expr).
 
 binary(bo_or, L, R) = done(e_binop(op_or, L, R)).
@@ -6212,7 +6246,7 @@ scalar_call(Name, Args) :-
     %
     % `round`, `math.floor`, `math.ceil`, `math.trunc` and `math.sign` over a
     % dimensioned value, in the unit its static type names ([LUNI.8.9]). A
-    % `float64` dimension converts out of the base unit, applies the builtin,
+    % `Float` dimension converts out of the base unit, applies the builtin,
     % and, but for `math.sign`, widens the `Int` and converts back. Integer
     % storage rounds the exact `(Q·x - R) / P` and goes back as `n::<unit>`
     % does, and its sign is that of `Q·x - R`, negated for a negative `P`
@@ -6344,9 +6378,9 @@ rlow_6_1_9_whole(Ctx, Fn, Op, Unit, X, Result, !IT) :-
                 ( Asn = asn_affine(_, _)
                 ; Asn = asn_tier2(_)
                 ),
-                % `rlow_6_1_10_assertion_of` gives these on `float64` storage
+                % `rlow_6_1_10_assertion_of` gives these on `Float` storage
                 % alone.
-                unexpected($pred, "a float64 assertion on integer storage")
+                unexpected($pred, "a Float assertion on integer storage")
             )
         else
             Result = skipped(rlow_6_1_9_no_conversion(UnitRef))
@@ -6739,16 +6773,21 @@ ltim_6_6_fn("day_of_week", fn_day_of_week).
     % the caller's scope; the body with the parameter bound to it and nothing else
     % in scope, as written and not folded ([LUNI.4.5]). Only base units on both
     % ends are lowered: a value is held in its dimension's base unit
-    % ([LUNI.4.3]).
+    % ([LUNI.4.3]). A return unit on a dimension that stores an integer takes
+    % the body's `Float` through `round`'s cast ([LUNI.7.2]), and on `time` its
+    % floor at zero too.
     %
     %@spec [LGRA.9.8.11]
     %@spec [LUNI.4.5]
+    %@spec [LUNI.7.2]
 :- pred lgra_9_8_11_formula_call(ctx::in, ast_formula_line::in,
                                  lgra_9_3_1_expr::in, lowered(expr)::out,
                                  intern_table::in, intern_table::out) is det.
 
 lgra_9_8_11_formula_call(Ctx, Line, Arg, Result, !IT) :-
-    RF = Ctx ^ cx_rf,
+    % The line's types and its body's unit suffixes are read in the file
+    % declaring it ([LIMP.1.5]); the argument in the caller's.
+    RF = limp_1_5_formula_scope(Ctx ^ cx_rf, Line),
     Param = Line ^ afl_param_type ^ id_name,
     Return = Line ^ afl_return ^ id_name,
     ( if
@@ -6758,8 +6797,9 @@ lgra_9_8_11_formula_call(Ctx, Line, Arg, Result, !IT) :-
         rlow_6_1_1_expr(Ctx, Arg, ArgRes, !IT),
         (
             ArgRes = done(ArgE),
-            BodyCtx = ((Ctx ^ cx_pats := []) ^ cx_env := no)
-                ^ cx_lets := [let_lowered(Line ^ afl_param ^ id_name, ArgE)],
+            BodyCtx = (((Ctx ^ cx_pats := []) ^ cx_env := no)
+                ^ cx_lets := [let_lowered(Line ^ afl_param ^ id_name, ArgE)])
+                ^ cx_rf := RF,
             rlow_6_1_1_expr(BodyCtx, Line ^ afl_body, BodyRes, !IT),
             ( if
                 BodyRes = done(BodyE),
@@ -6771,6 +6811,17 @@ lgra_9_8_11_formula_call(Ctx, Line, Arg, Result, !IT) :-
                 Result = done(rlow_6_1_6_saturate(Ctx,
                     formula_call_of(Line, Arg),
                     e_call(fn_round, [BodyE])))
+            else if
+                BodyRes = done(BodyE),
+                map.search(RF ^ rf_types, Return, te_unit(uk_symbol(Dim), _)),
+                whole_number_dimension(RF, Dim)
+            then
+                % Any other dimension that stores an integer: the `Float` the
+                % body computes is cast at the end as into integer storage
+                % anywhere, `round`'s cast, ties to even, raising as
+                % [LEXP.3.2.1] states ([LUNI.7.2]). No floor at zero: only
+                % `time` has one.
+                Result = done(e_call(fn_round, [BodyE]))
             else
                 Result = BodyRes
             )
@@ -7252,6 +7303,9 @@ piece_segment(p_text(Text)) = seg_text(Text).
 piece_segment(p_site(Body)) = seg_site(Body).
 piece_segment(p_empty) = seg_text(['{', '}']).
 piece_segment(p_unclosed(Text)) = seg_text(Text).
+piece_segment(p_stray(_)) =
+    unexpected($pred, "a stray brace, which validate refuses in every string "
+        ++ "position ([LGRA.2.9.6.7])").
 
     %@helper
 :- pred text_has_site(list(char)::in) is semidet.
@@ -7831,9 +7885,6 @@ rlow_7_1_1_action(Ctx, Schemas, Action, Result, !IT) :-
     ;
         Head = aah_call(Service),
         rlow_7_3_1_call(Ctx, Action, Service, Kwargs, Result, !IT)
-    ;
-        Head = aah_record_event(_),
-        Result = skipped("`record_event` is retired ([LGRA.10.1.5])")
     ;
         Head = aah_cache,
         ( if
@@ -8457,15 +8508,16 @@ luni_4_5_implicit_formula(RF, From, To, Line, Inverting) :-
                 then yes else no ),
             list.find_first_match(
                 ( pred(L0::in) is semidet :-
-                    unit_dimension_of(RF, L0 ^ afl_param_type ^ id_name, From),
-                    unit_dimension_of(RF, L0 ^ afl_return ^ id_name, To)
+                    Scope = limp_1_5_formula_scope(RF, L0),
+                    unit_dimension_of(Scope, L0 ^ afl_param_type ^ id_name, From),
+                    unit_dimension_of(Scope, L0 ^ afl_return ^ id_name, To)
                 ), Lines, L)
         ), RF ^ rf_units),
     list.remove_dups(list.map(( func({N, _, _}) = N ), Candidates)) = [_],
     Candidates = [{_, Line, Inverting} | _].
 
     % A base-unit value in the kwarg's unit: the tier-1 body's inverse, `(base -
-    % Offset) / Slope`, or a tier-2 unit's `from_base`, for a `float64` dimension;
+    % Offset) / Slope`, or a tier-2 unit's `from_base`, for a `Float` dimension;
     % `FN_INT_DIV_EXACT(FN_INT_MUL_ADD_CHECKED(base, Q, -R), P)` for a tier-1 unit
     % on integer storage, and
     % a tier-2 unit's `from_base` over the base value as `Float`, then
@@ -8798,8 +8850,10 @@ rlow_8_3_1_companion(Ctx, K, P, Components, Result, !IT) :-
                     Result = done(Read)
                 )
             else
-                Result = skipped("the series window is neither a duration "
-                    ++ "literal nor a `time` const")
+                % `dsc.validate.lgra_13_5_line` refuses a window that is no
+                % `time_expr` ([LGRA.13.5]).
+                unexpected($pred, "a series window that is no `time_expr` "
+                    ++ "reached the lowering")
             )
         ;
             IdRes = skipped(Why2),
@@ -9050,7 +9104,8 @@ duration_ns_of(E) = Ns :-
     ).
 
     % `by: <slot>`, `by: none` as the empty name, else a `logical` schema's one `key`
-    % slot, else a slot named `entity_id`.
+    % slot ([LSER.7.6.1]). `dsc.series.lser_7_6_1_identity` refuses every other
+    % omitted `by:`, so the final arm is reached by `by: none` alone.
     %
     %@helper
 :- func identity_slot(resolved_file, string, ast_series) = string.
@@ -9073,12 +9128,6 @@ identity_slot(RF, SchemaName, Series) = IdSlot :-
         list.filter(is_key_field, Schema ^ as_fields) = [KeyField]
     then
         IdSlot = KeyField ^ af_name ^ id_name
-    else if
-        map.search(RF ^ rf_types, SchemaName, te_schema(Schema2)),
-        list.find_first_match((pred(F::in) is semidet :-
-            F ^ af_name ^ id_name = "entity_id"), Schema2 ^ as_fields, _)
-    then
-        IdSlot = "entity_id"
     else
         IdSlot = ""
     ).
@@ -9494,17 +9543,17 @@ declared_target(RF, Series, SchemaName) :-
 
 line_backings(RF, Read, WantsCount, Line) = Pairs :-
     Kind = time_kind(Line ^ asl_time),
-    % 0 is an unwindowed backing. A line whose window is no `time_expr` gets
-    % its backing at 0 when a rule reads `count`, and a rule that reads the
-    % line itself is left unlowered (`rlow_8_3_1_companion`). No clause gives
-    % such a window a code, so it is not refused.
+    % 0 is an unwindowed backing: `all_time` and `sample`. A `sliding` or
+    % `tumbling` window that is no positive duration is refused by
+    % `dsc.validate.lgra_13_5_line` ([LGRA.13.5]), so none reaches here.
     ( if
         line_window_ns(RF, Line ^ asl_time, Ns),
-        Ns > 0i64
+        Ns >= 0i64
     then
         Window = uint64.cast_from_int64(Ns)
     else
-        Window = 0u64
+        unexpected($pred, "a series window validate refuses reached the "
+            ++ "lowering")
     ),
     Pairs = list.filter_map(
         (func(AggId) = Pair is semidet :-
@@ -9601,8 +9650,11 @@ lser_18_1_backing(Agg, Kind) = Backing :-
         Backing = bk_welford
     ).
 
-    % The block's `capacity: N`, or 0 when none is declared. One above a `uint32`
-    % reads as none.
+    % The block's `capacity: N`, or 0 when none is declared.
+    % `dsc.series.lser_13_14_capacity` refuses an `N` outside
+    % [1, 4294967295], so the range test here only keeps the function total.
+    % The conversion goes through `uint64`, never `int`, which is 32 bits on
+    % wasm32.
     %
     %@spec [LSER.13.14]
 :- func lser_13_14_capacity(list(ast_block_kwarg)) = uint32.
@@ -9615,7 +9667,7 @@ lser_13_14_capacity(Opts) = Cap :-
         N >= 1i64,
         N =< 4294967295i64
     then
-        Cap = uint32.det_from_int(int64.cast_to_int(N))
+        Cap = uint32.cast_from_uint64(uint64.cast_from_int64(N))
     else
         Cap = 0u32
     ).
@@ -9634,19 +9686,31 @@ persist_ns(Opts) = Ns :-
         Ns = 0u64
     ).
 
-    % The first `sample <n>` line's `n`.
+    % The block's `sample <n>`. `dsc.validate` refuses a second size
+    % ([LGRA.13.5]) and an `n` outside [1, 4294967295] ([LSMP.5.1]), so the
+    % first line's is every line's, and the range test here only keeps the
+    % function total. The conversion goes through `uint64`, never `int`, which
+    % is 32 bits on wasm32.
     %
     %@spec [LSMP.5.1]
 :- func lsmp_5_1_sample_bound(list(ast_series_line)) = uint32.
 
 lsmp_5_1_sample_bound([]) = 0u32.
 lsmp_5_1_sample_bound([L | Ls]) =
-    ( if L ^ asl_time = atm_sample(ex_int(N, _), _), N > 0i64 then
-        uint32.det_from_int(int64.cast_to_int(N))
+    ( if
+        L ^ asl_time = atm_sample(ex_int(N, _), _),
+        N > 0i64,
+        N =< 4294967295i64
+    then
+        uint32.cast_from_uint64(uint64.cast_from_int64(N))
     else
         lsmp_5_1_sample_bound(Ls)
     ).
 
+    % A `Json`, `Bytes` or fact-reference slot, and an opaque over `Bytes`,
+    % takes no aggregation ([LSER.17.4], [LSER.17.5]), so `dsc.series` refuses
+    % every series on one and `el_unspecified` has no series to reach.
+    %
     %@helper
 :- func element_of(slot_kind) = element_type.
 
@@ -9737,16 +9801,15 @@ backend(Needed, Schema, Slot, IdSlot, Element0, Window, Persist, Max0, Capacity,
     else
         Element = el_unspecified
     ),
-    % A declared `capacity` rides as `max_samples` on every backing that retains
-    % samples. SeriesBackendReservoir keeps its `sample <n>`.
+    % SeriesBackendReservoir carries its `sample <n>` ([LSMP.5.1]). Every other
+    % backing that retains samples carries the block's `capacity`, 0 when none is
+    % declared ([RDSC.5a.5.4]): a `sample` line's `n` bounds no other backing.
     ( if Backing = bk_welford then
         Max = 0u32
     else if Backing = bk_reservoir then
         Max = Max0
-    else if Capacity \= 0u32 then
-        Max = Capacity
     else
-        Max = Max0
+        Max = Capacity
     ),
     ( if Backing = bk_numeric_integral then
         Time = Time0, Gap = Gap0

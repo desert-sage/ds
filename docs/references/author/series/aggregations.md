@@ -32,7 +32,7 @@ An aggregation whose type does not match the slot's is refused with `DS_VALIDATE
 | `rate` | `Float`, `Int`, `Duration` | `Float?` |
 | `direction` | `Float`, `Int`, `Duration` | `Int?` |
 
-A `Duration` slot is a slot of the `time` dimension ([`Duration`](../time/types.md#duration)). A `Duration?` read computes the `Float` and rounds it as a `Duration` scaled by a `Float` does ([Time and Duration](../time/arithmetic.md#time-and-duration)). The sampled types are `Float`, `Int`, `Bool`, `String`, `Time`, `Date` and `Duration`, a unit-typed slot, and an opaque type over any of them. `Returns` is the static type of both call forms. Type and time model are two axes, both to be met, and the compiler reports the first that fails. [Signal aggregations](signal.md#signal-applicability) have their own table.
+A `Duration` slot is a slot of the `time` dimension ([`Duration`](../time/types.md#duration)). A `Duration?` read computes the `Float` and rounds it as a `Duration` scaled by a `Float` does ([Time and Duration](../time/arithmetic.md#time-and-duration)). The sampled types are `Float`, `Int`, `Bool`, `String`, `Time`, `Date` and `Duration`, and a unit-typed slot. Every aggregation on a `Json` slot, a `Bytes` slot, a fact-reference slot or a slot of an opaque type is refused with `DS_VALIDATE_SERIES_AGG_TYPE_MISMATCH`. `Returns` is the static type of both call forms. Type and time model are two axes, both to be met, and the compiler reports the first that fails. [Signal aggregations](signal.md#signal-applicability) have their own table.
 
 ```ds declaration error=DS_VALIDATE_SERIES_AGG_TYPE_MISMATCH
 series Reading.label:

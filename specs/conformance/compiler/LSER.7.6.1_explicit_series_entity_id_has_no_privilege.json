@@ -1,0 +1,11 @@
+{
+    "id": "LSER.7.6.1_explicit_series_entity_id_has_no_privilege",
+    "category": "compiler",
+    "scenario": "[LSER.7.6.1]: identity is declared, never inferred from a slot's name, and `entity_id` is an ordinary slot name with no series-grouping privilege. A `mean sliding 10_min` over a `scope explicit` schema that declares a slot named `entity_id`, with no `by:`, is refused with `DS_VALIDATE_SERIES_NO_IDENTITY_SLOT`, exactly as `LSER.7.6.1_explicit_series_omitting_by_refused` is without the slot. PATH PINNED: `dsc.series.lser_7_6_1_identity`'s `al_explicit` arm, with `dsc.rete.identity_slot` holding no `entity_id` arm. A compiler that groups by a slot named `entity_id` compiles this.",
+    "rules_ds": "use default\n\nschema Job scope explicit:\n    entity_id: String\n    load: Float\n\nseries Job.load:\n    mean sliding 10_min\n\nrule r:\n    Job j where j.mean > 5.0\n->\n    log info \"high mean\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_SERIES_NO_IDENTITY_SLOT",
+        "expected_line": 7
+    }
+}

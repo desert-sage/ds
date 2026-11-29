@@ -67,8 +67,9 @@ rule send:
 def test_a_kwarg_with_no_value_prevents_the_call():
     """A kwarg with no value prevents the call ([LNUL.11.1]).
 
-    "A bad kwarg prevents the call": a JSON-`null` leaf has no value, so
-    nothing is called -- not a call carrying `null`.
+    The clause's `call` row: "the call is not made, and the firing's other
+    actions run". A JSON-`null` leaf has no value, so nothing is called --
+    not a call carrying `null`.
     """
     eng = pyds.from_source(_NULL_CALL)
     calls = []

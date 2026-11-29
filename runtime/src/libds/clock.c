@@ -4,6 +4,24 @@
  * clock.c — engine clock source and public clock APIs. The only file in libds
  * that reads host time ([IARC.3.11]).
  */
+
+/* [IARC.3.11.1]: this is the one translation unit that reads the host's
+   clocks, so it is the one whose time_t matters. On 32-bit glibc time_t is 32
+   bits unless _TIME_BITS is 64, and CLOCK_REALTIME's seconds then wrap in 2038.
+   Both macros must come before the first system header, and glibc takes
+   _TIME_BITS=64 only with _FILE_OFFSET_BITS=64. Where time_t is already 64 bits
+   they change nothing. No time_t leaves this file: every reading it hands on is
+   int64_t or uint64_t nanoseconds, so no other unit, and no integrator, has to
+   agree with it. */
+#ifndef DS_MICRO
+#  ifndef _TIME_BITS
+#    define _TIME_BITS 64
+#  endif
+#  ifndef _FILE_OFFSET_BITS
+#    define _FILE_OFFSET_BITS 64
+#  endif
+#endif
+
 #include "libds.h"
 
 #include "clock.h"
@@ -29,6 +47,11 @@ static bool read_wall_ns(int64_t *out_utc_ns)
 }
 #else
 #include <time.h>
+
+/* The build stops where time_t is not 64 bits: a C library that ignored the
+   macros above would leave the wall clock to wrap in 2038. C99 has no
+   _Static_assert, so an array of negative size refuses the build. */
+typedef char ds_clock_time_t_must_be_64_bits[sizeof(time_t) == 8 ? 1 : -1];
 
 static uint64_t read_monotonic_ns(void)
 {

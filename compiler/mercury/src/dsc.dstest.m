@@ -146,6 +146,17 @@
 :- pred lexp_8_8_int_constant(resolved_file::in, lgra_9_3_1_expr::in,
                               int64::out) is semidet.
 
+    % Whether a power's exponent keeps `Int ** Int` an `Int` ([LEXP.7.3a]): it is
+    % known at compile time to be non-negative, a literal or a `const` that folds
+    % to one. Any other `Int` exponent makes the power a `Float`. The one test
+    % the typing (`dsc.typecheck.lexp_7_3a_pow_leaf`), the lowering
+    % (`dsc.rete.rlow_6_1_11_float_power`, through the typing) and this folder
+    % read.
+    %
+    %@spec [LEXP.7.3a]
+:- pred lexp_7_3a_int_exponent(resolved_file::in, lgra_9_3_1_expr::in)
+    is semidet.
+
     % The nanoseconds of the `Duration` an expression folds to.
     %
     %@spec [LEXP.8.8]
@@ -287,6 +298,7 @@
 :- import_module ds.schema.
 :- import_module dsc.builtins.
 :- import_module dsc.exact.
+:- import_module dsc.parse_codes.
 :- import_module dsc.quantity.
 :- import_module dsc.strlit.
 :- import_module dsc.types.
@@ -755,9 +767,48 @@ ltsl_3_3_block(RF, Block, !Order, !Facts, !Errors) :-
 ltsl_4_1_fact(RF, Initial, When, F, !Order, !Facts, !Errors) :-
     rlow_17_3_schema_slots(RF, F ^ tfa_schema, F ^ tfa_args, Schema, Slots,
         !Errors),
+    ltsl_4_1_missing_slots(RF, [], F, !Errors),
     !:Facts = [test_fact_ir(Initial, When, Schema, Slots, !.Order)
         | !.Facts],
     !:Order = !.Order + 1u32.
+
+    % A constructed fact gives every author-supplied slot: each that is not
+    % nullable, but `ts`, which the test clock fills ([LFAC.9.3]), and the
+    % names in `Exempt`, a reply's `corr` ([LTSL.7.2]). A schema that does not
+    % resolve is refused elsewhere and not judged here.
+    %
+    %@spec [LTSL.4.1]
+:- pred ltsl_4_1_missing_slots(resolved_file::in, list(string)::in,
+                               ast_test_fact::in,
+                               list(diagnostic)::in, list(diagnostic)::out)
+    is det.
+
+ltsl_4_1_missing_slots(RF, Exempt, F, !Errors) :-
+    ( if lgra_22_4_schema_of(RF, F ^ tfa_schema, S) then
+        Given = list.filter_map(
+            ( func(A) = N ^ id_name is semidet :- A = aaa_kwarg(N, _, _) ),
+            F ^ tfa_args),
+        Missing = list.filter(
+            ( pred(Fd::in) is semidet :-
+                Fd ^ af_nullable = non_null,
+                Name = Fd ^ af_name ^ id_name,
+                Name \= "ts",
+                not list.member(Name, Exempt),
+                not list.member(Name, Given)
+            ), S ^ as_fields),
+        list.foldl(
+            ( pred(Fd::in, E0::in, E::out) is det :-
+                E = [with_hint(error_at(dv_missing_slot, F ^ tfa_pos,
+                    "a test's `" ++ type_ref_text(F ^ tfa_schema)
+                        ++ "` fact gives no value for `"
+                        ++ Fd ^ af_name ^ id_name
+                        ++ "`, which is not nullable ([LTSL.4.1])"),
+                    "write `" ++ Fd ^ af_name ^ id_name ++ ": <literal>`")
+                    | E0]
+            ), Missing, !Errors)
+    else
+        true
+    ).
 
     % In codepoints of the decoded text. A literal with a site or a bad escape is
     % not checked.
@@ -1117,7 +1168,11 @@ ltsl_4_1_fold(RF, E, F, !Memo) :-
     else if E = ex_binary(Op, L, R, _) then
         ltsl_4_1_fold(RF, L, FL, !Memo),
         ltsl_4_1_fold(RF, R, FR, !Memo),
-        fold_binary(Op, FL, FR, F)
+        ( if Op = bo_pow then
+            rlow_6_1_11_fold_power(RF, R, FL, FR, F)
+        else
+            fold_binary(Op, FL, FR, F)
+        )
     else if E = ex_compare(First, Steps, _) then
         ltsl_4_1_fold(RF, First, F0, !Memo),
         fold_chain(RF, F0, Steps, yes, B, !Memo),
@@ -1146,9 +1201,43 @@ ltsl_4_1_fold(RF, E, F, !Memo) :-
             fold_unit_of(RF, 64, Arg, Dimension, Unit),
             Folded = [F0],
             rlow_6_1_9_folded(RF, Fn ^ id_name, Dimension, Unit, F0, F, !Memo)
+        else if
+            % [LEXP.3.2]: `math.pow(x, y)` is `x ** y`, folded as it is.
+            Fn ^ id_name = "math.pow",
+            Args = [_, PowExponent],
+            Folded = [PowBase, PowPower]
+        then
+            rlow_6_1_11_fold_power(RF, PowExponent, PowBase, PowPower, F)
         else
             fold_builtin(Fn ^ id_name, Folded, F)
         )
+    ).
+
+lexp_7_3a_int_exponent(RF, Exponent) :-
+    ltsl_4_1_constant(RF, Exponent, _),
+    lexp_8_8_int_constant(RF, Exponent, N),
+    N >= 0i64.
+
+    % A power folded to the value its lowering computes ([LDET.3.3a.8]). Two `Int`
+    % operands whose exponent makes the power a `Float` ([LEXP.7.3a]) fold as
+    % `FN_POW(FN_INT_TO_FLOAT(x), y)` computes ([RLOW.6.1.11]): the base
+    % converted, then the correctly rounded power. Any other pair folds as `**`
+    % does.
+    %
+    %@spec [RLOW.6.1.11]
+:- pred rlow_6_1_11_fold_power(resolved_file::in, lgra_9_3_1_expr::in,
+                               folded::in, folded::in, folded::out) is semidet.
+
+rlow_6_1_11_fold_power(RF, Exponent, Base, Power, F) :-
+    ( if
+        Base = f_int(A),
+        Power = f_int(B),
+        not lexp_7_3a_int_exponent(RF, Exponent)
+    then
+        float_pow(int_to_float(A), int_to_float(B), X),
+        F = f_float(X)
+    else
+        fold_binary(bo_pow, Base, Power, F)
     ).
 
     %@helper
@@ -1218,9 +1307,7 @@ const_read(RF, E, Scope, Const) :-
         Scope = const_scope(RF, Const)
     else
         lgra_22_9_library_member(RF, E, Path, Member),
-        LibKey = string.join_list(".",
-            list.map((func(I) = I ^ id_name), Path)) ++ ";" ++ Member ^ id_name,
-        map.search(RF ^ rf_qualified_consts, LibKey, Const),
+        map.search(RF ^ rf_qualified_consts, member_key(Path, Member), Const),
         Scope = const_scope(RF, Const)
     ).
 
@@ -1428,7 +1515,7 @@ rlow_6_1_10_folded(_, asn_duration(Factor), f_int(N), F, !Memo) :-
 
     % `round`, `math.floor`, `math.ceil`, `math.trunc` and `math.sign` of a
     % quantity, the value `dsc.rete.rlow_6_1_9_in_unit` lowers it to: out of the
-    % base unit and back, each operation rounded once, for a `float64`
+    % base unit and back, each operation rounded once, for a `Float`
     % dimension; on integer storage, the rounding of the exact `(Q·x - R) / P`
     % taken back as `n::<unit>` is for a tier-1 unit, and a tier-2 unit out
     % through its `from_base` as a `Float`. A unit with no conversion to bake,
@@ -1479,7 +1566,7 @@ rlow_6_1_9_folded(RF, Fn, Dimension, Unit, F0, F, !Memo) :-
             )
         )
         % No arm for `asn_affine` or `asn_tier2`: `rlow_6_1_10_assertion_of`
-        % gives them on `float64` storage alone, so on integer storage the
+        % gives them on `Float` storage alone, so on integer storage the
         % fold fails there.
     else
         F0 = f_float(X),
@@ -2925,6 +3012,7 @@ service_key(asr_bare(Path)) = dotted(Path).
 ltsl_7_3_reply(RF, F, !Replies, !Errors) :-
     list.foldl2(reply_slot(RF, type_ref_text(F ^ tfa_schema)), F ^ tfa_args,
         [], RevSlots, !Errors),
+    ltsl_4_1_missing_slots(RF, ["corr"], F, !Errors),
     ( if lgra_22_4_schema_of(RF, F ^ tfa_schema, Resolved) then
         Schema = Resolved ^ as_own
     else
@@ -3072,7 +3160,7 @@ ltsl_8_2_assertion(RF, RuleNames, TestName, A, !Oracles, !Errors) :-
         Head = thd_wm_count(S, CountE),
         rlow_17_3_schema_slots(RF, S, [], Name, _, !Errors),
         ( if CountE = ex_int(C, _), C >= 0i64, C =< 4294967295i64 then
-            Count = uint32.cast_from_int(int64.cast_to_int(C))
+            Count = uint32.cast_from_uint64(uint64.cast_from_int64(C))
         else
             Count = 0u32,
             !:Errors = [error_at(dv_test_non_literal, expr_start(CountE),

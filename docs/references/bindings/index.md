@@ -33,9 +33,18 @@ The Python binding to libds.
 
 The distribution is `ds-lang`, and the package it installs is `pyds`.
 
-Its wheel is `ds_lang-<version>-cp312-abi3-<platform>.whl`, for CPython 3.12 or later: one per platform, for Linux on x86_64, aarch64 and riscv64, and for NetBSD on x86_64. It requires `protobuf`. The Linux wheels also install from PyPI as `ds-lang`. The NetBSD wheel is a release asset only.
+Its wheel is `ds_lang-<version>-cp312-abi3-<platform>.whl`, for CPython 3.12 or later, one per platform. It requires `protobuf`.
 
-The wheel carries the compiler at `pyds/bin/dsc`, with the standard library beside it at `pyds/share/ds/stdlib/`, and installs a command `dsc` that runs it. Which compiler `pyds` runs is [Which `dsc` runs](pyds/compile.md#which-dsc-runs).
+| `<platform>` | Platform | On PyPI |
+|---|---|---|
+| `manylinux_2_39_x86_64`, `manylinux_2_39_aarch64`, `manylinux_2_39_riscv64` | Linux with glibc | yes |
+| `musllinux_1_2_x86_64`, `musllinux_1_2_aarch64` | Linux with musl | yes |
+| `linux_armv6l` | Raspberry Pi OS (32-bit) | no |
+| `netbsd_11_0_amd64` | NetBSD on x86_64 | no |
+
+A `musllinux` wheel's `_pyds` has libstdc++ and libgcc linked into it.
+
+Every wheel installs a command `dsc`. Every wheel but `linux_armv6l` carries the compiler at `pyds/bin/dsc`, with the standard library beside it at `pyds/share/ds/stdlib/`, and the command runs it. On a wheel that carries none, the command runs the first other `dsc` on `PATH`; with none there, it writes `dsc: this ds-lang carries no compiler, and there is no other dsc on PATH` to standard error and exits `1`. Which compiler `pyds` runs is [Which `dsc` runs](pyds/compile.md#which-dsc-runs).
 
 It installs into a virtual environment, after which the command is `.venv/bin/dsc`. A Python marked externally managed (PEP 668) refuses `pip install` outside an environment.
 
@@ -48,7 +57,7 @@ python3 -m venv .venv
 On CPython older than 3.12, pip refuses the wheel as `is not a supported wheel on this platform`, and the message names no version.
 ```
 
-*(Source: bindings/python/pyproject.toml, bindings/python/meson.build, bindings/python/src/pyds/_dsc_command.py, Spec: [LIMP.3.3.1], [RCLI.1.11], Release: ds_lang-<version>-cp312-abi3-<platform>.whl)*
+*(Source: bindings/python/pyproject.toml, bindings/python/meson.build, bindings/python/src/pyds/_dsc_command.py, runtime/docker/release.build, scripts/release/release_dsc.py, Spec: [LIMP.3.3.1], [RCLI.1.11], Release: ds_lang-<version>-cp312-abi3-<platform>.whl)*
 
 ## `@ds-lang/ds`
 

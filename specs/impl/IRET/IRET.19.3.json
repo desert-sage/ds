@@ -25,7 +25,7 @@
         "tag": "derives",
         "role": "witness",
         "verdict": "proven",
-        "note": "The sweep retracts the expired `Ping` at the tick to 2, before the re-time: the window opens at 3 on nothing. `[1, 0, 0, 0]`, computed."
+        "note": "The expired `Ping` is retracted by the sweep at the entry of the pump after the tick to 2 -- before the re-time and the run, by the composition's construction -- and the window opens at 3 on nothing. `[1, 0, 0, 0]`, computed: what the counts show is that the fact is gone, not the order inside the entry."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -37,11 +37,19 @@
       },
       {
         "path": "formal/idris/Rete/NetworkTimed.idr",
-        "name": "ltim_2_8_4__tick_timed",
+        "name": "ltim_2_4_3__enter_timed",
         "tag": "spec",
         "role": "definition",
-        "verdict": "partial",
-        "note": "The sweep against the sample, at the tick. LESS than the clause's 'once per pump' as `ltim_2_8_4__tick_timed`'s RARC.5.6.3 note says."
+        "verdict": "proven",
+        "note": "THE SWEEP, ONCE PER PUMP, AT ITS ENTRY: Rete/NetworkTtl.idr's sweep against the held monotonic sample, before the re-time and before any activation fires. A tick and a data input sweep nothing."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__pump_retracts_before_firing",
+        "tag": "derives",
+        "role": "witness",
+        "verdict": "proven",
+        "note": "'Before any activation fires': a match an assert made against an expired fact is ended by the pump's sweep and never fires -- one pump, no firing, the expired fact gone. Executed on one rule and one schedule."
       },
       {
         "path": "formal/idris/Rete/NetworkTtl.idr",
@@ -96,8 +104,8 @@
         "name": "ltim_2_5_1__expired_fact_cannot_reopen_timed",
         "tag": "derives",
         "role": "witness",
-        "verdict": "partial",
-        "note": "A fact whose deadline is at or before the clock is swept at the tick, before the pump that would have re-timed its chain (this model's placement; the two coincide at the pump boundary). Executed."
+        "verdict": "proven",
+        "note": "A fact whose deadline is at or before the pump's sample is gone after that pump: the Ping, its deadline at the clock, is swept at the entry of the pump at 2 -- before the re-time and the run, by `ltim_2_4_3__enter_timed`'s construction -- and the window opens at 3 on nothing. Executed: what the verdicts show is that the fact is gone, not the order inside the entry."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -117,11 +125,27 @@
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
+        "name": "Iret_19_3__inv_wf",
+        "tag": "derives",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "The clocked state's invariant between pumps: the engine's run invariant and target kinds, and the deadline table's well-formedness without its clock part. The clause's sweep runs once per pump, so between pumps a live fact's deadline may be at or before the clock; the sweep makes the invariant whole again (`rarc_5_6_3__sweep_wf`)."
+      },
+      {
+        "path": "formal/idris/Rete/TtlSweep.idr",
         "name": "iret_19_3__expired",
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
         "note": "The clause's step 1 and its test: the ids whose deadline is at or before now (`now_ns >= deadline_ns`); a fact without a row is never expired."
+      },
+      {
+        "path": "formal/idris/Rete/TtlSweep.idr",
+        "name": "iret_19_3__inv_forgets",
+        "tag": "derives",
+        "role": "lemma",
+        "verdict": "proven",
+        "note": "The invariant a pump leaves is the between-pumps invariant, the clock forgotten."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -137,7 +161,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "With the sweep at every boundary -- this model's placement, as each input is consumed; the clause's is the pump's entry (RARC.5.6.3) -- a certified positive program replays any canonical stream with ticks from any input with unique ids, every pump quiescent, the clocked invariant at every boundary."
+        "note": "With the sweep once per pump, at its entry, a certified positive program replays any canonical stream with ticks from any input with unique ids, every pump quiescent, and at every boundary the clocked invariant whole: no fact whose deadline is at or before the clock is live after a pump."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -145,7 +169,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "THE SWEEP, the clause's steps 2 and 3: retract every live fact whose deadline is at or before the clock, propagate, and run the cascade the ended activations demand. One batch retracts them all: the deadlines are decided by the clock the sweep reads, and a retraction creates no new deadline, so the clause's loop to a fixpoint is one pass. Where it runs is `rarc_5_6_3__prepare`'s: as each input is consumed, where the clause runs it once per pump at the pump's entry (RARC.5.6.3). The sweep itself is the clause's; its placement is that tie's `partial`."
+        "note": "THE SWEEP, the clause's steps 2 and 3: retract every live fact whose deadline is at or before the clock, propagate, and run the cascade the ended activations demand. One batch retracts them all: the deadlines are decided by the clock the sweep reads, and a retraction creates no new deadline, so the clause's loop to a fixpoint is one pass. It runs once per pump, at the pump's entry and before the firing loop (`rarc_5_6_6__pump_ttl`), and nowhere else."
       }
     ]
   }

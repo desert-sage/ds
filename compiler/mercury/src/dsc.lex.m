@@ -30,13 +30,13 @@
     --->    lx_lone_bang
     ;       lx_ellipsis
     ;       lx_bad_char(char)
+    ;       lx_tab(pos)
+            % Where it is: [LLEX.3.2]'s message names the line and column.
     ;       lx_lone_cr
     ;       lx_unterminated_string
     ;       lx_unterminated_triple
     ;       lx_bad_numeric_suffix(string, string)
             % The numeric text and the suffix.
-    ;       lx_leading_underscore
-            % A `_` that no identifier character follows.
     ;       lx_unterminated_regex
     ;       lx_bare_fraction
     ;       lx_underscore_placement(string)
@@ -130,6 +130,13 @@
     %@spec [LLEX.1.1]
 :- pred llex_1_1_first_ill_formed(list(int)::in, pos::out) is semidet.
 
+    % The source with a byte-order mark at its start stripped, silently. One
+    % anywhere else stays, and the scanner refuses it ([LLEX.1.2]). Every reader
+    % of the source text applies it, so a position means one character in each.
+    %
+    %@spec [LLEX.1.2]
+:- func llex_1_2_strip_bom(string) = string.
+
 %-----------------------------------------------------------------------------%
 :- implementation.
 
@@ -180,11 +187,14 @@ llex_5_4_lex_trivia(Src, Result) :-
     ( if llex_1_1_ill_formed(Src, Bad) then
         Result = lex_trivia_error(lx_ill_formed_utf8, Bad)
     else
-        Chars = to_char_list(Src),
+        Chars = to_char_list(llex_1_2_strip_bom(Src)),
         St0 = lstate(1, 0, 0, [], [], [], [], no, 0),
         scan_indent(Chars, St0, Step),
         llex_8_2_3_scan_loop(Step, Result)
     ).
+
+llex_1_2_strip_bom(Src) =
+    ( if string.remove_prefix("﻿", Src, Rest) then Rest else Src ).
 
     % What one step of the scanner leaves to do: scan on from these
     % characters, in the middle of a line, or nothing, with the result.
@@ -392,7 +402,7 @@ emit(Tok, Width, Rest, St0, Result) :-
         Commented, Blank),
     Result = in_line(Rest, St).
 
-    % A tab falls to `lx_bad_char`, which is its refusal.
+    % A tab is `lx_tab`, its refusal ([LLEX.3.2]).
     %
     %@spec [LLEX.8.2.3]
     %@spec [LGRA.2.2.1]
@@ -457,14 +467,10 @@ llex_8_2_3_scan_line([C | Cs], !.St, Result) :-
         % No lexer mode: `type_sym` is emitted wherever a glyph appears, and only
         % `dsc.parse.take_type` accepts it.
         llex_10_4_scan_ident([C | Cs], !.St, Result)
-    else if
-        C = ('_'),
-        Cs = [D | _],
-        lnam_2_2_1_ascii_id_cont(D)
-    then
-        llex_10_4_scan_ident([C | Cs], !.St, Result)
     else if C = ('_') then
-        Result = scanned(lex_trivia_error(lx_leading_underscore, here(!.St)))
+        % `_` alone is a `NAME` too ([LLEX.10.4]); [LLEX.9.5] reserves it, and
+        % `dsc.validate.llex_9_5_name` refuses it where it is declared.
+        llex_10_4_scan_ident([C | Cs], !.St, Result)
     else if C = ('.'), starts_digit(Cs) then
         Result = scanned(lex_trivia_error(lx_bare_fraction, here(!.St)))
     else if C = ('.'), Cs = ['.', '.' | _] then
@@ -476,6 +482,8 @@ llex_8_2_3_scan_line([C | Cs], !.St, Result) :-
         emit(Tok, Width, Rest, !.St, Result)
     else if C = ('!') then
         Result = scanned(lex_trivia_error(lx_lone_bang, here(!.St)))
+    else if C = ('\t') then
+        Result = scanned(lex_trivia_error(lx_tab(here(!.St)), here(!.St)))
     else
         Result = scanned(lex_trivia_error(lx_bad_char(C), here(!.St)))
     ).
@@ -1372,8 +1380,22 @@ describe_lex_error(lx_lone_bang) =
     "`!` is not a token on its own; write `!=` or `!~`".
 describe_lex_error(lx_ellipsis) =
     "ellipsis not valid in DS".
-describe_lex_error(lx_bad_char(C)) =
-    "unexpected character `" ++ from_char(C) ++ "`".
+describe_lex_error(lx_bad_char(C)) = Text :-
+    Code = char.to_int(C),
+    ( if Code = 0xFEFF then
+        Text = "a byte-order mark (U+FEFF), which is allowed only as the "
+            ++ "file's first character ([LLEX.1.2]); save the file without "
+            ++ "it, or remove it here"
+    else if ( Code < 0x20 ; Code = 0x7F ; invisible_control(C) ) then
+        % Nothing would show between the quotes.
+        Text = "unexpected character U+" ++ string.format("%04X", [i(Code)])
+    else
+        Text = "unexpected character `" ++ from_char(C) ++ "`"
+    ).
+describe_lex_error(lx_tab(pos(Line, Col))) =
+    "tab character at line " ++ string.from_int(Line) ++ ", column "
+        ++ string.from_int(Col + 1) ++ "; DS indents with four spaces "
+        ++ "([LLEX.3.2], [LLEX.17.1])".
 describe_lex_error(lx_lone_cr) =
     "a carriage return with no line feed after it; line endings are LF or "
         ++ "CRLF ([LLEX.2.2])".
@@ -1383,8 +1405,6 @@ describe_lex_error(lx_unterminated_triple) =
     "unterminated triple-quoted string".
 describe_lex_error(lx_bad_numeric_suffix(Num, Suf)) =
     "`" ++ Num ++ Suf ++ "` is neither a unit literal nor a number".
-describe_lex_error(lx_leading_underscore) =
-    "an identifier cannot start with a single `_`".
 describe_lex_error(lx_bidi_unterminated(Where, C)) =
     "unterminated bidi control " ++ bidi_control_name(C) ++ " in "
         ++ bidi_where_text(Where) ++ ": it is never closed, so its reordering "

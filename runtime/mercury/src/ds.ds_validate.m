@@ -66,6 +66,8 @@
     ;       ds_validate_capacity_literal_exceeded
     ;       ds_validate_initial_bad_scope
     ;       ds_validate_schema_too_many_slots
+    ;       ds_validate_identity_role_multiple
+    ;       ds_validate_capacity_too_large
     ;       ds_validate_initial_not_const
     ;       ds_validate_initial_placement
     ;       ds_validate_as_non_equatable_type
@@ -134,6 +136,7 @@
     ;       ds_validate_unit_import_alias
     ;       ds_validate_unit_body_missing
     ;       ds_validate_constant_out_of_range
+    ;       ds_validate_unit_bad_storage
     ;       ds_validate_const_annotation_mismatch
     ;       ds_validate_const_bad_annotation
     ;       ds_validate_const_not_foldable
@@ -198,7 +201,6 @@
     ;       ds_validate_no_response_continuation
     ;       ds_validate_no_response_timeout
     ;       ds_validate_fact_kwarg_not_binding
-    ;       ds_validate_record_event_retired
     ;       ds_validate_call_response_retired
     ;       ds_validate_duplicate_service
     ;       ds_validate_kwarg_quantity_not_whole
@@ -233,6 +235,10 @@
     ;       ds_validate_series_nulls_required
     ;       ds_validate_series_nulls_on_non_nullable
     ;       ds_validate_series_nulls_zero_non_numeric
+    ;       ds_validate_series_accuracy_phrase
+    ;       ds_validate_series_window_not_duration
+    ;       ds_validate_series_ambiguous_backing
+    ;       ds_validate_series_sample_sizes_differ
     ;       ds_validate_regex_binding_length_mismatch
     ;       ds_validate_regex_let_negated
     ;       ds_validate_regex_name_mismatch
@@ -278,7 +284,6 @@
     ;       ds_validate_nolinscan_join_anchor_c
     ;       ds_validate_nolinscan_json_path
     ;       ds_validate_nolinscan_json_slot
-    ;       ds_validate_nolinscan_novel_string
     ;       ds_validate_nolinscan_string_order
     ;       ds_validate_nolinscan_unbounded_regex
     ;       ds_validate_nolinscan_unbounded_string_op
@@ -366,6 +371,8 @@ ds_validate_code(ds_validate_missing_slot) = 1322.
 ds_validate_code(ds_validate_capacity_literal_exceeded) = 1323.
 ds_validate_code(ds_validate_initial_bad_scope) = 1324.
 ds_validate_code(ds_validate_schema_too_many_slots) = 1325.
+ds_validate_code(ds_validate_identity_role_multiple) = 1326.
+ds_validate_code(ds_validate_capacity_too_large) = 1327.
 ds_validate_code(ds_validate_initial_not_const) = 1713.
 ds_validate_code(ds_validate_initial_placement) = 1914.
 ds_validate_code(ds_validate_as_non_equatable_type) = 1400.
@@ -434,6 +441,7 @@ ds_validate_code(ds_validate_unit_literal_not_whole) = 1627.
 ds_validate_code(ds_validate_unit_import_alias) = 1628.
 ds_validate_code(ds_validate_unit_body_missing) = 1629.
 ds_validate_code(ds_validate_constant_out_of_range) = 1631.
+ds_validate_code(ds_validate_unit_bad_storage) = 1632.
 ds_validate_code(ds_validate_const_annotation_mismatch) = 1700.
 ds_validate_code(ds_validate_const_bad_annotation) = 1701.
 ds_validate_code(ds_validate_const_not_foldable) = 1702.
@@ -498,7 +506,6 @@ ds_validate_code(ds_validate_unknown_service) = 2015.
 ds_validate_code(ds_validate_no_response_continuation) = 2016.
 ds_validate_code(ds_validate_no_response_timeout) = 2022.
 ds_validate_code(ds_validate_fact_kwarg_not_binding) = 2017.
-ds_validate_code(ds_validate_record_event_retired) = 2018.
 ds_validate_code(ds_validate_call_response_retired) = 2019.
 ds_validate_code(ds_validate_duplicate_service) = 2021.
 ds_validate_code(ds_validate_kwarg_quantity_not_whole) = 2024.
@@ -533,6 +540,10 @@ ds_validate_code(ds_validate_series_nonpositive_window) = 2230.
 ds_validate_code(ds_validate_series_nulls_required) = 2231.
 ds_validate_code(ds_validate_series_nulls_on_non_nullable) = 2232.
 ds_validate_code(ds_validate_series_nulls_zero_non_numeric) = 2233.
+ds_validate_code(ds_validate_series_accuracy_phrase) = 2234.
+ds_validate_code(ds_validate_series_window_not_duration) = 2235.
+ds_validate_code(ds_validate_series_ambiguous_backing) = 2236.
+ds_validate_code(ds_validate_series_sample_sizes_differ) = 2237.
 ds_validate_code(ds_validate_regex_binding_length_mismatch) = 2300.
 ds_validate_code(ds_validate_regex_let_negated) = 2301.
 ds_validate_code(ds_validate_regex_name_mismatch) = 2303.
@@ -578,7 +589,6 @@ ds_validate_code(ds_validate_nolinscan_join_anchor_b) = 2802.
 ds_validate_code(ds_validate_nolinscan_join_anchor_c) = 2803.
 ds_validate_code(ds_validate_nolinscan_json_path) = 2804.
 ds_validate_code(ds_validate_nolinscan_json_slot) = 2805.
-ds_validate_code(ds_validate_nolinscan_novel_string) = 2807.
 ds_validate_code(ds_validate_nolinscan_string_order) = 2808.
 ds_validate_code(ds_validate_nolinscan_unbounded_regex) = 2809.
 ds_validate_code(ds_validate_nolinscan_unbounded_string_op) = 2810.
@@ -661,6 +671,8 @@ ds_validate_name(ds_validate_missing_slot) = "DS_VALIDATE_MISSING_SLOT".
 ds_validate_name(ds_validate_capacity_literal_exceeded) = "DS_VALIDATE_CAPACITY_LITERAL_EXCEEDED".
 ds_validate_name(ds_validate_initial_bad_scope) = "DS_VALIDATE_INITIAL_BAD_SCOPE".
 ds_validate_name(ds_validate_schema_too_many_slots) = "DS_VALIDATE_SCHEMA_TOO_MANY_SLOTS".
+ds_validate_name(ds_validate_identity_role_multiple) = "DS_VALIDATE_IDENTITY_ROLE_MULTIPLE".
+ds_validate_name(ds_validate_capacity_too_large) = "DS_VALIDATE_CAPACITY_TOO_LARGE".
 ds_validate_name(ds_validate_initial_not_const) = "DS_VALIDATE_INITIAL_NOT_CONST".
 ds_validate_name(ds_validate_initial_placement) = "DS_VALIDATE_INITIAL_PLACEMENT".
 ds_validate_name(ds_validate_as_non_equatable_type) = "DS_VALIDATE_AS_NON_EQUATABLE_TYPE".
@@ -729,6 +741,7 @@ ds_validate_name(ds_validate_unit_literal_not_whole) = "DS_VALIDATE_UNIT_LITERAL
 ds_validate_name(ds_validate_unit_import_alias) = "DS_VALIDATE_UNIT_IMPORT_ALIAS".
 ds_validate_name(ds_validate_unit_body_missing) = "DS_VALIDATE_UNIT_BODY_MISSING".
 ds_validate_name(ds_validate_constant_out_of_range) = "DS_VALIDATE_CONSTANT_OUT_OF_RANGE".
+ds_validate_name(ds_validate_unit_bad_storage) = "DS_VALIDATE_UNIT_BAD_STORAGE".
 ds_validate_name(ds_validate_const_annotation_mismatch) = "DS_VALIDATE_CONST_ANNOTATION_MISMATCH".
 ds_validate_name(ds_validate_const_bad_annotation) = "DS_VALIDATE_CONST_BAD_ANNOTATION".
 ds_validate_name(ds_validate_const_not_foldable) = "DS_VALIDATE_CONST_NOT_FOLDABLE".
@@ -793,7 +806,6 @@ ds_validate_name(ds_validate_unknown_service) = "DS_VALIDATE_UNKNOWN_SERVICE".
 ds_validate_name(ds_validate_no_response_continuation) = "DS_VALIDATE_NO_RESPONSE_CONTINUATION".
 ds_validate_name(ds_validate_no_response_timeout) = "DS_VALIDATE_NO_RESPONSE_TIMEOUT".
 ds_validate_name(ds_validate_fact_kwarg_not_binding) = "DS_VALIDATE_FACT_KWARG_NOT_BINDING".
-ds_validate_name(ds_validate_record_event_retired) = "DS_VALIDATE_RECORD_EVENT_RETIRED".
 ds_validate_name(ds_validate_call_response_retired) = "DS_VALIDATE_CALL_RESPONSE_RETIRED".
 ds_validate_name(ds_validate_duplicate_service) = "DS_VALIDATE_DUPLICATE_SERVICE".
 ds_validate_name(ds_validate_kwarg_quantity_not_whole) = "DS_VALIDATE_KWARG_QUANTITY_NOT_WHOLE".
@@ -828,6 +840,10 @@ ds_validate_name(ds_validate_series_nonpositive_window) = "DS_VALIDATE_SERIES_NO
 ds_validate_name(ds_validate_series_nulls_required) = "DS_VALIDATE_SERIES_NULLS_REQUIRED".
 ds_validate_name(ds_validate_series_nulls_on_non_nullable) = "DS_VALIDATE_SERIES_NULLS_ON_NON_NULLABLE".
 ds_validate_name(ds_validate_series_nulls_zero_non_numeric) = "DS_VALIDATE_SERIES_NULLS_ZERO_NON_NUMERIC".
+ds_validate_name(ds_validate_series_accuracy_phrase) = "DS_VALIDATE_SERIES_ACCURACY_PHRASE".
+ds_validate_name(ds_validate_series_window_not_duration) = "DS_VALIDATE_SERIES_WINDOW_NOT_DURATION".
+ds_validate_name(ds_validate_series_ambiguous_backing) = "DS_VALIDATE_SERIES_AMBIGUOUS_BACKING".
+ds_validate_name(ds_validate_series_sample_sizes_differ) = "DS_VALIDATE_SERIES_SAMPLE_SIZES_DIFFER".
 ds_validate_name(ds_validate_regex_binding_length_mismatch) = "DS_VALIDATE_REGEX_BINDING_LENGTH_MISMATCH".
 ds_validate_name(ds_validate_regex_let_negated) = "DS_VALIDATE_REGEX_LET_NEGATED".
 ds_validate_name(ds_validate_regex_name_mismatch) = "DS_VALIDATE_REGEX_NAME_MISMATCH".
@@ -873,7 +889,6 @@ ds_validate_name(ds_validate_nolinscan_join_anchor_b) = "DS_VALIDATE_NOLINSCAN_J
 ds_validate_name(ds_validate_nolinscan_join_anchor_c) = "DS_VALIDATE_NOLINSCAN_JOIN_ANCHOR_C".
 ds_validate_name(ds_validate_nolinscan_json_path) = "DS_VALIDATE_NOLINSCAN_JSON_PATH".
 ds_validate_name(ds_validate_nolinscan_json_slot) = "DS_VALIDATE_NOLINSCAN_JSON_SLOT".
-ds_validate_name(ds_validate_nolinscan_novel_string) = "DS_VALIDATE_NOLINSCAN_NOVEL_STRING".
 ds_validate_name(ds_validate_nolinscan_string_order) = "DS_VALIDATE_NOLINSCAN_STRING_ORDER".
 ds_validate_name(ds_validate_nolinscan_unbounded_regex) = "DS_VALIDATE_NOLINSCAN_UNBOUNDED_REGEX".
 ds_validate_name(ds_validate_nolinscan_unbounded_string_op) = "DS_VALIDATE_NOLINSCAN_UNBOUNDED_STRING_OP".

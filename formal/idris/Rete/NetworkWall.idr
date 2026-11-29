@@ -86,7 +86,7 @@
 ||| WHAT THIS FILE RELIES ON AND DOES NOT ESTABLISH. Everything
 ||| Rete/NetworkTimed.idr relies on: the stamps covering every live fact, the
 ||| lowered comparison's value on Integer literals (run, not proved), the one
-||| timed test per single-positive-pattern chain, the sweep's placement.
+||| timed test per single-positive-pattern chain.
 ||| The wall sample is a `Nat` the fixture lowering carries
 ||| in nanoseconds unmapped: the model compares it through the evaluator's
 ||| Integer arithmetic alone and never through the structural `Nat` order the
@@ -296,7 +296,8 @@ ltim_2_8_2__wall_step_moves_no_monotonic_pump :
   Ltim_2_8_2__monotonic_all (ltim_2_4_1__tests_fn tests st) ->
   ltim_2_8_3__pump_proj (ltim_2_4_2__pump_timed pg ttl cools tests fuel (MkSampled net w st, trk))
     = ltim_2_8_3__pump_proj (ltim_2_4_2__pump_timed pg ttl cools tests fuel (ltim_2_8_3__wall_set_timed w' (MkSampled net w st, trk)))
-ltim_2_8_2__wall_step_moves_no_monotonic_pump pg ttl cools tests fuel (MkClockedNet (MkTmsNet eng rows) dl c) w w' st trk mos =
+ltim_2_8_2__wall_step_moves_no_monotonic_pump pg ttl cools tests fuel net w w' st trk mos with (rarc_5_6_3__sweep_net pg net)
+ ltim_2_8_2__wall_step_moves_no_monotonic_pump pg ttl cools tests fuel net w w' st trk mos | (MkClockedNet (MkTmsNet eng rows) dl c) =
   let netEq = the (iret_19_5__retime_clocked pg (ltim_2_4_1__tests_at w st tests) (MkClockedNet (MkTmsNet eng rows) dl c)
                    = iret_19_5__retime_clocked pg (ltim_2_4_1__tests_at w' st tests) (MkClockedNet (MkTmsNet eng rows) dl c))
                   (iret_19_5__retime_clocked_wall pg (ltim_2_4_1__tests_fn tests st) w w' eng rows dl c mos)
@@ -591,9 +592,9 @@ ltim_2_5_1__ttl_two _ = 2
 --@derives [LTIM.2.5.1]
 --@derives [IRET.19.3]
 ||| AN EXPIRED FACT CANNOT REOPEN: the same window and advances with the
-||| Ping under a TTL of 2; open at 1 and fired; the tick to 2 sweeps the
-||| Ping, whose deadline is at the clock, before the pump; the window opens
-||| at 3 on nothing -- logical/LTIM.2.5.1_expired_fact_cannot_reopen's
+||| Ping under a TTL of 2; open at 1 and fired; after the tick to 2 the
+||| pump's sweep, at its entry, retracts the Ping, whose deadline is at the
+||| clock, before the re-time; the window opens at 3 on nothing -- logical/LTIM.2.5.1_expired_fact_cannot_reopen's
 ||| shape. Executed: `[[(0, True)], [], [], []]`, and working memory empty.
 export
 ltim_2_5_1__expired_fact_cannot_reopen_timed :

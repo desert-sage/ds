@@ -1,0 +1,14 @@
+{
+    "id": "LGRA.2.9.6.10.nan_renders_nan",
+    "category": "logical",
+    "scenario": "[LGRA.2.9.6.10]: under `f`, a NaN renders `nan`, and with `+` it renders `+nan`, since a NaN is not negative. The NaN is computed at runtime, as inf - inf: `x` is asserted 1e308, and `v.x * 10.0` overflows to +Inf, so `v.x * 10.0 - v.x * 10.0` is NaN. A literal NaN cannot be asserted, and a constant one would fold. What it discriminates: a renderer that took the NaN's sign bit as a sign writes `-nan` for the `+` spec or `-nan` under `f`; one that wrote the IEEE text `NaN` differs in case. PATH PINNED: libds's `render_value`, which takes `negative = signbit(f) && !isnan(f)` around `ds_fmt_float_fixed`, and the Mercury runtime's `ds.format`, whose `peel_sign` strips a leading `-` that `nan` does not have.",
+    "rules_ds": "schema V scope logical:\n    id: Int key\n    x: Float mutable\n\nrule show:\n    V v\n->\n    let n = v.x * 10.0 - v.x * 10.0\n    log critical \"f=[{n:f}] plus=[{n:+f}]\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "V", "slots": { "id": 1, "x": 1e308 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["f=[nan] plus=[+nan]"]
+    }
+}

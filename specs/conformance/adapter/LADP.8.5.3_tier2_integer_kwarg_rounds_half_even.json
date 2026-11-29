@@ -1,0 +1,54 @@
+{
+    "id": "LADP.8.5.3_tier2_integer_kwarg_rounds_half_even",
+    "clauses": ["RLOW.7.3.9", "LUNI.7.2"],
+    "category": "adapter",
+    "scenario": "[LADP.8.5.3], [RLOW.7.3.9], [LUNI.7.2]: on a kwarg whose dimension stores `int64` and whose unit is tier-2, the quantity is converted by the unit's `from_base` over the base value as `Float`, then [LUNI.7.2]'s cast, round half to even, and the service receives the rounded number; it is not refused as a value that is not whole. `pair` is tier-2 on `data`, `to_base: x * 2`, `from_base: x / 2`. `store.put` declares `size: pair`; rule `put` passes `b.size`, a `bit` slot. Blob 1 holds 3 bits, 1.5 pairs, which the cast takes to 2. Blob 2 holds 5 bits, 2.5 pairs, which the cast takes to 2. The integrator receives size=2 twice, and no computation_error is raised. A truncating cast sends 1 for blob 1; rounding half up sends 3 for blob 2; a runtime holding a tier-2 quantity to tier-1's whole-number rule raises for both and issues no call. PATH PINNED: `dsc.quantity.rlow_7_3_9_conversion` gives `cv_int_from_base` with the unit's body, and `dsc.rete.rlow_7_3_9_converted` lowers it to `FN_ROUND` over `luni_4_3_from_base` of `FN_INT_TO_FLOAT` of the read; both runtimes evaluate the nodes the compiler emits.",
+    "rules_ds": "unit dimension data storage Int base bit\nunit bit: data\nunit pair: data:\n    to_base:   x * 2\n    from_base: x / 2\n\nservice store.put:\n    kwarg size: pair required\n    no response\n\nschema Blob scope logical:\n    id: Int key\n    size: bit mutable\n\nrule put:\n    Blob b\n->\n    call store.put size: b.size nocooldown\n",
+    "expect": {
+        "kind": "adapter_calls",
+        "steps": [
+            {
+                "op": "assert",
+                "schema": "Blob",
+                "slots": {
+                    "id": 1,
+                    "size": 3
+                }
+            },
+            {
+                "op": "pump"
+            },
+            {
+                "op": "assert",
+                "schema": "Blob",
+                "slots": {
+                    "id": 2,
+                    "size": 5
+                }
+            },
+            {
+                "op": "pump"
+            }
+        ],
+        "expected_stream_kind_counts": {
+            "action_call": 2,
+            "computation_error": 0
+        },
+        "expected_calls": [
+            {
+                "service": "store.put",
+                "correlation": "$put_c0_g0",
+                "body": {
+                    "size": 2
+                }
+            },
+            {
+                "service": "store.put",
+                "correlation": "$put_c0_g1",
+                "body": {
+                    "size": 2
+                }
+            }
+        ]
+    }
+}

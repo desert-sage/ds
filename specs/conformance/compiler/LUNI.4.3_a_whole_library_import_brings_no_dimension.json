@@ -1,0 +1,13 @@
+{
+    "id": "LUNI.4.3_a_whole_library_import_brings_no_dimension",
+    "category": "compiler",
+    "scenario": "[LUNI.4.3]: a `unit <sym>: <dim>` whose dimension is neither declared in the file nor imported by name is refused with DS_VALIDATE_UNIT_UNKNOWN_DIMENSION, in a file with a whole-library import as in any other. `import sub` binds `sub` alone, its declarations reached as `sub.<name>` ([LIMP.2.1.2]), so `unit my_span: span = x * 2` names no dimension in scope, though `sub` declares `span`. The twin `LUNI.4.3_unit_decl_imported_dim_ok` differs only in `from sub import span`, and compiles. A compiler that stands the check down for a file with a whole-library import compiles this. PATH PINNED: `dsc.validate.unit_decl_checks`'s `au_symbol` arm, through `dimension_or_scalar`.",
+    "rules_ds": "import sub\n\nunit my_span: span = x * 2\n",
+    "libraries": {
+        "sub": "unit dimension span  storage Float  base base_span\nunit base_span: span\n"
+    },
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_UNIT_UNKNOWN_DIMENSION"
+    }
+}

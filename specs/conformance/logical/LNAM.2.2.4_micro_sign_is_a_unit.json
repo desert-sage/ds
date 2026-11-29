@@ -1,0 +1,14 @@
+{
+    "id": "LNAM.2.2.4_micro_sign_is_a_unit",
+    "category": "logical",
+    "scenario": "[LNAM.2.2.4]: `µ` (U+00B5) appears in a unit position, and there the lexer folds `μ` (U+03BC) to `µ` ([LLEX.12.2.1]), so `3_µs` and `3_μs` name one duration. `A` is `3_µs` and `B` is `3_μs`; rule `r` binds `s = A == B` and logs it. Steps: assert T 1 and pump. Expected: `true`. `LUNI.3.1_duration_sub_ms` shows both spellings compile; this shows they are one value. It is in `logical` rather than `compiler` because a value is only read by running it, and both runtimes run it. A compiler that resolved the two spellings to different units, or refused one, logs `false` or does not compile. PATH PINNED: dsc.lex `llex_10_4_scan_ident`'s type_sym arm with `llex_12_2_1_fold_text`, then the unit resolution of both constants.",
+    "rules_ds": "schema T scope logical:\n    v: Int key\n\nconst A = 3_µs\nconst B = 3_μs\n\nrule r:\n    T\n->\n    let s = A == B\n    log info \"{s}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "T", "slots": { "v": 1 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["true"]
+    }
+}

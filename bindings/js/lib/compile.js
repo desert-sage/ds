@@ -22,13 +22,14 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
-// The compiler refused the source (its exit status 1): pyds's CompileRefused.
-// It lives in bind.js, so every host throws the same class.
-import { CompileRefused } from "./bind.js";
+// The compiler refused the source (its exit status 1): pyds's CompileRefused;
+// or stopped before it finished (3, [RCLI.3.1]): InternalCompilerError. Both
+// live in bind.js, so every host throws the same classes.
+import { CompileRefused, InternalCompilerError } from "./bind.js";
 
 /** @import { CompileOptions } from "./types.js" */
 
-export { CompileRefused };
+export { CompileRefused, InternalCompilerError };
 
 /**
  * Compile DS source text to .dsc bytes (a Uint8Array) for Engine.loadDsc.
@@ -39,8 +40,8 @@ export { CompileRefused };
  * beside it is found unless searchPath says so — compileFile defaults it to
  * the file's directory.
  *
- * Throws CompileRefused on exit 1, and Error when the invocation fails (any
- * other status, or no binary).
+ * Throws CompileRefused on exit 1, InternalCompilerError on exit 3, and Error
+ * when the invocation fails (any other status, or no binary).
  *
  * @param {string} source
  * @param {CompileOptions} [options]
@@ -55,7 +56,7 @@ export function compile(source, { file = "<input>", searchPath = [] } = {}) {
 
 /**
  * Run the native `dsc` with `argv`, `input` on its stdin: the artefact, or
- * CompileRefused for `file` on exit 1.
+ * CompileRefused for `file` on exit 1, InternalCompilerError on exit 3.
  * @param {string[]} argv
  * @param {Buffer} input
  * @param {string} file
@@ -72,6 +73,7 @@ function run(argv, input, file) {
     }
     const stderr = proc.stderr.toString().trim();
     if (proc.status === 1) throw new CompileRefused(file, stderr);
+    if (proc.status === 3) throw new InternalCompilerError(file, stderr);
     if (proc.status !== 0)
         throw new Error(`dsc exited ${proc.status ?? proc.signal} on ${file}:\n${stderr}`);
     return new Uint8Array(proc.stdout);

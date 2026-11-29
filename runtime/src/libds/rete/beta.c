@@ -562,16 +562,20 @@ static oa_list *lmem_idx_find(ds_rete_beta_node_t *node, const ds_rete_val_t *ke
     return (oa_list *)ds_oa_get(&node->lmem_idx_map, key);
 }
 
-/* false on OOM or RT-locked list growth. The table itself grows even in RT; only
- * the per-key list heap is gated. */
-static bool lmem_idx_add(ds_rete_beta_node_t *node, const ds_rete_val_t *key,
-                          ds_rete_token_t *token)
+/* DS_ERR_OOM, or DS_ERR_RT_UNSAFE on RT-locked list growth. The table itself
+ * grows even in RT; only the per-key list heap is gated. Callers must propagate
+ * a failure: where the key is decided the probe is the only path, so a token
+ * missing from the index is a join never evaluated. A new key's list has
+ * inline room, so only an existing key's add can fail, and no empty entry is
+ * left behind. */
+static ds_result_t lmem_idx_add(ds_rete_beta_node_t *node, const ds_rete_val_t *key,
+                                ds_rete_token_t *token)
 {
     void *vp;
     bool  is_new;
-    if (ds_oa_put(&node->lmem_idx_map, key, &vp, &is_new).status != DS_OK)
-        return false;
-    return ds_oa_list_add((oa_list *)vp, token, node->rt_locked).status == DS_OK;
+    ds_result_t r = ds_oa_put(&node->lmem_idx_map, key, &vp, &is_new);
+    if (r.status != DS_OK) return r;
+    return ds_oa_list_add((oa_list *)vp, token, node->rt_locked);
 }
 
 static void lmem_idx_remove_token(ds_rete_beta_node_t *node,
@@ -593,16 +597,18 @@ static oa_list *ralpha_idx_find(ds_rete_beta_node_t *node, const ds_rete_val_t *
     return (oa_list *)ds_oa_get(&node->ralpha_idx_map, key);
 }
 
-/* false on OOM or RT-locked growth. Unlike lmem_idx, table growth is gated too. */
-static bool ralpha_idx_add(ds_rete_beta_node_t *node, const ds_rete_val_t *key,
-                            ds_rete_fact_t *fact)
+/* DS_ERR_OOM, or DS_ERR_RT_UNSAFE on RT-locked growth. Unlike lmem_idx, table
+ * growth is gated too. Callers must propagate a failure, for lmem_idx_add's
+ * reason; as there, no empty entry is left behind. */
+static ds_result_t ralpha_idx_add(ds_rete_beta_node_t *node, const ds_rete_val_t *key,
+                                  ds_rete_fact_t *fact)
 {
     void *vp;
     bool  is_new;
     node->ralpha_idx_map.locked = node->rt_locked;
-    if (ds_oa_put(&node->ralpha_idx_map, key, &vp, &is_new).status != DS_OK)
-        return false;
-    return ds_oa_list_add((oa_list *)vp, fact, node->rt_locked).status == DS_OK;
+    ds_result_t r = ds_oa_put(&node->ralpha_idx_map, key, &vp, &is_new);
+    if (r.status != DS_OK) return r;
+    return ds_oa_list_add((oa_list *)vp, fact, node->rt_locked);
 }
 
 static void ralpha_idx_remove_fact(ds_rete_beta_node_t *node,
@@ -1003,27 +1009,33 @@ static ds_result_t lmem_add(ds_rete_beta_node_t *node, ds_rete_token_t *token)
         node->left_count >= node->contract_capacity)
         return DS_ERR_R(DS_ERR_CONTRACT_BREACH,
                         "beta: contract per-node token capacity exceeded");
+    /* The token enters the join-key index, the list and the map, or none of
+       them: both callers free it on any error. The index goes first, so its
+       failure leaves nothing to undo. */
+    const ds_rete_val_t *key = NULL;
+    if (node->lmem_idx_enabled && token->fact_count > node->lmem_idx_fact_idx) {
+        ds_rete_fact_t *kf = token->facts[node->lmem_idx_fact_idx];
+        if (kf && node->lmem_idx_left_slot < kf->schema->slot_count)
+            key = &kf->slots[node->lmem_idx_left_slot];
+    }
+    ds_result_t r;
+    if (key) {
+        r = lmem_idx_add(node, key, token);
+        if (r.status != DS_OK) return r;
+    }
     token->next = node->left_head;
     token->prev = NULL;
     if (node->left_head) node->left_head->prev = token;
     node->left_head = token;
     node->left_count++;
-    /* On a failed insert the token leaves the list again: both callers free it
-       on any error. */
-    ds_result_t r = lmem_map_insert(node, token);
+    r = lmem_map_insert(node, token);
     if (r.status != DS_OK) {
         node->left_head = token->next;
         if (token->next) token->next->prev = NULL;
         token->next = NULL;
         node->left_count--;
+        if (key) lmem_idx_remove_token(node, key, token);
         return r;
-    }
-    if (node->lmem_idx_enabled && token->fact_count > node->lmem_idx_fact_idx) {
-        ds_rete_fact_t *kf = token->facts[node->lmem_idx_fact_idx];
-        if (kf && node->lmem_idx_left_slot < kf->schema->slot_count) {
-            const ds_rete_val_t *key = &kf->slots[node->lmem_idx_left_slot];
-            lmem_idx_add(node, key, token);
-        }
     }
     return DS_OK_R;
 }
@@ -1339,9 +1351,13 @@ ds_result_t ds_rete_beta_right_activate(ds_rete_beta_node_t  *node,
     if (node->is_negative)
         return not_right_activate(node, fact, engine);
 
+    /* First, before this node has touched anything: on its failure the assert
+       is unwound whole (dispatch_assert_event), and no fact is half-indexed. */
     if (node->ralpha_idx_enabled &&
         node->ralpha_idx_right_slot < fact->schema->slot_count) {
-        ralpha_idx_add(node, &fact->slots[node->ralpha_idx_right_slot], fact);
+        ds_result_t ir =
+            ralpha_idx_add(node, &fact->slots[node->ralpha_idx_right_slot], fact);
+        if (ir.status != DS_OK) return ir;
     }
 
     if (node->lmem_idx_enabled &&

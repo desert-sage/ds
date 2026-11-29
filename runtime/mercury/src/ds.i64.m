@@ -21,10 +21,6 @@
     %
 :- pred truncate_float(float::in, int64::out) is semidet.
 
-    % `truncate_float` where it succeeds; otherwise C's undefined conversion.
-    %
-:- func truncate_float_as_before(float) = int64.
-
 :- func to_float(int64) = float.
 
     % Decimal text to `Int`: an optional sign, then one or more ASCII digits.
@@ -81,13 +77,6 @@ truncate_float(F, I) :-
     I = int64.from_int(float.truncate_to_int(Hi)) * 4398046511104i64
       + int64.from_int(float.truncate_to_int(Mid)) * 2097152i64
       + int64.from_int(float.truncate_to_int(Lo)).
-
-truncate_float_as_before(F) =
-    ( if truncate_float(F, I) then
-        I
-    else
-        int64.cast_from_int(float.truncate_to_int(F))
-    ).
 
 to_float(I) = float.cast_from_int64(I).
 

@@ -1,0 +1,12 @@
+{
+    "id": "LIMP.1.5_imported_formula_call_takes_its_librarys_dimension",
+    "category": "compiler",
+    "scenario": "[LIMP.1.5], [LGRA.9.8.11]: the library and the importer's `Hz` of `LIMP.1.5_imported_formula_bridges_its_librarys_dimensions`, with `hz_to_period(s.freq)` called on `freq_lib`'s `Signal`. The parameter's `Hz` is read in `freq_lib`, so it takes `frequency`, which `s.freq` is, and the program compiles. Read in the importer's scope, the parameter takes `pitch` and the call is refused with DS_VALIDATE_DIM_MISMATCH. The control for `LIMP.1.5_imported_formula_call_refuses_the_importers_dimension`. PATH PINNED: `dsc.imports.limp_1_5_formula_line`, then `dsc.typecheck.lgra_9_8_11_formula_call` and `dsc.rete.lgra_9_8_11_formula_call`, each through `dsc.resolve.limp_1_5_formula_scope`.",
+    "rules_ds": "from freq_lib import (Signal, hz_period)\n\nunit dimension pitch storage Float base Hz\nunit Hz: pitch\n\nrule slow:\n    Signal s\n->\n    let period: nanosecond = hz_to_period(s.freq)\n    log info \"x\"\n",
+    "libraries": {
+        "freq_lib": "unit dimension frequency storage Float base Hz\nunit Hz: frequency\n\nschema Signal scope logical:\n    freq: Hz key\n\nunit formula hz_period:\n    hz_to_period(x: Hz): nanosecond  = 1e9 / x\n    period_to_hz(x: nanosecond): Hz  = 1e9 / x\n"
+    },
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

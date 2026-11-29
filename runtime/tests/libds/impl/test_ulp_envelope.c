@@ -7,13 +7,11 @@
  * test_ulp_pow checks.
  *
  * Each platform checks itself against the committed bits; the table is the
- * commitment, so changing a number changes what DS promises.
- *
- *   VALUE rows compare the IEEE-754 bits.
- *   TEXT rows compare the bits and then libc's `snprintf("%g")` text.
- *
- * `%a` is not compared: glibc and musl render the minimum subnormal
- * differently, and DS uses `%a` nowhere.
+ * commitment, so changing a number changes what DS promises. Every row
+ * compares IEEE-754 bits, and none compares text: libds links no `printf`
+ * ([IARC.1.16]) and renders a Float in its own canonical form
+ * ([LDET.3.2.7]), so no libc's rendering of a double is part of what DS
+ * promises. A failure report prints `%a` for a reader only.
  *
  * It links only libm, so the ulp-musl and ulp-build checks compile this same
  * file on images where libds is not built.
@@ -34,34 +32,25 @@ static uint64_t bits(double d)
     return u;
 }
 
-/* The comparators, split from the reporting so the self-test below can drive
-   them without printing a failure that did not happen. */
+/* The comparator, split from the reporting so the self-test below can drive it
+   without printing a failure that did not happen. */
 static int cmp_bits(double got, uint64_t want) { return bits(got) != want; }
 
-static int cmp_text(double got, const char *want_g)
-{
-    char buf[64];
-    snprintf(buf, sizeof buf, "%g", got);
-    return strcmp(buf, want_g) != 0;
-}
-
-/* The comparators detect a mismatch, checked on every run before any row is
+/* The comparator detects a mismatch, checked on every run before any row is
    trusted ([STYL.5.10.5]). */
 static int selftest(void)
 {
     int bad = 0;
     if (cmp_bits(1.0, 0x3ff0000000000000ULL) != 0) bad = 1;  /* must agree */
     if (cmp_bits(1.0, 0x3ff0000000000001ULL) == 0) bad = 1;  /* must differ */
-    if (cmp_text(0.5, "0.5") != 0)                 bad = 1;
-    if (cmp_text(0.5, "0.4999")  == 0)             bad = 1;
     if (bad)
         fprintf(stderr,
-                "FAIL selftest: the comparators do not detect a mismatch — "
+                "FAIL selftest: the comparator does not detect a mismatch — "
                 "every row below would pass vacuously\n");
     return bad;
 }
 
-/* A VALUE row: the bits are the commitment. */
+/* A row: the bits are the commitment. */
 static void v(const char *what, double got, uint64_t want)
 {
     checked++;
@@ -70,29 +59,6 @@ static void v(const char *what, double got, uint64_t want)
                 "FAIL value  %-30s got %016llx (%a)  want %016llx\n",
                 what, (unsigned long long)bits(got), got,
                 (unsigned long long)want);
-        fails++;
-    }
-}
-
-/* A TEXT row: the bits, then `%g`'s rendering. */
-static void t(const char *what, double got, uint64_t want_bits,
-              const char *want_g)
-{
-    char buf[64];
-    checked++;
-    if (cmp_bits(got, want_bits)) {
-        fprintf(stderr,
-                "FAIL value  %-30s got %016llx  want %016llx\n",
-                what, (unsigned long long)bits(got),
-                (unsigned long long)want_bits);
-        fails++;
-        return;
-    }
-    snprintf(buf, sizeof buf, "%g", got);
-    if (cmp_text(got, want_g)) {
-        fprintf(stderr,
-                "FAIL text   %-30s %%g gave \"%s\"  want \"%s\"\n",
-                what, buf, want_g);
         fails++;
     }
 }
@@ -199,16 +165,17 @@ int main(void)
           0x404ca5dc1a63c1f8ULL);
     }
 
-    /* ---- SUBJECT: libc's %g text ---------------------------------------- */
-    t("text 1.0/3.0",      1.0 / 3.0,    0x3fd5555555555555ULL, "0.333333");
-    t("text 0.1+0.2",      0.1 + 0.2,    0x3fd3333333333334ULL, "0.3");
-    t("text 1e-310",       1e-310,       0x000012688b70e62bULL, "1e-310");
-    t("text 5e-324",       5e-324,       0x0000000000000001ULL, "4.94066e-324");
-    t("text 1e22",         1e22,         0x4480f0cf064dd592ULL, "1e+22");
-    t("text 1e23",         1e23,         0x44b52d02c7e14af6ULL, "1e+23");
-    t("text -0.0",         -0.0,         0x8000000000000000ULL, "-0");
-    t("text 123456789.5",  123456789.5,  0x419d6f3456000000ULL, "1.23457e+08");
-    t("text 2.5",          2.5,          0x4004000000000000ULL, "2.5");
+    /* ---- SUBJECT: the compiler's decimal literals ------------------------
+     * A literal is converted to the nearest double, ties to even: subnormals,
+     * the largest power of ten a double holds exactly, the first one it does
+     * not, and the sign of zero. */
+    v("literal 1e-310",      1e-310,       0x000012688b70e62bULL);
+    v("literal 5e-324",      5e-324,       0x0000000000000001ULL);
+    v("literal 1e22",        1e22,         0x4480f0cf064dd592ULL);
+    v("literal 1e23",        1e23,         0x44b52d02c7e14af6ULL);
+    v("literal -0.0",        -0.0,         0x8000000000000000ULL);
+    v("literal 123456789.5", 123456789.5,  0x419d6f3456000000ULL);
+    v("literal 2.5",         2.5,          0x4004000000000000ULL);
 
     if (fails) {
         fprintf(stderr,

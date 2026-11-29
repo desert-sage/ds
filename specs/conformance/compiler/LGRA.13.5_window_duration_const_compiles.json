@@ -1,0 +1,9 @@
+{
+    "id": "LGRA.13.5_window_duration_const_compiles",
+    "category": "compiler",
+    "scenario": "[LGRA.13.5]: a series window that names a `Duration` constant is a `time_expr` ([LGRA.2.8.1]) and compiles. Pin: `const W = 10_min`, then `mean sliding W`, read by a rule. The control for `LGRA.13.5_window_non_duration_const_refused` on the same path, `dsc.validate.lgra_13_5_line`: a check that refused every named window refuses this.",
+    "rules_ds": "use default\n\nconst W = 10_min\n\nschema Sensor scope logical:\n    entity_id: String key\n    state: Float mutable\n\nseries Sensor.state:\n    mean sliding W\n\nrule trig:\n    Sensor t where t.mean > 0.0\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

@@ -514,13 +514,22 @@ static bool series_slot_is_int(const ds_engine_t *engine,
     return false;
 }
 
-/* The answer is integral but for a sum past double's exact-integer range, which
-   `llround` puts on the nearest. */
-static ds_rete_val_t series_narrow_to_slot_type(ds_rete_val_t v)
+/* An answer of `sum`, `min`, `max`, `first` or `last` over an Int slot is an Int
+   ([LSER.17.2]): every backing answers it from an exact int64 track, the ring
+   buffer's `min` and `max` included. A Float that still reaches here narrows only
+   when it is an integral value of the int64 range, exactly and by a cast; any
+   other has no Int, and is [LEXP.3.2.1]'s NOT_REPRESENTABLE, as `rounded_to_int`
+   answers. One range test covers NaN and the infinities, and no libm call is
+   made. */
+static ds_rete_val_t series_narrow_to_slot_type(ds_rete_eval_ctx_t *ctx,
+                                                ds_rete_val_t       v)
 {
-    if (v.kind == DS_RETE_VAL_FLOAT)
-        return ds_rete_val_int((int64_t) llround(v.f));
-    return v;
+    if (v.kind != DS_RETE_VAL_FLOAT) return v;
+    if (v.f >= -9223372036854775808.0 && v.f < 9223372036854775808.0) {
+        const int64_t i = (int64_t) v.f;
+        if ((double) i == v.f) return ds_rete_val_int(i);
+    }
+    return ds_rete_fault(ctx, NULL, DS_FAULT_NOT_REPRESENTABLE);
 }
 
 /* [LSER.19.8], [LSIG.8.1]: the value a cold read answers. An arm must return a value
@@ -696,6 +705,7 @@ static void series_evict_at_clock(ds_engine_t                      *engine,
 }
 
 static ds_result_t series_read_dispatch(ds_rete_engine_t     *re,
+                                         ds_rete_eval_ctx_t   *ctx,
                                          ds_rete_val_t        *args,
                                          uint32_t              argc,
                                          ds_rete_val_t        *out,
@@ -752,7 +762,7 @@ static ds_result_t series_read_dispatch(ds_rete_engine_t     *re,
             return DS_OK_R;
         }
         *out = slot_value_to_rete_val(&result);
-        if (narrow) *out = series_narrow_to_slot_type(*out);
+        if (narrow) *out = series_narrow_to_slot_type(ctx, *out);
         return DS_OK_R;
     }
     if (!series_agg_is_declared(engine, schema_name, slot_name, agg,
@@ -852,8 +862,7 @@ static ds_result_t series_read_with_value_dispatch(ds_rete_engine_t     *re,
     static ds_result_t series_read_##agg_kind_const(                   \
         ds_rete_engine_t *engine, ds_rete_eval_ctx_t *ctx,             \
         ds_rete_val_t *args, uint32_t argc, ds_rete_val_t *out)        \
-    { (void)ctx;                                                       \
-      return series_read_dispatch(engine, args, argc, out,             \
+    { return series_read_dispatch(engine, ctx, args, argc, out,        \
                                    agg_kind_const); }
 
 DEFINE_SERIES_ADAPTER(DS_SERIES_AGG_AVG)

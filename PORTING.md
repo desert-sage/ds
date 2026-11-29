@@ -47,10 +47,11 @@ erased the next time it is regenerated.
 * **A C++ compiler** supporting C++17, for the one C++ translation unit
   (`ds_re2.cc`, which wraps RE2).
 * **`ld` and `ar`**.
-* **`protoc-c`**, the protobuf-c compiler, plus the protobuf-c headers and
-  runtime it pairs with. Take both from one place: the generated `.pb-c.c`
+* **`protoc`**, the protobuf compiler, and **`protoc-gen-c`**, protobuf-c's
+  plugin for it, plus the protobuf-c headers and runtime the plugin pairs with.
+  Take the plugin and the runtime from one place: the generated `.pb-c.c`
   carries version guards against the `libprotobuf-c.h` it is compiled against,
-  and mixing a system compiler with a vendored runtime (or the reverse) fails in
+  and mixing a system plugin with a vendored runtime (or the reverse) fails in
   ways that are hard to read.
 * **RE2 and its Abseil dependency**, headers and library. RE2 *is* the regex
   language DS specifies, so this is not an optional backend (but see
@@ -92,7 +93,8 @@ on the command line or in the environment; either wins over the built-in default
 | `LD`           | the linker, used for partial links (`ld -r`)              |
 | `AR`           | the archiver                                              |
 | `AR_FLAGS`     | its flags                                                 |
-| `PROTOC_C`     | the protobuf-c compiler, absolute path if it is not on PATH |
+| `PROTOC`       | the protobuf compiler, `protoc` by default                |
+| `PROTOC_GEN_C` | protobuf-c's `protoc-gen-c` plugin, by absolute path; unset, `protoc` finds it on PATH |
 | `CFLAGS_EXTRA` | extra compile flags — where `-I` for out-of-tree headers goes |
 | `ALLOC_MODE`   | the allocation-routing mode                               |
 | `ALLOC_HEADER` | an integrator header the allocation macros resolve to     |
@@ -106,7 +108,7 @@ A cross build sets the toolchain together, archiver included:
 If RE2 and protobuf-c live somewhere the compiler does not look:
 
     make CFLAGS_EXTRA="-I/opt/re2/include -I/opt/abseil/include" \
-         PROTOC_C=/opt/protobuf-c/bin/protoc-c
+         PROTOC_GEN_C=/opt/protobuf-c/bin/protoc-gen-c
 
 ## Without RE2
 

@@ -1,0 +1,10 @@
+{
+    "id": "LGRA.13.5_two_sample_sizes_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.13.5]: a block's `sample` lines share one reservoir per identity ([LSMP.5.1]), so they declare one `n`, and the compiler must refuse a `sample` line whose `n` differs from an earlier line's with DS_VALIDATE_SERIES_SAMPLE_SIZES_DIFFER, at that line. Pin: `p50 sample 10 as a` then `p50 sample 100 as b` in one block. Both lines carry `as`, so [LSER.6.8.3] admits them. Before this refusal the program compiled and `b` read a reservoir of 10. PATH PINNED: `dsc.validate.lgra_13_5_one_sample_size`'s arm for a line whose `n` differs from the block's first.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    dev: String key\n    level: Float mutable\n\nseries Reading.level:\n    p50 sample 10 as a\n    p50 sample 100 as b\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_SERIES_SAMPLE_SIZES_DIFFER"
+    }
+}

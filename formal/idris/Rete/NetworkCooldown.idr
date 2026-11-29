@@ -24,12 +24,14 @@
 ||| marks it, [LCDB.3.2.1.1] -- and then, for a rule with a cooldown, asks
 ||| the gate at the net's clock with the key of the fired match: admitted,
 ||| the actions run and the key is stamped with the clock; refused, no
-||| action runs and nothing moves but the `fired` flag. The gated pump is
+||| action runs and nothing moves but the `fired` flag. The gated run is
 ||| Rete/RunFold.idr's traced fold over that firing, each firing named with
-||| its ordinal, its facts and the gate's verdict; an input (a data event
-||| or a tick) prepares the net as Rete/NetworkTtl.idr does and moves no
-||| tracker. What this engine holds, the runner prints, with a `gated`
-||| line after a refused firing's `fired` line.
+||| its ordinal, its facts and the gate's verdict, and the gated pump
+||| (`lcdb_3_2_1__pump_gated`) is Rete/NetworkTtl.idr's sweep of the expired
+||| `ttl` facts at its entry and then that run (RARC.5.6.3); an input (a data
+||| event or a tick) is consumed by the net as Rete/NetworkTtl.idr has it,
+||| retracting nothing, and moves no tracker. What this engine holds, the
+||| runner prints, with a `gated` line after a refused firing's `fired` line.
 |||
 ||| THE KEY IS THE LOWERING'S. [LCDB.3.3.3]'s composition and [LCDB.3.3.4]'s
 ||| `by:` paths are expressions over the fired match's facts, lowered by the
@@ -58,11 +60,13 @@
 |||   * A RULE WITH NO COOLDOWN FIRES AS THE PLAIN ENGINE FIRES
 |||     (`lcdb_3_2_1__uncooled_rule_fires_plain`), and THE FRAME
 |||     (`lcdb_3_2_1__no_cooldown_is_the_plain_pump`): with no rule cooled,
-|||     the gated traced pump's net, halt and trace are
+|||     the gated traced run's net, halt and trace are
 |||     `iret_11_4__run_ttl_net_traced`'s, every firing admitted, and the
-|||     trackers are the ones given. Every fixture the Idris model compares today
-|||     runs through the gated pump, and its agreements hold by this theorem
-|||     rather than by a rerun.
+|||     trackers are the ones given, from every state; the gated pump and
+|||     the plain pump sweep alike at their entry, so the frame reaches the
+|||     pumps from the state that sweep leaves. Every fixture the Idris model
+|||     compares today runs through the gated pump, and its agreements hold
+|||     by this theorem rather than by a rerun.
 |||   * AN ADMITTED FIRING IS THE FIRING ([LCDB.3.2.1.1]): its net is
 |||     `iret_11_4__fire_ttl_net`'s, and the trackers gain the key at the
 |||     clock (`lcdb_3_2_1_1__allowed_is_the_firing`). A REFUSED FIRING RUNS
@@ -303,20 +307,32 @@ lcdb_3_2_1__fire_gated : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1
 lcdb_3_2_1__fire_gated pg ttl cools (MkClockedNet (MkTmsNet eng rows) dl c, st) = lcdb_3_2_1__fire_at pg ttl cools eng rows dl c st (lcdb_3_2_1__selected eng)
 
 --@spec [LCDB.3.2.1]
-||| THE GATED PUMP, TRACED: the traced fold over the gated firing -- the
-||| firings in order, each with its verdict, the state and the halt.
+||| THE GATED RUN, TRACED: the traced fold over the gated firing -- the
+||| firings in order, each with its verdict, the state and the halt. The
+||| gated pump (`lcdb_3_2_1__pump_gated`) is the sweep and then this run.
 public export
 lcdb_3_2_1__run_gated_traced : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1__cool -> Nat -> Lcdb_3_2_1__gated_state ->
                                (Lcdb_3_2_1__gated_state, Iret_11_4__halt, List (Nat, Iret_7_1__token, Bool))
 lcdb_3_2_1__run_gated_traced pg ttl cools fuel s = iret_11_4__trace_by (lcdb_3_2_1__fire_gated pg ttl cools) fuel s
 
 --@spec [IRET.10.4]
-||| AN INPUT prepares the net as Rete/NetworkTtl.idr does -- the sweep, then
-||| the data event or the tick -- and leaves the trackers: per-engine
-||| state, which a tick or an input does not read.
+||| AN INPUT is consumed by the net as Rete/NetworkTtl.idr has it -- the
+||| tick's clock move or the data event, neither retracting an expired
+||| fact -- and leaves the trackers: per-engine state, which a tick or an
+||| input does not read.
 public export
 iret_10_4__prepare_gated : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Rarc_5_6_2__input -> Lcdb_3_2_1__gated_state -> Lcdb_3_2_1__gated_state
 iret_10_4__prepare_gated pg ttl inp (cs, st) = (rarc_5_6_3__prepare_net pg ttl inp cs, st)
+
+--@spec [LCDB.3.2.1]
+--@spec [RARC.5.6.3]
+||| THE GATED PUMP: at its entry and before anything fires, the sweep of the
+||| expired `ttl` facts (Rete/NetworkTtl.idr's `rarc_5_6_3__sweep_net`,
+||| RARC.5.6.3), which reads no tracker; then the gated run, traced.
+public export
+lcdb_3_2_1__pump_gated : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1__cool -> Nat -> Lcdb_3_2_1__gated_state ->
+                         (Lcdb_3_2_1__gated_state, Iret_11_4__halt, List (Nat, Iret_7_1__token, Bool))
+lcdb_3_2_1__pump_gated pg ttl cools fuel (cs, st) = lcdb_3_2_1__run_gated_traced pg ttl cools fuel (rarc_5_6_3__sweep_net pg cs, st)
 
 --@spec [LCDB.3.2.1]
 ||| The verdicts of a trace: each firing's ordinal and whether the gate
@@ -328,13 +344,14 @@ lcdb_3_2_1__verdicts ((r, fs, ok) :: tr) = (r, ok) :: lcdb_3_2_1__verdicts tr
 
 --@spec [LCDB.3.2.1]
 ||| A FIXTURE'S STEPS on the gated engine, in its cadence: an input
-||| prepared, a pump under its fuel; the verdicts of every pump, in order.
+||| consumed, a pump under its fuel -- its sweep, then its gated run; the
+||| verdicts of every pump, in order.
 public export
 lcdb_3_2_1__run_steps_gated : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1__cool -> List Rarc_5_6_2__step -> Lcdb_3_2_1__gated_state ->
                               (Lcdb_3_2_1__gated_state, List (Nat, Bool))
 lcdb_3_2_1__run_steps_gated pg ttl cools [] s = (s, [])
 lcdb_3_2_1__run_steps_gated pg ttl cools (SInput inp :: ss) s = lcdb_3_2_1__run_steps_gated pg ttl cools ss (iret_10_4__prepare_gated pg ttl inp s)
-lcdb_3_2_1__run_steps_gated pg ttl cools (SPumpT fuel :: ss) s = case lcdb_3_2_1__run_gated_traced pg ttl cools fuel s of
+lcdb_3_2_1__run_steps_gated pg ttl cools (SPumpT fuel :: ss) s = case lcdb_3_2_1__pump_gated pg ttl cools fuel s of
   (s', h, tr) => case lcdb_3_2_1__run_steps_gated pg ttl cools ss s' of
     (s'', vs) => (s'', lcdb_3_2_1__verdicts tr ++ vs)
 
@@ -651,11 +668,13 @@ lcdb_3_2_1__uncooled_firing_is_plain pg ttl cools (MkClockedNet (MkTmsNet eng ro
         rewrite lcdb_3_2_1__uncooled_at cools r u in Refl
 
 --@derives [LCDB.3.2.1]
-||| THE FRAME: with no rule cooled, the gated traced pump's net, halt and
+||| THE FRAME: with no rule cooled, the gated traced run's net, halt and
 ||| trace are `iret_11_4__run_ttl_net_traced`'s, every firing admitted, and
-||| the trackers are the ones given. Every fixture the Idris model compared
-||| before this rung runs through the gated pump, and its agreement holds
-||| by this theorem.
+||| the trackers are the ones given, from every state. The gated pump and
+||| the plain pump sweep alike at their entry, so the frame reaches the
+||| pumps from the state that sweep leaves. Every fixture the Idris model
+||| compared before this rung runs through the gated pump, and its agreement
+||| holds by this theorem.
 export
 lcdb_3_2_1__no_cooldown_is_the_plain_pump : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (cools : List Lcdb_3_2_1__cool) -> (fuel : Nat) ->
                                             (cs : Iret_19_3__clocked_net) -> (st : Iret_10_4__trackers) -> lcdb_3_2_1__uncooled cools = True ->

@@ -625,7 +625,6 @@
     ;       ah_publish(lgra_8_1_type_ref)
     ;       ah_cache
     ;       ah_cache_delete
-    ;       ah_record_event(lgra_8_1_type_ref)
     ;       ah_withdraw(ident).
     %@spec [LGRA.10.1]
 :- type lgra_10_1_service_ref

@@ -30,13 +30,6 @@
     %@helper
 :- pred validate_file(resolved_file::in, validate_result::out) is det.
 
-    % The schemas that must carry a `hydrated_corr` slot, sorted and without
-    % duplicates. `HydratedSample` is not among them: `dsc.builtins` declares the
-    % slot on it.
-    %
-    %@spec [RHIM.2.2]
-:- func rhim_2_2_hydration_targets(resolved_file) = list(string).
-
     % Every finance construct a file writes, each `DS_VALIDATE_FINANCE_DEFERRED`.
     %
     %@helper
@@ -53,6 +46,7 @@
 :- import_module dsc.capability.
 :- import_module dsc.dialect.
 :- import_module dsc.expr.
+:- import_module dsc.parse_codes.
 :- import_module dsc.reserved.
 :- import_module dsc.cycle.
 :- import_module dsc.dstest.
@@ -108,12 +102,12 @@ validate_file(RF, Result) :-
     luni_4_3_unit_decls(RF, File ^ af_decls, UnitDeclErrors),
     list.foldl(lopq_10_1_representation, File ^ af_decls, [], RevOpaqueRepr),
     list.foldl(lgra_9_8_3_json_refused, File ^ af_decls, [], RevJson),
+    list.foldl(lgra_2_9_6_7_no_site_strings, File ^ af_decls, [], RevNoSite),
     lexp_7_3b_actions(RF, ActionErrors),
     lcrs_4_3_3_call_response_retired(RF, SiblingResponseErrors),
     lcyc_3_1_rule_graph(RF, CycleErrors),
     DialectErrors = ldia_3_4_1_gate(RF),
     lser_7_1_declarations(RF, SeriesErrors),
-    HydratedCorrErrors = lhyd_4_1_7_declared_hydrated_corr(RF),
     lnls_3_nolinscan(RF, NolinscanErrors),
     Errors = PlacementErrors ++ UsePlacementErrors ++ InitialErrors
         ++ reverse(RevSchemaErrors)
@@ -123,8 +117,9 @@ validate_file(RF, Result) :-
         ++ reverse(RevKeywords)
         ++ reverse(RevConstStrings) ++ ConstErrors
         ++ UnitDeclErrors ++ reverse(RevOpaqueRepr) ++ reverse(RevJson)
+        ++ reverse(RevNoSite)
         ++ ActionErrors ++ SiblingResponseErrors
-        ++ CycleErrors ++ DialectErrors ++ SeriesErrors ++ HydratedCorrErrors
+        ++ CycleErrors ++ DialectErrors ++ SeriesErrors
         ++ NolinscanErrors,
     % A deferred capability stands alone ([LCAP.2.1.5]): the `use` line's own
     % diagnostics are the whole answer. Severity decides the rest.
@@ -663,6 +658,267 @@ lgra_9_8_3_json_refused(Decl, !Errors) :-
     ),
     list.foldl(json_calls, Exprs, !Errors).
 
+%-----------------------------------------------------------------------------%
+% A brace that forms no site, in every string position -- [LGRA.2.9.6.7]
+%-----------------------------------------------------------------------------%
+
+    % Every string literal a declaration carries but the ones
+    % `check_interpolation` reads, an eligible action argument's own string,
+    % whose braces `lgra_2_9_6_7_scan_interp` judges. A `json()` argument is not
+    % walked: its braces are literal text ([LTSL.4.1]). A docstring and a unit's
+    % `label` are not values, and are not read.
+    %
+    %@spec [LGRA.2.9.6.7]
+    %@spec [LGRA.2.9.6.9]
+:- pred lgra_2_9_6_7_no_site_strings(ast_decl::in,
+                                     list(diagnostic)::in, list(diagnostic)::out)
+    is det.
+
+lgra_2_9_6_7_no_site_strings(Decl, !Errors) :-
+    list.foldl(no_site_string, decl_strings(Decl), !Errors).
+
+    %@helper
+:- pred no_site_string(pair(string, pos)::in,
+                       list(diagnostic)::in, list(diagnostic)::out) is det.
+
+no_site_string(Text - Pos, !Errors) :-
+    ( if
+        lgra_2_9_6_7_no_site(lgra_2_9_6_7_pieces(string.to_char_list(Text)),
+            What)
+    then
+        !:Errors = [no_site_brace(Pos, What) | !.Errors]
+    else
+        true
+    ).
+
+    %@helper
+:- func decl_strings(ast_decl) = list(pair(string, pos)).
+
+decl_strings(ad_schema(_)) = [].
+decl_strings(ad_rule(Rule)) = rule_strings(Rule).
+decl_strings(ad_const(Const)) = exprs_strings([Value]) :-
+    ( Const ^ acn_form = acf_value(_, Value)
+    ; Const ^ acn_form = acf_colon_literal(Value)
+    ).
+decl_strings(ad_series(Series)) = exprs_strings(
+    list.filter_map(persist_expr, Series ^ asr_opts)
+        ++ list.condense(list.map(series_line_exprs, Series ^ asr_lines))).
+decl_strings(ad_service(Service)) = exprs_strings(
+    list.condense(list.map(kwarg_defaults, Service ^ asv_kwargs))
+        ++ list.filter_map(hydration_expr, Service ^ asv_hydration)).
+decl_strings(ad_unit(Unit)) = exprs_strings(unit_exprs(Unit)).
+decl_strings(ad_opaque(_)) = [].
+decl_strings(ad_test(Test)) = test_strings(Test).
+decl_strings(ad_initial(Initial)) =
+    list.condense(list.map(test_initial_strings, Initial ^ ain_items)).
+decl_strings(ad_import(_)) = [].
+
+    %@helper
+:- func exprs_strings(list(lgra_9_3_1_expr)) = list(pair(string, pos)).
+
+exprs_strings(Exprs) = list.condense(list.map(expr_strings, Exprs)).
+
+    %@helper
+:- func expr_strings(lgra_9_3_1_expr) = list(pair(string, pos)).
+
+expr_strings(Expr) = Strings :-
+    ( if Expr = ex_string(Text, Pos) then
+        Strings = [Text - Pos]
+    else if
+        Expr = ex_call(ex_name(Callee), _, _),
+        Callee ^ id_name = "json"
+    then
+        Strings = []
+    else
+        Strings = exprs_strings(expr_children(Expr))
+    ).
+
+    % An `as` that is one string literal is `check_interpolation`'s, on every
+    % verb, as is an eligible verb's own string argument.
+    %
+    %@helper
+:- func rule_strings(ast_rule) = list(pair(string, pos)).
+
+rule_strings(Rule) =
+    exprs_strings(rule_predicates(Rule)
+        ++ list.map(let_expression, rule_let_bindings(Rule)))
+        ++ list.condense(list.map(action_strings_inert, rule_actions(Rule)))
+        ++ exprs_strings(list.condense(list.map(after_key_exprs,
+            after_clauses(Rule ^ ar_rhs ^ arr_afters)))).
+
+    %@helper
+:- func action_strings_inert(ast_action) = list(pair(string, pos)).
+
+action_strings_inert(Action) = Args ++ As ++ Continuations :-
+    Eligible = ( if lgra_2_9_6_8_eligible(Action ^ aac_head) then yes else no ),
+    Args = list.condense(list.map(arg_strings_inert(Eligible),
+        Action ^ aac_args ++ block_args(Action ^ aac_block))),
+    ( if Action ^ aac_as = yes(ex_string(_, _)) then
+        As = []
+    else
+        As = exprs_strings(optional(Action ^ aac_as))
+    ),
+    ( if Action ^ aac_block = aab_call(_, Conts) then
+        Continuations = exprs_strings(list.filter_map(continuation_expr, Conts))
+    else
+        Continuations = []
+    ).
+
+    %@helper
+:- func arg_strings_inert(bool, ast_action_arg) = list(pair(string, pos)).
+
+arg_strings_inert(_, aaa_flag(_)) = [].
+arg_strings_inert(Eligible, aaa_kwarg(_, Expr, _)) =
+    ( if Eligible = yes, Expr = ex_string(_, _) then [] else expr_strings(Expr) ).
+
+    %@helper
+:- func continuation_expr(ast_continuation) = lgra_9_3_1_expr is semidet.
+
+continuation_expr(acont_on(E, _, _)) = E.
+continuation_expr(acont_timeout(E, _, _)) = E.
+
+    %@helper
+:- func after_key_exprs(ast_after_clause) = list(lgra_9_3_1_expr).
+
+after_key_exprs(After) = [After ^ aaf_duration | optional(After ^ aaf_as)].
+
+    %@helper
+:- func persist_expr(ast_block_kwarg) = lgra_9_3_1_expr is semidet.
+
+persist_expr(abk_persist(E, _)) = E.
+
+    %@helper
+:- func series_line_exprs(ast_series_line) = list(lgra_9_3_1_expr).
+
+series_line_exprs(Line) = Time ++ Accuracy :-
+    Model = Line ^ asl_time,
+    (
+        Model = atm_all_time(_),
+        Time = []
+    ;
+        ( Model = atm_sliding(E, _)
+        ; Model = atm_tumbling(E, _)
+        ; Model = atm_sample(E, _)
+        ),
+        Time = [E]
+    ),
+    ( if
+        Line ^ asl_accuracy = yes(Acc),
+        ( Acc = aac_tolerance(A, _)
+        ; Acc = aac_confidence(A, _)
+        ; Acc = aac_delta(A, _)
+        )
+    then
+        Accuracy = [A]
+    else
+        Accuracy = []
+    ).
+
+    %@helper
+:- func hydration_expr(ast_hydration_field) = lgra_9_3_1_expr is semidet.
+
+hydration_expr(ahy_max_window(E, _)) = E.
+hydration_expr(ahy_max_limit(E, _)) = E.
+
+    %@helper
+:- func unit_exprs(ast_unit) = list(lgra_9_3_1_expr).
+
+unit_exprs(au_dimension(_, _, _, _, _)) = [].
+unit_exprs(au_scalar(_, _, _, _, _)) = [].
+unit_exprs(au_symbol(_, _, Body, _, _, _, _, _)) = Exprs :-
+    (
+        Body = aub_base,
+        Exprs = []
+    ;
+        Body = aub_affine(E),
+        Exprs = [E]
+    ;
+        Body = aub_tier2(E1, E2, _),
+        Exprs = [E1, E2]
+    ).
+unit_exprs(au_formula(_, _, Lines, _)) =
+    list.map(( func(L) = L ^ afl_body ), Lines).
+unit_exprs(au_fx_pair(_, _, _, _, Where, _, _, _)) = [Where].
+
+    %@helper
+:- func test_strings(ast_test) = list(pair(string, pos)).
+
+test_strings(Test) =
+    expr_strings(Test ^ tst_name)
+        ++ list.condense(list.map(test_section_strings, Test ^ tst_sections)).
+
+    %@helper
+:- func test_section_strings(ast_test_section) = list(pair(string, pos)).
+
+test_section_strings(tsec_initial(Items, _)) =
+    list.condense(list.map(test_initial_strings, Items)).
+test_section_strings(tsec_inputs(Ats, _)) =
+    list.condense(list.map(
+        ( func(At) = expr_strings(At ^ tat_when)
+            ++ list.condense(list.map(test_fact_strings, At ^ tat_facts)) ),
+        Ats)).
+test_section_strings(tsec_responses(Stubs, _)) =
+    list.condense(list.map(test_stub_strings, Stubs)).
+test_section_strings(tsec_produces(Assertions, _)) =
+    list.condense(list.map(
+        ( func(A) = test_head_strings(A ^ tas_head) ), Assertions)).
+test_section_strings(tsec_until(E, _)) = expr_strings(E).
+
+    %@helper
+:- func test_initial_strings(ast_test_initial) = list(pair(string, pos)).
+
+test_initial_strings(tini_fact(Fact)) = test_fact_strings(Fact).
+test_initial_strings(tini_cache(Key, Value, _)) = exprs_strings([Key, Value]).
+
+    %@helper
+:- func test_fact_strings(ast_test_fact) = list(pair(string, pos)).
+
+test_fact_strings(Fact) = test_args_strings(Fact ^ tfa_args).
+
+    %@helper
+:- func test_args_strings(list(ast_action_arg)) = list(pair(string, pos)).
+
+test_args_strings(Args) = list.condense(list.map(arg_strings_inert(no), Args)).
+
+    %@helper
+:- func test_stub_strings(ast_test_stub) = list(pair(string, pos)).
+
+test_stub_strings(Stub) =
+    test_args_strings(Stub ^ tstb_args)
+        ++ exprs_strings(optional(Stub ^ tstb_corr)
+            ++ optional(Stub ^ tstb_after))
+        ++ list.condense(list.map(test_reply_strings, Stub ^ tstb_replies)).
+
+    %@helper
+:- func test_reply_strings(ast_test_reply) = list(pair(string, pos)).
+
+test_reply_strings(trep_fact(Fact)) = test_fact_strings(Fact).
+test_reply_strings(trep_no_response(_)) = [].
+
+    %@helper
+:- func test_head_strings(ast_test_head) = list(pair(string, pos)).
+
+test_head_strings(thd_activated(_)) = [].
+test_head_strings(thd_emitted(_, Args, Where)) =
+    test_args_strings(Args) ++ test_where_strings(Where).
+test_head_strings(thd_published(_, Args, Where)) =
+    test_args_strings(Args) ++ test_where_strings(Where).
+test_head_strings(thd_retracted(_, Args)) = test_args_strings(Args).
+test_head_strings(thd_recorded(_)) = [].
+test_head_strings(thd_called(_, E)) = exprs_strings(optional(E)).
+test_head_strings(thd_cached(K, V)) = exprs_strings([K | optional(V)]).
+test_head_strings(thd_cache_deleted(K)) = expr_strings(K).
+test_head_strings(thd_logged(_, E)) = exprs_strings(optional(E)).
+test_head_strings(thd_wm_has(_, Args)) = test_args_strings(Args).
+test_head_strings(thd_wm_count(_, E)) = expr_strings(E).
+test_head_strings(thd_wm_empty) = [].
+
+    %@helper
+:- func test_where_strings(maybe(ast_test_where)) = list(pair(string, pos)).
+
+test_where_strings(no) = [].
+test_where_strings(yes(W)) = expr_strings(W ^ twh_predicate).
+
     %@helper
 :- func kwarg_defaults(ast_service_kwarg) = list(lgra_9_3_1_expr).
 
@@ -694,7 +950,11 @@ json_calls(E, !Errors) :-
 % Unit declarations -- [LUNI.4.3], [LUNI.4.5], [LUNI.4.6]
 %-----------------------------------------------------------------------------%
 %
-% The checks that resolve names stand down for a file with a whole-library import.
+% Every name a unit declaration links to is a bare `NAME`: a unit's dimension, a
+% formula's parameter and return types, a pair's dimensions and `via` schema. A
+% whole-library import binds the library's name alone, its declarations reached
+% as `lib.<name>` ([LIMP.2.1.2]), so it brings none of them into scope, and the
+% checks resolve every one in every file.
 
     % The count alone: `dsc.typecheck` reads the two lines' directions.
     %
@@ -722,9 +982,7 @@ luni_4_5_formula_arity(Decl, !Errors) :-
                              list(diagnostic)::out) is det.
 
 luni_4_3_unit_decls(RF, Decls, Errors) :-
-    Opaque = ( if list.member(D, Decls), whole_library_import(D) then yes
-        else no ),
-    list.foldl(unit_decl_checks(RF, Opaque), Decls, [], RevErrors0),
+    list.foldl(unit_decl_checks(RF), Decls, [], RevErrors0),
     luni_4_3_body_missing(RF, Decls, RevErrors0, RevErrors),
     Errors = reverse(RevErrors).
 
@@ -745,10 +1003,9 @@ luni_4_3_unit_decls(RF, Decls, Errors) :-
     % a library's own units as imported and refuse each scalar group's base.
     %
     % ⚠ ONLY A GROUP THIS FILE CAN SEE IS JUDGED. A unit whose dimension link
-    % names no declaration in `rf_units` -- one a whole-library import provides,
-    % which projects no names, or one declared nowhere, which
-    % `dv_unit_unknown_dimension` refuses -- has no base to compare with, and
-    % passes here.
+    % names no declaration in `rf_units` is declared nowhere this file can see,
+    % which `dv_unit_unknown_dimension` refuses; it has no base to compare
+    % with, and passes here.
     %
     %@spec [LUNI.4.3]
 :- pred luni_4_3_body_missing(resolved_file::in, list(ast_decl)::in,
@@ -825,23 +1082,14 @@ luni_4_3_not_base(RF, Seen, DimRef, Name, Base) :-
     ).
 
     %@helper
-:- pred whole_library_import(ast_decl::in) is semidet.
-
-whole_library_import(ad_import(Import)) :-
-    Import ^ ai_form = aif_qualified(_, _).
-
-    %@helper
-:- pred unit_decl_checks(resolved_file::in, bool::in, ast_decl::in,
+:- pred unit_decl_checks(resolved_file::in, ast_decl::in,
                          list(diagnostic)::in, list(diagnostic)::out) is det.
 
-unit_decl_checks(RF, Opaque, Decl, !Errors) :-
+unit_decl_checks(RF, Decl, !Errors) :-
     ( if Decl = ad_unit(Unit) then
         (
             Unit = au_symbol(Symbol, Dimension, Body, _, _, _, _, DimRef),
-            ( if
-                Opaque = no,
-                not dimension_or_scalar(RF, Dimension ^ id_name)
-            then
+            ( if not dimension_or_scalar(RF, Dimension ^ id_name) then
                 !:Errors = [with_hint(error_at(dv_unit_unknown_dimension,
                     Dimension ^ id_pos,
                     "`unit " ++ Symbol ^ id_name ++ ": " ++ Dimension ^ id_name
@@ -857,24 +1105,47 @@ unit_decl_checks(RF, Opaque, Decl, !Errors) :-
             luni_4_3_tier2_body(Symbol, Body, !Errors)
         ;
             Unit = au_formula(Name, _, Lines, _),
-            ( if Opaque = no then
-                list.foldl(luni_4_5_formula_line(RF, Name), Lines, !Errors)
-            else
-                true
-            ),
+            list.foldl(luni_4_5_formula_line(RF, Name), Lines, !Errors),
             list.foldl(lgra_9_8_11_formula_body(RF), Lines, !Errors)
         ;
             Unit = au_fx_pair(Name, From, To, Via, Selector, Num, Den, _),
-            luni_4_6_fx_pair(RF, Opaque, Name, From, To, Via, Selector, Num,
-                Den, !Errors)
+            luni_4_6_fx_pair(RF, Name, From, To, Via, Selector, Num, Den,
+                !Errors)
         ;
-            ( Unit = au_dimension(_, _, _, _, _)
-            ; Unit = au_scalar(_, _, _, _, _)
-            )
+            Unit = au_dimension(Name, Storage, _, _, _),
+            luni_4_1_1_storage("unit dimension", Name, Storage, !Errors)
+        ;
+            Unit = au_scalar(Name, Storage, _, _, _),
+            luni_4_1_1_storage("unit scalar", Name, Storage, !Errors)
         )
     else
         true
     ).
+
+    % A group's `storage` is one of the two types [LUNI.4.1.1] admits,
+    % refused at the declaration whether or not any slot takes the group.
+    %
+    %@spec [LUNI.4.1.1]
+:- pred luni_4_1_1_storage(string::in, ident::in, ident::in,
+                           list(diagnostic)::in, list(diagnostic)::out) is det.
+
+luni_4_1_1_storage(Form, Name, Storage, !Errors) :-
+    ( if luni_4_1_1_storage_type(Storage ^ id_name) then
+        true
+    else
+        !:Errors = [with_hint(error_at(dv_unit_bad_storage, Storage ^ id_pos,
+            "`" ++ Form ++ " " ++ Name ^ id_name ++ "` declares `storage "
+                ++ Storage ^ id_name ++ "`, which is not a storage type "
+                ++ "([LUNI.4.1.1])"),
+            "write `storage Float` or `storage Int`")
+            | !.Errors]
+    ).
+
+    %@spec [LUNI.4.1.1]
+:- pred luni_4_1_1_storage_type(string::in) is semidet.
+
+luni_4_1_1_storage_type("Float").
+luni_4_1_1_storage_type("Int").
 
     %@helper
 :- pred dimension_or_scalar(resolved_file::in, string::in) is semidet.
@@ -1053,61 +1324,57 @@ formula_symbol(RF, Formula, Symbol, !Errors) :-
     is det.
 
 lgra_9_8_11_formula_body(RF, Line, !Errors) :-
-    lgra_9_8_11_body_calls(RF, Line ^ afl_name, Line ^ afl_body, !Errors),
+    lgra_9_8_11_body_calls(Line ^ afl_name, Line ^ afl_body, !Errors),
     % The parameter is no constant, whatever `const` shares its name.
     Scope = RF ^ rf_consts :=
         map.delete(RF ^ rf_consts, Line ^ afl_param ^ id_name),
     ltim_14_3_rule_expression(Scope, Line ^ afl_body, !Errors).
 
-    %@helper
-:- pred lgra_9_8_11_body_calls(resolved_file::in, ident::in, lgra_9_3_1_expr::in,
+    % Bodies are not typed, so this is the only check a call in one meets. It
+    % refuses every name but a built-in's: a formula's function, an unknown
+    % name and a name the file binds to something else alike.
+    %
+    %@spec [LGRA.9.8.11]
+:- pred lgra_9_8_11_body_calls(ident::in, lgra_9_3_1_expr::in,
                                list(diagnostic)::in, list(diagnostic)::out)
     is det.
 
-lgra_9_8_11_body_calls(RF, Function, E, !Errors) :-
+lgra_9_8_11_body_calls(Function, E, !Errors) :-
     ( if
         E = ex_call(ex_name(Id), _, _),
-        not lgra_22_7_builtin_fn(Id ^ id_name),
-        lgra_9_8_11_formula_function(RF, Id ^ id_name, _)
+        not lgra_22_7_builtin_fn(Id ^ id_name)
     then
         !:Errors = [with_hint(error_at(dv_unknown_function, Id ^ id_pos,
             "`" ++ Function ^ id_name ++ "`'s body calls `" ++ Id ^ id_name
-                ++ "`, a formula's function: every call in a formula's body is "
-                ++ "to a built-in ([LGRA.9.8.11])"),
+                ++ "`, which is not a built-in: every call in a formula's body "
+                ++ "is to a built-in ([LGRA.9.8.11])"),
             "the builtins are: "
                 ++ string.join_list(", ", admitted_builtin_names))
             | !.Errors]
     else
         true
     ),
-    list.foldl(lgra_9_8_11_body_calls(RF, Function), expr_children(E), !Errors).
+    list.foldl(lgra_9_8_11_body_calls(Function), expr_children(E), !Errors).
 
     %@spec [LUNI.4.6]
-:- pred luni_4_6_fx_pair(resolved_file::in, bool::in, ident::in, ident::in,
+:- pred luni_4_6_fx_pair(resolved_file::in, ident::in, ident::in,
                           ident::in, ident::in, lgra_9_3_1_expr::in, ident::in,
                           ident::in,
                           list(diagnostic)::in, list(diagnostic)::out) is det.
 
-luni_4_6_fx_pair(RF, Opaque, Name, From, To, Via, Selector, Num, Den,
-        !Errors) :-
+luni_4_6_fx_pair(RF, Name, From, To, Via, Selector, Num, Den, !Errors) :-
     Pair = "`unit fx_pair " ++ Name ^ id_name ++ "`",
-    ( if Opaque = no then
-        list.foldl(fx_dimension(RF, Pair), [From, To], !Errors)
-    else
-        true
-    ),
+    list.foldl(fx_dimension(RF, Pair), [From, To], !Errors),
     ( if
         map.search(RF ^ rf_types, Via ^ id_name, ViaEntry),
         ViaEntry = te_schema(Schema)
     then
         list.foldl(fx_field(Pair, Schema), [Num, Den], !Errors)
-    else if Opaque = no then
+    else
         !:Errors = [with_hint(error_at(dv_fx_pair_unknown_schema, Via ^ id_pos,
             Pair ++ ": `via " ++ Via ^ id_name ++ "` names no declared schema "
                 ++ "([LUNI.4.6])"),
             "declare the schema whose facts publish the rate") | !.Errors]
-    else
-        true
     ),
     ( if fx_selector(Selector) then
         true
@@ -1466,7 +1733,8 @@ luni_8_4_const(RF, Const, Expr, !Errors) :-
 
     % A right-hand side that does not fold and that nothing has refused is no
     % compile-time constant. An interpolation site in one of its strings is
-    % `const_inert_strings`' refusal.
+    % `const_inert_strings`' refusal, and a brace that forms no site
+    % `lgra_2_9_6_7_no_site_strings`'.
     %
     %@spec [LEXP.8.8]
 :- pred lexp_8_8_not_constant(resolved_file::in, ast_const::in,
@@ -1475,7 +1743,8 @@ luni_8_4_const(RF, Const, Expr, !Errors) :-
     is det.
 
 lexp_8_8_not_constant(RF, Const, Expr, Before, !Errors) :-
-    list.foldl(inert_string, inert_strings(Expr), [], Inert),
+    list.foldl(inert_string, inert_strings(Expr), [], Inert0),
+    list.foldl(no_site_string, expr_strings(Expr), Inert0, Inert),
     ( if
         list.length(!.Errors) = Before,
         Inert = [],
@@ -1721,9 +1990,7 @@ body_binding(Body) =
 
 llex_9_5_name(Site - Id, !Errors) :-
     Word = Id ^ id_name,
-    ( if corpus_still_names(Site, Word) then
-        true
-    else if control_plane_modifier(Word) then
+    ( if control_plane_modifier(Word) then
         !:Errors = [with_hint(error_at(dv_reserved_meta_kwarg, Id ^ id_pos,
             "`" ++ Word ++ "` is an engine control-plane modifier and cannot "
                 ++ "be a " ++ site_name(Site) ++ " name ([LLEX.9.5])"),
@@ -1732,6 +1999,12 @@ llex_9_5_name(Site - Id, !Errors) :-
             | !.Errors]
     else if llex_9_6_reserved_word(Word, By) then
         !:Errors = [reserved_row(Site, Id, By) | !.Errors]
+    else if Word = "_" then
+        % Reserved with no meaning, and no [LLEX.9.6] row.
+        !:Errors = [with_hint(error_at(dv_hard_keyword_name, Id ^ id_pos,
+            "`_` alone is a reserved word with no meaning and cannot be a "
+                ++ site_name(Site) ++ " name ([LLEX.9.5])"),
+            "give it a name: DS has no discard binding") | !.Errors]
     else if quantile_fn(Word) then
         ( if Site = ns_slot then
             !:Errors = [companion_collision(Id, "percentile") | !.Errors]
@@ -1741,12 +2014,6 @@ llex_9_5_name(Site - Id, !Errors) :-
     else
         true
     ).
-
-    %@helper
-:- pred corpus_still_names(name_site::in, string::in) is semidet.
-
-corpus_still_names(ns_slot, "response").
-corpus_still_names(ns_service_kwarg, "field").
 
     %@helper
 :- func reserved_row(name_site, ident, reserved_by) = diagnostic.
@@ -1880,7 +2147,71 @@ lgra_6_6_7_rate_mods(Decl, !Errors) :-
 
 lgra_13_5_series_windows(RF, Decl, !Errors) :-
     ( if Decl = ad_series(S) then
-        list.foldl(lgra_13_5_line(RF), S ^ asr_lines, !Errors)
+        list.foldl(lgra_13_5_line(RF), S ^ asr_lines, !Errors),
+        list.foldl(lsmp_5_1_sample_size, S ^ asr_lines, !Errors),
+        list.foldl2(lgra_13_5_one_sample_size, S ^ asr_lines, no, _, !Errors)
+    else
+        true
+    ).
+
+    % A `sample <n>` line's `n` is its reservoir's capacity, carried as a
+    % uint32 (`max_samples`), so one above 4294967295 is refused as a block's
+    % `capacity` is ([LSER.13.14]), before the lowering's conversion is reached.
+    % A count that is not positive is `lgra_13_5_line`'s.
+    %
+    %@spec [LSMP.5.1]
+:- pred lsmp_5_1_sample_size(ast_series_line::in,
+                             list(diagnostic)::in, list(diagnostic)::out) is det.
+
+lsmp_5_1_sample_size(Line, !Errors) :-
+    ( if
+        Line ^ asl_time = atm_sample(ex_int(N, Pos), _),
+        N > 4294967295i64
+    then
+        !:Errors = [with_hint(error_at(dv_capacity_too_large, Pos,
+            "`sample " ++ int64_to_string(N) ++ "` is above 4294967295, the "
+                ++ "largest reservoir ([LSMP.5.1])"),
+            "a sample size is carried as a uint32; sample fewer") | !.Errors]
+    else
+        true
+    ).
+
+    % A block's `sample` lines share one reservoir per identity ([LSMP.5.1]),
+    % so they declare one `n`: a line whose `n` differs from the first
+    % positive one is refused at that line. A count that is not positive is
+    % `lgra_13_5_line`'s, and is not compared.
+    %
+    %@spec [LGRA.13.5]
+:- pred lgra_13_5_one_sample_size(ast_series_line::in,
+                                  maybe(pair(int64, pos))::in,
+                                  maybe(pair(int64, pos))::out,
+                                  list(diagnostic)::in, list(diagnostic)::out)
+    is det.
+
+lgra_13_5_one_sample_size(Line, !First, !Errors) :-
+    ( if
+        Line ^ asl_time = atm_sample(ex_int(N, Pos), _),
+        N > 0i64
+    then
+        (
+            !.First = no,
+            !:First = yes(N - Pos)
+        ;
+            !.First = yes(Size - SizePos),
+            ( if N = Size then
+                true
+            else
+                !:Errors = [with_hint(error_with(dv_series_sample_sizes_differ,
+                    Pos,
+                    "`sample " ++ int64_to_string(N) ++ "`: a block's `sample` "
+                        ++ "lines share one reservoir, and an earlier line "
+                        ++ "declares `sample " ++ int64_to_string(Size)
+                        ++ "` ([LGRA.13.5])",
+                    SizePos, "the block's first `sample` size"),
+                    "give every `sample` line in the block the same size")
+                    | !.Errors]
+            )
+        )
     else
         true
     ).
@@ -1901,8 +2232,16 @@ lgra_13_5_series_windows(RF, Decl, !Errors) :-
     is det.
 
 lgra_2_8_11_time_expr_names(RF, Decl, !Errors) :-
-    list.foldl(lgra_2_8_11_name(RF),
-        list.filter_map(time_site_name, decl_time_expr_sites(Decl)), !Errors).
+    % A series window that names no `Duration` constant is [LGRA.13.5]'s
+    % DS_VALIDATE_SERIES_WINDOW_NOT_DURATION (`lgra_13_5_line`), the clause
+    % for that position.
+    ( if Decl = ad_series(_) then
+        true
+    else
+        list.foldl(lgra_2_8_11_name(RF),
+            list.filter_map(time_site_name, decl_time_expr_sites(Decl)),
+            !Errors)
+    ).
 
     % Every `UNIT_LIT` at those same positions whose nanoseconds lie outside
     % int64 is refused at the literal; none is wrapped ([LUNI.2.4.1]). A suffix
@@ -2104,13 +2443,27 @@ cooldown_time_name(Arg) =
 timeout_time_name(Cont) =
     ( if Cont = acont_timeout(E, _, _) then expr_time_name(E) else [] ).
 
-    %@helper
+    % A `sliding` / `tumbling` window is a `time_expr` ([LGRA.2.8.1]), or it is
+    % DS_VALIDATE_SERIES_WINDOW_NOT_DURATION, on every line, read or not. A
+    % duration that is not positive is DS_VALIDATE_SERIES_NONPOSITIVE_WINDOW,
+    % as is a `sample` count that is not.
+    %
+    %@spec [LGRA.13.5]
 :- pred lgra_13_5_line(resolved_file::in, ast_series_line::in,
                        list(diagnostic)::in, list(diagnostic)::out) is det.
 
 lgra_13_5_line(RF, Line, !Errors) :-
     Time = Line ^ asl_time,
     ( if
+        ( Time = atm_sliding(W, _) ; Time = atm_tumbling(W, _) ),
+        not lgra_13_5_duration(RF, W)
+    then
+        !:Errors = [with_hint(error_at(dv_series_window_not_duration,
+            expr_start(W),
+            "a series window is a duration, a `time` literal or a `time` "
+                ++ "const, and this one is not ([LGRA.13.5])"),
+            "write the window with a time unit, such as `10_min`") | !.Errors]
+    else if
         ( Time = atm_sliding(E, _), What = "a window duration"
         ; Time = atm_tumbling(E, _), What = "a window duration"
         ; Time = atm_sample(E, _), What = "a sample count"
@@ -2125,6 +2478,39 @@ lgra_13_5_line(RF, Line, !Errors) :-
             | !.Errors]
     else
         true
+    ).
+
+    % The window is a duration, or another check's to report:
+    %   * a `UNIT_LIT` in a time unit, whatever its magnitude: one outside int64
+    %     is [LUNI.2.4.1]'s (`luni_2_4_1_time_expr_literals`);
+    %   * a `NAME` of a constant that types as a `Duration`, or of one that types
+    %     as nothing, whose own declaration is refused and is that
+    %     declaration's to report, as `lgra_2_8_11_name` does;
+    %   * the negation of either, whose sign the positivity check judges.
+    % Fails on an `Int`, a unit literal of another dimension, a name of a
+    % constant of another type, and a name of no constant.
+    %
+    %@helper
+:- pred lgra_13_5_duration(resolved_file::in, lgra_9_3_1_expr::in) is semidet.
+
+lgra_13_5_duration(RF, E) :-
+    (
+        E = ex_unit(_, Suffix, _),
+        luni_10_2_time_unit(llex_12_5_symbol_of(Suffix), _)
+    ;
+        E = ex_name(Id),
+        map.contains(RF ^ rf_consts, Id ^ id_name),
+        Scope = rule_scope(ident("const", Id ^ id_pos), map.init, map.init,
+            map.init, map.init, map.init),
+        Env = type_env(RF, Scope, set.init),
+        ( if type_of_expr(Env, E) = ty_known(Known) then
+            Known ^ dt_leaf = lk_duration
+        else
+            true
+        )
+    ;
+        E = ex_unary(uo_neg, Inner, _),
+        lgra_13_5_duration(RF, Inner)
     ).
 
     %@helper
@@ -2631,15 +3017,30 @@ lgra_5_10_slot(RF, Lifecycle, Field, !Errors) :-
         % `ts` is the engine's slot: require-all does not reach it.
         list.foldl(lfac_9_1_ts_marked, Markers, !Errors)
     else if Lifecycle = al_logical(_) then
-        ( if has_identity_marker(Markers) then
-            true
-        else
+        % Exactly one identity marker: none is REQUIRED, more than one, the
+        % same marker repeated included, is MULTIPLE. `sampled` and `retained`
+        % are no identity marker and do not count.
+        list.filter_map(identity_marker, Markers, Words),
+        (
+            Words = [],
             D = with_hint(error_at(dv_identity_role_required, Pos,
                 "slot `" ++ Name ++ "`: every slot of a `logical` schema must "
                     ++ "be marked `key` or `mutable` ([LGRA.5.10] / "
                     ++ "[LFAC.1.7.4])"),
                 "`key` slots form the schema's identity key; `mutable` slots "
                     ++ "are payload"),
+            !:Errors = [D | !.Errors]
+        ;
+            Words = [_]
+        ;
+            Words = [_, _ | _],
+            D = with_hint(error_at(dv_identity_role_multiple, Pos,
+                "slot `" ++ Name ++ "` is marked `"
+                    ++ string.join_list(" ", Words) ++ "`: every slot of a "
+                    ++ "`logical` schema carries exactly one of `key` or "
+                    ++ "`mutable` ([LGRA.5.10] / [LFAC.1.7.4])"),
+                "keep `key` if the slot is part of the fact's identity, or "
+                    ++ "`mutable` if it is payload"),
             !:Errors = [D | !.Errors]
         )
     else
@@ -2652,8 +3053,8 @@ lgra_5_10_slot(RF, Lifecycle, Field, !Errors) :-
 % Capacity -- [LSTR.11.1]
 %-----------------------------------------------------------------------------%
 
-    % `capacity N` on a slot: `String` only, and `N >= 1`. `dsc.lower` encodes an `N`
-    % above a `uint32` as no capacity.
+    % `capacity N` on a slot: `String` only, and `1 =< N =< 4294967295`, the
+    % range of the `uint32` the slot's capacity is carried in.
     %
     %@spec [LSTR.11.1]
 :- pred lstr_11_1_capacity(ast_field::in,
@@ -2674,6 +3075,13 @@ lstr_11_1_capacity(Field, !Errors) :-
             !:Errors = [error_at(dv_capacity_not_positive, Pos,
                 "slot `" ++ Name ++ "`: `capacity " ++ int64_to_string(N)
                     ++ "` must be at least 1 ([LSTR.11.1])") | !.Errors]
+        else if Lit ^ tk_tok = int_lit(N), N > 4294967295i64 then
+            !:Errors = [with_hint(error_at(dv_capacity_too_large, Pos,
+                "slot `" ++ Name ++ "`: `capacity " ++ int64_to_string(N)
+                    ++ "` is above 4294967295, the largest capacity "
+                    ++ "([LSTR.11.1])"),
+                "a capacity is carried as a uint32; drop the `capacity` for "
+                    ++ "no bound") | !.Errors]
         else
             true
         )
@@ -2696,16 +3104,6 @@ lfac_9_1_ts_marked(Marker, !Errors) :-
             | !.Errors]
     else
         true
-    ).
-
-    %@helper
-:- pred has_identity_marker(list(ast_marker)::in) is semidet.
-
-has_identity_marker([M | Ms]) :-
-    ( if identity_marker(M, _) then
-        true
-    else
-        has_identity_marker(Ms)
     ).
 
     % Only two of the four markers are identity roles.
@@ -2867,77 +3265,6 @@ lexp_7_3b_actions(RF, Errors) :-
     Nested = list.map_corresponding(rule_errors(RF), Rules, RF ^ rf_scopes),
     Errors = list.condense(Nested).
 
-    % A hydration target that declares `hydrated_corr` at a type other than `String`,
-    % `String?` included. Imported schemas are checked too.
-    %
-    %@spec [LHYD.4.1.7]
-:- func lhyd_4_1_7_declared_hydrated_corr(resolved_file) = list(diagnostic).
-
-lhyd_4_1_7_declared_hydrated_corr(RF) = Errors :-
-    Targets = rhim_2_2_hydration_targets(RF),
-    Schemas = list.condense(list.map(snd, RF ^ rf_library_modules))
-        ++ list.filter_map(schema_of, RF ^ rf_ast ^ af_decls),
-    Errors = list.filter_map(wrong_hydrated_corr(Targets), Schemas).
-
-    %@helper
-:- func schema_of(ast_decl) = ast_schema is semidet.
-
-schema_of(ad_schema(S)) = S.
-
-    %@helper
-:- func wrong_hydrated_corr(list(string), ast_schema) = diagnostic is semidet.
-
-wrong_hydrated_corr(Targets, S) = D :-
-    Name = S ^ as_name ^ id_name,
-    list.member(S ^ as_own, Targets),
-    list.find_first_match(
-        ( pred(F::in) is semidet :- F ^ af_name ^ id_name = "hydrated_corr" ),
-        S ^ as_fields, Field),
-    not (
-        Field ^ af_type ^ id_name = "String",
-        Field ^ af_nullable = non_null
-    ),
-    Declared = Field ^ af_type ^ id_name
-        ++ ( if Field ^ af_nullable = nullable then "?" else "" ),
-    D = with_hint(error_at(dv_type_mismatch, Field ^ af_type ^ id_pos,
-        "schema `" ++ Name ++ "` carries hydrated facts, so its `hydrated_corr` "
-            ++ "must be `String`; it is declared `" ++ Declared
-            ++ "` ([LHYD.4.1.7])"),
-        "declare `hydrated_corr: String`, or drop the slot -- the compiler "
-            ++ "supplies it").
-
-rhim_2_2_hydration_targets(RF) = Targets :-
-    Rules = list.filter_map(rule_of, RF ^ rf_ast ^ af_decls),
-    PerRule = list.map_corresponding(rule_hydration_targets(RF), Rules,
-        RF ^ rf_scopes),
-    Targets = list.sort_and_remove_dups(list.condense(PerRule)).
-
-    %@helper
-:- func rule_hydration_targets(resolved_file, ast_rule, rule_scope)
-    = list(string).
-
-rule_hydration_targets(RF, Rule, Scope) = Read :-
-    Env = type_env(RF, Scope, set.init),
-    Read = list.condense(list.map(hydrated_corr_reads(Env),
-        rule_expressions(Rule))).
-
-    %@helper
-:- func hydrated_corr_reads(type_env, lgra_9_3_1_expr) = list(string).
-
-hydrated_corr_reads(Env, Expr) = Here ++ Below :-
-    ( if
-        Expr = ex_slot(Base, Field, _),
-        Field ^ id_name = "hydrated_corr",
-        type_of_expr(Env, Base) = ty_known(BaseType),
-        BaseType ^ dt_leaf = lk_fact(SchemaName)
-    then
-        Here = [SchemaName]
-    else
-        Here = []
-    ),
-    Below = list.condense(list.map(hydrated_corr_reads(Env),
-        expr_children(Expr))).
-
     %@helper
 :- func rule_of(ast_decl) = ast_rule is semidet.
 
@@ -2972,7 +3299,7 @@ rule_errors(RF, Rule, Scope) = Errors :-
     list.foldl(lcrs_8_1_call_rate, rule_actions(Rule), [], RevRates0),
     list.foldl(lrst_1_3_legacy_as_colon, rule_actions(Rule), RevRates0,
         RevRates),
-    list.foldl(lsco_4_5_9_withdraw_scope(Scope), rule_actions(Rule),
+    list.foldl(lsco_4_5_9_withdraw_scope(RF, Scope), rule_actions(Rule),
         [], RevWithdrawScope),
     lcyc_3_3_3_withdraw_emit(RF, Scope, Rule, WithdrawEmit0),
     withdrawn_binding_used(Rule, WithdrawnUsed),
@@ -2980,9 +3307,7 @@ rule_errors(RF, Rule, Scope) = Errors :-
     list.foldl(lgra_10_1_1_log_level, rule_actions(Rule), [], RevLevels),
     lcco_11_1_on_predicates(Env, Rule, [], RevResponseFields0),
     list.foldl(lcrs_17_2_no_response_continuation(RF), rule_actions(Rule),
-        RevResponseFields0, RevResponseFields1),
-    list.foldl(lgra_10_1_5_record_event, rule_actions(Rule),
-        RevResponseFields1, RevResponseFields),
+        RevResponseFields0, RevResponseFields),
     list.foldl(ladp_8_2_3_service(RF), rule_actions(Rule), [], RevServices),
     llet_12_3_forward_refs(Rule, ForwardRefs),
     inert_interpolation(Rule, Inert),
@@ -3028,6 +3353,7 @@ rule_errors(RF, Rule, Scope) = Errors :-
     ltim_2_7_3_within_exceeds_ttl(RF, Rule ^ ar_lhs, WithinTtl),
     list.foldl(lgra_9_8_2_embedded_read, rule_let_bindings(Rule),
         [], RevEmbeddedReads),
+    lgra_9_8_2_rule_body_read(Rule, BodyReads),
     list.foldl(lecc_1_4_error_depth, rule_actions(Rule), [], RevErrorDepth),
     list.foldl(lecc_6_4_error_family, rule_actions(Rule), [], RevErrorFamily),
     lcco_10_2_chain_depth(Rule, ChainDepth),
@@ -3057,7 +3383,7 @@ rule_errors(RF, Rule, Scope) = Errors :-
         ++ reverse(RevRetains) ++ reverse(RevCacheTtls)
         ++ reverse(RevUnsatisfiable)
         ++ reverse(RevZeroWithin) ++ WithinTtl
-        ++ reverse(RevEmbeddedReads)
+        ++ reverse(RevEmbeddedReads) ++ BodyReads
         ++ reverse(RevErrorDepth) ++ reverse(RevErrorFamily)
         ++ ChainDepth ++ NestedAs ++ CallCooldowns
         ++ reverse(RevRedundantCasts)
@@ -3599,7 +3925,7 @@ lcst_4_5_1_redundant_cast(Env, E, !Errors) :-
     list.foldl(lcst_4_5_1_redundant_cast(Env), expr_children(E), !Errors).
 
 %-----------------------------------------------------------------------------%
-% `+nolinscan` -- [LNLS.3.1], [LNLS.3.6] to [LNLS.3.10]
+% `+nolinscan` -- [LNLS.3.1], [LNLS.3.7] to [LNLS.3.10]
 %-----------------------------------------------------------------------------%
 %
 % Each refuses a construct whose cost grows with data rather than with a
@@ -3614,7 +3940,6 @@ lcst_4_5_1_redundant_cast(Env, E, !Errors) :-
             ).
 
     %@spec [LNLS.3.1]
-    %@spec [LNLS.3.6]
     %@spec [LNLS.3.7]
     %@spec [LNLS.3.8]
     %@spec [LNLS.3.9]
@@ -3685,6 +4010,11 @@ lnls_rule(RF, Rule - Scope, !Seen, !Errors) :-
     Bodies = list.condense(list.map(lnls_bodies, Rule ^ ar_lhs)),
     list.foldl2(lnls_body(RF), Bodies, !Seen, !Errors),
     list.foldl2(lnls_expr(Env), rule_expressions(Rule), !Seen, !Errors).
+
+    % A `String` a rule computes at run time may reach a fact it asserts: it
+    % interns as a fact-carried string does, in time sub-linear in the table
+    % ([LNLS.5.5]), so `linear_scan: false` refuses nothing here. The refusal
+    % is `realtime`'s ([LCAP.2.1.2.1]), which this edition defers.
 
     %@helper
 :- func lnls_bodies(ast_lhs_clause) = list(ast_pattern_body).
@@ -4261,10 +4591,44 @@ spelled_duration(Span) = Text :-
     ).
 
 %-----------------------------------------------------------------------------%
-% Read functions in a `let` -- [LGRA.9.8.2]
+% Where a read function may appear -- [LGRA.9.8.2]
 %-----------------------------------------------------------------------------%
+%
+% A read function is a `let`'s whole right-hand side, or anywhere in a `where`
+% ([LSTO.4.3.1a]). `lgra_9_8_2_embedded_read` refuses one embedded in a `let`'s
+% right-hand side and `lgra_9_8_2_rule_body_read` one anywhere else in a rule.
+% An interpolation segment takes a path and no call, so `interp_path` refuses
+% one there ([LGRA.2.9.6.9]).
 
-    % The `let` half only: a `cached()` embedded in a `let`'s right-hand side.
+    % Every expression a rule's body carries but its `let`s: the actions'
+    % arguments and `as` keys, a `call`'s continuation predicates, and each
+    % `after`'s duration and key, nested bodies included.
+    %
+    %@spec [LGRA.9.8.2]
+:- pred lgra_9_8_2_rule_body_read(ast_rule::in, list(diagnostic)::out) is det.
+
+lgra_9_8_2_rule_body_read(Rule, Errors) :-
+    Rhs = Rule ^ ar_rhs,
+    Exprs = list.condense(list.map(action_expressions, Rhs ^ arr_actions))
+        ++ list.condense(list.map(after_expressions, Rhs ^ arr_afters)),
+    list.foldl(body_read, list.condense(list.map(read_calls, Exprs)),
+        [], RevErrors),
+    Errors = list.reverse(RevErrors).
+
+    %@helper
+:- pred body_read(ident::in, list(diagnostic)::in, list(diagnostic)::out)
+    is det.
+
+body_read(Callee, !Errors) :-
+    Name = Callee ^ id_name,
+    !:Errors = [with_hint(error_at(dv_let_impure_embedded, Callee ^ id_pos,
+        "`" ++ Name ++ "()` is read outside a `let`'s right-hand side and a "
+            ++ "`where`, the two places a read function may appear "
+            ++ "([LGRA.9.8.2])"),
+        "bind it on its own -- `let x = " ++ Name ++ "(...)` -- and use `x` "
+            ++ "here") | !.Errors].
+
+    % A `cached()` embedded in a `let`'s right-hand side.
     %
     %@spec [LGRA.9.8.2]
 :- pred lgra_9_8_2_embedded_read(ast_let_binding::in,
@@ -5036,22 +5400,6 @@ no_response_on(Service, Continuation, !Errors) :-
 
 called_service(RF, asr_bare(Path), Service) :-
     map.search(RF ^ rf_services, dotted(Path), Service).
-
-    % No hint: the clause has the message name no replacement.
-    %
-    %@spec [LGRA.10.1.5]
-:- pred lgra_10_1_5_record_event(ast_action::in,
-                                 list(diagnostic)::in, list(diagnostic)::out)
-    is det.
-
-lgra_10_1_5_record_event(Action, !Errors) :-
-    ( if Action ^ aac_head = aah_record_event(_) then
-        !:Errors = [error_at(dv_record_event_retired, Action ^ aac_pos,
-            "`record_event` is retired and is not an action ([LGRA.10.1.5])")
-            | !.Errors]
-    else
-        true
-    ).
 
     %@spec [LGRA.10.1.1]
 :- pred lgra_10_1_1_log_level(ast_action::in,
@@ -6906,7 +7254,12 @@ action_strings(Env, Action, !Errors) :-
     ),
     Args = Action ^ aac_args ++ block_args(Action ^ aac_block),
     Eligible = ( if lgra_2_9_6_8_eligible(Action ^ aac_head) then yes else no ),
-    list.foldl(arg_strings(Env, Eligible), Args, !Errors),
+    Kept = list.filter(
+        ( pred(A::in) is semidet :-
+            not lgra_10_3_7_key_arg(Action ^ aac_head, A)
+        ), Args),
+    list.foldl(lgra_10_3_7_key_escapes(Action ^ aac_head), Args, !Errors),
+    list.foldl(arg_strings(Env, Eligible), Kept, !Errors),
     % A string inside a non-string `as` is an operand, so inert.
     ( if Action ^ aac_as = yes(ex_string(AsText, AsPos)) then
         lgra_2_9_4_check_escapes(AsText, AsPos, !Errors),
@@ -6917,9 +7270,33 @@ action_strings(Env, Action, !Errors) :-
         true
     ).
 
-    % `record_event` is refused as retired ([LGRA.10.1.5]); its arguments are
-    % still checked as an `emit`'s.
+    % A `cache` or `cache_delete` key is a literal, and one that is not is
+    % `lgra_10_3_7_cache_key`'s one refusal, so it takes no inert-position code
+    % besides. Its escapes are still checked.
     %
+    %@spec [LGRA.10.3.7]
+:- pred lgra_10_3_7_key_arg(ast_action_head::in, ast_action_arg::in)
+    is semidet.
+
+lgra_10_3_7_key_arg(Head, aaa_kwarg(Name, _, _)) :-
+    ( Head = aah_cache ; Head = aah_cache_delete ),
+    Name ^ id_name = "key".
+
+    %@spec [LGRA.10.3.7]
+:- pred lgra_10_3_7_key_escapes(ast_action_head::in, ast_action_arg::in,
+                                list(diagnostic)::in, list(diagnostic)::out)
+    is det.
+
+lgra_10_3_7_key_escapes(Head, Arg, !Errors) :-
+    ( if
+        lgra_10_3_7_key_arg(Head, Arg),
+        Arg = aaa_kwarg(_, ex_string(Text, Pos), _)
+    then
+        lgra_2_9_4_check_escapes(Text, Pos, !Errors)
+    else
+        true
+    ).
+
     %@spec [LGRA.2.9.6.8]
 :- pred lgra_2_9_6_8_eligible(ast_action_head::in) is semidet.
 
@@ -6927,7 +7304,6 @@ lgra_2_9_6_8_eligible(aah_log(_, _)).
 lgra_2_9_6_8_eligible(aah_call(_)).
 lgra_2_9_6_8_eligible(aah_emit(_)).
 lgra_2_9_6_8_eligible(aah_publish(_)).
-lgra_2_9_6_8_eligible(aah_record_event(_)).
 
     % A pure `let` inlines into its segment ([LLET.12.5]), so the value kind is
     % its RHS's. The one kind refused here is a fact cast to `Json`.
@@ -7495,9 +7871,9 @@ admitted_hint(_, [A | As]) =
 
 kwarg_spelling(Name) = "`" ++ Name ++ ":`".
 
-    % An interpolated key also takes [LGRA.2.9.6.8]'s inert-position code, from
-    % `arg_strings`. This check keeps `dsc.rete`'s non-literal key arms, which
-    % are `unexpected/2`, unreachable.
+    % The one refusal of a key that is not a literal: `action_strings` leaves a
+    % key out of [LGRA.2.9.6.8]'s inert-position check. This check keeps
+    % `dsc.rete`'s non-literal key arms, which are `unexpected/2`, unreachable.
     %
     %@spec [LGRA.10.3.7]
 :- pred lgra_10_3_7_cache_key(string::in, ast_action::in,
@@ -8098,8 +8474,22 @@ lgra_2_9_6_7_scan_interp(Env, [Piece | Pieces], Pos, !Errors) :-
         !:Errors = [error_at(dv_interp_bad_path, Pos,
             "an unclosed `{` in a string; `{{` escapes a literal brace "
                 ++ "([LGRA.2.9.6.7])") | !.Errors]
+    ;
+        Piece = p_stray(C),
+        !:Errors = [no_site_brace(Pos, ( if C = ('{') then
+            "a `{` begins no interpolation ([LGRA.2.9.6.7])"
+        else
+            "a `}` closes no interpolation ([LGRA.2.9.6.7])"
+        )) | !.Errors]
     ),
     lgra_2_9_6_7_scan_interp(Env, Pieces, Pos, !Errors).
+
+    %@helper
+:- func no_site_brace(pos, string) = diagnostic.
+
+no_site_brace(Pos, What) =
+    with_hint(error_at(dv_interp_bad_path, Pos, What),
+        "write `{{` and `}}` for a literal brace").
 
     % [LGRA.2.9.6.6]'s whitespace has no arm: `path_tail` fails on a space, so
     % it is refused as a bad path.
@@ -8133,7 +8523,11 @@ lgra_2_9_6_1_check_site(Env, Site, Pos, !Errors) :-
                     ++ "`{" ++ string.from_char_list(Path) ++ ".field}`")
                 | !.Errors]
         else if interp_binding(Env, Leading) then
-            lopq_3_3_interpolated(Env, Path, Pos, !Errors)
+            ( if lgra_2_9_6_2_unknown_slots(Env, Path, Pos, Unknown) then
+                !:Errors = Unknown ++ !.Errors
+            else
+                lopq_3_3_interpolated(Env, Path, Pos, !Errors)
+            )
         else if
             Segments = string.split_at_char('.', string.from_char_list(Path)),
             interp_access(Pos, Segments, Member),
@@ -8451,6 +8845,28 @@ interp_binding(Env, Name) :-
     ; map.contains(Scope ^ rsc_lets, Name)
     ; map.contains(Env ^ te_file ^ rf_consts, Name)
     ).
+
+    % A binding's path is typed as the same access in an expression is
+    % ([LGRA.13.8]), at the site, and a tail segment that reads a slot its
+    % schema does not declare is DS_VALIDATE_UNKNOWN_SLOT: a pattern binding's
+    % slot, a call response's ([LCRS.5.5]), a series companion's. A segment
+    % after a `Json` slot is a key the typing does not judge against a schema.
+    % Fails when the path names no unknown slot; the typing's other refusals
+    % are left to the checks that own them.
+    %
+    %@spec [LGRA.2.9.6.2]
+:- pred lgra_2_9_6_2_unknown_slots(type_env::in, list(char)::in, pos::in,
+                                   list(diagnostic)::out) is semidet.
+
+lgra_2_9_6_2_unknown_slots(Env, Path, Pos, Unknown) :-
+    Segments = string.split_at_char('.', string.from_char_list(Path)),
+    interp_access(Pos, Segments, Access),
+    type_of_expr(Env, Access) = ty_error(TypeErrors),
+    list.filter(
+        ( pred(D::in) is semidet :-
+            D ^ dg_code = dc_validate(dv_unknown_slot)
+        ), TypeErrors, Unknown),
+    Unknown = [_ | _].
 
     % The chain, or a shorter chain it extends, is an imported library's
     % member; the tail is access on its value (`lib.CONST.utc`).
@@ -8910,21 +9326,36 @@ lrst_1_3_legacy_as_colon(Action, !Errors) :-
 % `withdraw`
 %-----------------------------------------------------------------------------%
 
-    % Only `head_local` is checked: an imported or qualified head carries no
-    % schema here, so its lifecycle is unknown.
+    % The schema a withdrawn binding names: a bare head's, or a qualified head's
+    % from the library it names. Fails for a `head_imported`, a trusted name no
+    % library supplied, whose lifecycle is unknown here.
     %
+    %@helper
+:- pred withdrawn_schema(resolved_file::in, rule_scope::in, ident::in,
+                         ast_schema::out) is semidet.
+
+withdrawn_schema(RF, Scope, Binding, Schema) :-
+    map.search(Scope ^ rsc_bindings, Binding ^ id_name, PB),
+    Head = PB ^ pb_head,
+    (
+        Head = head_local(Schema)
+    ;
+        Head = head_qualified(Path, Id),
+        lgra_22_4_schema_of(RF, atr_qualified(Path, Id), Schema)
+    ).
+
     %@spec [LSCO.4.5.9]
     %@spec [LLOG.11.8]
     %@spec [LSCP.2.6.1]
-:- pred lsco_4_5_9_withdraw_scope(rule_scope::in, ast_action::in,
+:- pred lsco_4_5_9_withdraw_scope(resolved_file::in, rule_scope::in,
+                                  ast_action::in,
                                   list(diagnostic)::in, list(diagnostic)::out)
                                   is det.
 
-lsco_4_5_9_withdraw_scope(Scope, Action, !Errors) :-
+lsco_4_5_9_withdraw_scope(RF, Scope, Action, !Errors) :-
     ( if
         Action ^ aac_head = aah_withdraw(Binding),
-        map.search(Scope ^ rsc_bindings, Binding ^ id_name, PB),
-        PB ^ pb_head = head_local(Schema),
+        withdrawn_schema(RF, Scope, Binding, Schema),
         Schema ^ as_lifecycle \= al_explicit,
         Schema ^ as_lifecycle \= al_internal
     then
@@ -8956,7 +9387,7 @@ lifecycle_word(al_ttl(_, _)) = "ttl".
 lcyc_3_3_3_withdraw_emit(RF, Scope, Rule, Errors) :-
     Actions = rule_actions(Rule),
     list.filter_map(emitted_schema(RF), Actions, Emitted),
-    list.foldl(withdraw_of_emitted(Scope, Emitted), Actions, [], Rev),
+    list.foldl(withdraw_of_emitted(RF, Scope, Emitted), Actions, [], Rev),
     Errors = reverse(Rev).
 
     % The schema an `emit` names: the schema, not its spelling, since a
@@ -8974,15 +9405,14 @@ emitted_schema(RF, Action, Schema) :-
     lgra_22_4_schema_of(RF, Ref, Schema).
 
     %@helper
-:- pred withdraw_of_emitted(rule_scope::in, list(ast_schema)::in,
-                            ast_action::in,
+:- pred withdraw_of_emitted(resolved_file::in, rule_scope::in,
+                            list(ast_schema)::in, ast_action::in,
                             list(diagnostic)::in, list(diagnostic)::out) is det.
 
-withdraw_of_emitted(Scope, Emitted, Action, !Errors) :-
+withdraw_of_emitted(RF, Scope, Emitted, Action, !Errors) :-
     ( if
         Action ^ aac_head = aah_withdraw(Binding),
-        map.search(Scope ^ rsc_bindings, Binding ^ id_name, PB),
-        PB ^ pb_head = head_local(Schema),
+        withdrawn_schema(RF, Scope, Binding, Schema),
         Name = Schema ^ as_name ^ id_name,
         list.member(Schema, Emitted)
     then
@@ -9342,6 +9772,7 @@ lexp_7_3b_kwarg_type(Env, Verb, Schema, Slot, Value, Pos, !Errors) :-
     else
         true
     ),
+    luni_8_5_bare_number(Env, Verb, Schema, Slot, ValueType, Pos, !Errors),
     % [LOPQ.2.3]'s assignment position. Apart from the check above, whose hint
     % to cast would be wrong for an opaque type.
     ( if
@@ -9364,6 +9795,45 @@ lexp_7_3b_kwarg_type(Env, Verb, Schema, Slot, Value, Pos, !Errors) :-
                 ++ "representation ([LOPQ.2.3])"),
             "assign a value of the slot's own opaque type"),
         !:Errors = [O | !.Errors]
+    else
+        true
+    ).
+
+    % A bare number ([LUNI.8.3]), an `Int` or `Float` with no dimension, written
+    % into a unit-typed slot ([LUNI.7.1]) with no `::<unit>` assertion. A
+    % `Duration` slot is the `time` dimension's and keeps [RARC.5.2.7]'s
+    % refusal above; a value of another dimension is not judged here.
+    %
+    %@spec [LUNI.8.5]
+:- pred luni_8_5_bare_number(type_env::in, string::in, ast_schema::in,
+                             ast_field::in, lexp_7_type::in, pos::in,
+                             list(diagnostic)::in, list(diagnostic)::out) is det.
+
+luni_8_5_bare_number(Env, Verb, Schema, Slot, ValueType, Pos, !Errors) :-
+    ( if
+        slot_entry(Env ^ te_file, Slot, Entry),
+        Entry = te_unit(_, _),
+        Declared = luni_7_1_slot_type(Env ^ te_file ^ rf_unit_storage, Entry,
+            Slot ^ af_nullable),
+        Declared ^ dt_leaf \= lk_duration,
+        Declared ^ dt_dim = dim(Dimension, _),
+        ValueType = ty_known(Actual),
+        ( Actual ^ dt_leaf = lk_int ; Actual ^ dt_leaf = lk_float ),
+        Actual ^ dt_dim = dimensionless
+    then
+        Type = Slot ^ af_type ^ id_name,
+        ( if Entry = te_unit(uk_symbol(_), _) then
+            Cast = "`<number>::" ++ Type ++ "`"
+        else
+            Cast = "`<number>::<unit>`, with a unit of `" ++ Type ++ "`"
+        ),
+        !:Errors = [with_hint(error_at(dv_dim_mismatch, Pos,
+            "`" ++ Verb ++ " " ++ Schema ^ as_name ^ id_name ++ "`: slot `"
+                ++ Slot ^ af_name ^ id_name ++ "` is declared `" ++ Type
+                ++ "`, a `" ++ Dimension ^ dr_name ++ "` quantity, and the "
+                ++ "value is a bare number ([LUNI.8.5])"),
+            "say which unit the number is in with the assertion cast, as "
+                ++ Cast) | !.Errors]
     else
         true
     ).

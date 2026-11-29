@@ -14,7 +14,9 @@
 
 typedef struct ds_rete_pool {
     uint8_t  *base;       /* pre-allocated block; NULL = not initialised */
-    size_t    obj_size;   /* bytes per object (constant after init) */
+    size_t    obj_size;   /* bytes per object, the requested size rounded up so
+                             every object is aligned for an int64_t, a double
+                             and a pointer (constant after init) */
     uint32_t  cap;        /* total objects */
     uint32_t  free_top;   /* top-of-stack index into free_stack */
     uint32_t *free_stack; /* stack of free slot indices (cap entries) */

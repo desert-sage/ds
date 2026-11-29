@@ -388,15 +388,15 @@ The literal holds the value in the representation its type lowers to: a `Date` a
 |---|---|
 | a `time` unit whose factor is a whole number of nanoseconds, the base included | `FN_DURATION_MUL(x, <factor>)` |
 | the dimension's base unit | `x` |
-| a unit of a `float64` dimension | arithmetic expression nodes with constants the artefact carries: a tier-1 unit's affine map, a tier-2 unit's `to_base` |
-| a tier-1 unit of an `int64` or `int32` dimension | `FN_INT_DIV_EXACT(P·x + R, Q)`, or `P·x + R` when `Q` is 1, as `Int` arithmetic |
-| a tier-2 unit of an `int64` or `int32` dimension | its `to_base` over `x` as `Float`, an `Int` converting round-to-nearest-even, then the cast to integer storage |
+| a unit of a dimension with `Float` [storage](inv:author:std:doc#units/declarations) | arithmetic expression nodes with constants the artefact carries: a tier-1 unit's affine map, a tier-2 unit's `to_base` |
+| a tier-1 unit of a dimension with `Int` storage | `FN_INT_DIV_EXACT(FN_INT_MUL_ADD_CHECKED(x, P, R), Q)`, or `FN_INT_MUL_ADD_CHECKED(x, P, R)` when `Q` is 1 |
+| a tier-2 unit of a dimension with `Int` storage | its `to_base` over `x` as `Float`, an `Int` converting round-to-nearest-even, then the cast to integer storage |
 
-`P`, `R` and `Q` are the integers that write the unit's exact constants over their least common denominator: `a = P/Q` and `b = R/Q`, with `Q > 0`. A result that is not a whole number of base units raises a `ComputationError` of kind `NOT_REPRESENTABLE`. On the `time` dimension a negative result of either integer lowering is `0`, as `FN_DURATION_MUL`'s is.
+`P`, `R` and `Q` are the integers that write the unit's exact constants over their least common denominator: `a = P/Q` and `b = R/Q`, with `Q > 0`. A result that is not a whole number of base units, and a product `P·x` or a sum `P·x + R` outside the `Int` range, raises a `ComputationError` of kind `NOT_REPRESENTABLE`. On the `time` dimension a negative result of either integer lowering is `0`, as `FN_DURATION_MUL`'s is. Under the tier-1 integer lowering, a product, sum or result the checks refuse raises, though the result would be negative.
 
-The constant folder folds each to the value its lowering computes. A non-base assertion is an operation and not a read of its operand: it stands neither as a slot in a hoisted conjunct nor as a join anchor.
+The constant folder folds each to the value its lowering computes, and folds none that would raise. A non-base assertion is an operation and not a read of its operand: it stands neither as a slot in a hoisted conjunct nor as a join anchor.
 
-*(Spec: [RLOW.6.1.10], [LUNI.8.5], [LUNI.4.3], proto: builtin_fn.proto)*
+*(Spec: [RLOW.6.1.10], [RLOW.7.3.9], [LUNI.8.5], [LUNI.4.3], [LUNI.4.1.1], proto: builtin_fn.proto)*
 
 ### Rounding in a value's unit
 
@@ -404,13 +404,13 @@ The constant folder folds each to the value its lowering computes. A non-base as
 
 | Storage and unit | The four roundings | `math.sign` |
 |---|---|---|
-| `float64` | `x` converted from the base unit as [Quantity arguments](#quantity-arguments) builds it, the builtin, `FN_INT_TO_FLOAT`, then the conversion to the base unit | the conversion from the base unit, then the builtin |
-| `int64` or `int32`, tier-1 | `Int` arithmetic: the builtin over the exact quotient `(Q·x - R) / P`, ties to even for `round`, its integer `n` taken back to the base unit as `n::<unit>` lowers | the builtin over `Q·x - R`, negated when `P` is negative |
-| `int64` or `int32`, tier-2 | as on `float64`, with `x` converted round-to-nearest-even and the result cast to integer storage | as on `float64` |
+| `Float` | `x` converted from the base unit as [Quantity arguments](#quantity-arguments) builds it, the builtin, `FN_INT_TO_FLOAT`, then the conversion to the base unit | the conversion from the base unit, then the builtin |
+| `Int`, tier-1 | `Int` arithmetic: the builtin over the exact quotient `(Q·x - R) / P`, ties to even for `round`, its integer `n` taken back to the base unit as `n::<unit>` lowers | the builtin over `Q·x - R`, negated when `P` is negative |
+| `Int`, tier-2 | as on `Float`, with `x` converted round-to-nearest-even and the result cast to integer storage | as on `Float` |
 
 A `Float` with no `Int` answer raises as the rounding builtin does. On integer storage, `n` units that are not a whole number of base units raise as the assertion does. The constant folder folds each of the five to the value its lowering computes.
 
-*(Spec: [RLOW.6.1.9], [RLOW.6.1.10], [LUNI.8.9], proto: builtin_fn.proto)*
+*(Spec: [RLOW.6.1.9], [RLOW.6.1.10], [LUNI.8.9], [LUNI.4.1.1], proto: builtin_fn.proto)*
 
 ### Interval operations
 
@@ -505,19 +505,21 @@ A call compiles to no supersedure sweep. The engine performs the retraction whil
 
 ### Quantity arguments
 
-A quantity argument on a unit-typed kwarg is lowered in the kwarg's unit.
+A quantity argument on a [unit-typed kwarg](inv:author:std:doc#calls/services) is lowered in the kwarg's unit.
 
-Unless the kwarg's unit is tier-2, the compiler folds a value it knows at compile time into the kwarg's unit and emits a literal. Any other value, and every value on a tier-2 unit, is wrapped in the unit's conversion from the base unit:
+Unless the kwarg's unit is tier-2, the compiler folds a value it knows at compile time into the kwarg's unit and emits a literal. On `Int` storage, a folded value outside the `Int` range is refused at the `call` with `DS_VALIDATE_CONSTANT_OUT_OF_RANGE`. Any other value, and every value on a tier-2 unit, is wrapped in the unit's conversion from the base unit:
 
 | Dimension storage and unit | Conversion of the base-unit value `v` |
 |---|---|
-| `float64` | arithmetic expression nodes with constants the artefact carries: a tier-1 unit's inverse affine map, a tier-2 unit's `from_base` |
-| `int64` or `int32`, tier-1 | `FN_INT_DIV_EXACT(Q·v - R, P)` in `Int` arithmetic, `P`, `Q` and `R` as [Unit assertion](#unit-assertion) states them; `FN_INT_DIV_EXACT(v, P)` for a factor that is a whole number of base units |
-| `int64` or `int32`, tier-2 | its `from_base` over `v` as `Float`, converting round-to-nearest-even, then the cast to integer storage |
+| `Float` | arithmetic expression nodes with constants the artefact carries: a tier-1 unit's inverse affine map, a tier-2 unit's `from_base` |
+| `Int`, tier-1 | `FN_INT_DIV_EXACT(FN_INT_MUL_ADD_CHECKED(v, Q, -R), P)`, `P`, `Q` and `R` as [Unit assertion](#unit-assertion) states them; `FN_INT_DIV_EXACT(v, P)` for a factor that is a whole number of base units |
+| `Int`, tier-2 | its `from_base` over `v` as `Float`, converting round-to-nearest-even, then the cast to integer storage |
 
 `FN_INT_DIV_EXACT(n, d)` yields `n / d` when `d` divides `n` exactly. A zero `d` raises a `ComputationError` of kind `DIVIDE_BY_ZERO`, and a `d` that does not divide `n` raises one of kind `NOT_REPRESENTABLE`. A `null` operand yields `null`.
 
-*(Spec: [RLOW.7.3.9], [RLOW.6.1.10], proto: builtin_fn.proto)*
+`FN_INT_MUL_ADD_CHECKED(x, m, a)` yields `m·x + a`. A product `m·x`, or then a sum `m·x + a`, outside the `Int` range raises a `ComputationError` of kind `NOT_REPRESENTABLE`, and does not wrap. A `null` `x` yields `null`. `m` and `a` are `Int` literals.
+
+*(Spec: [RLOW.7.3.9], [RLOW.6.1.10], [LUNI.4.1.1], [LUNI.2.4.1], proto: builtin_fn.proto)*
 
 ### `cache` and `cache_delete`
 

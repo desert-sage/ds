@@ -718,13 +718,14 @@ lcrs_6_2_1__run_called pg ttl cools env corrOf ans sites fuel s = iret_11_4__tra
 --@spec [LCRS.6.2.1]
 --@spec [IRET.19.5]
 --@spec [LTIM.2.4.2]
-||| THE PUMP: Rete/NetworkTimed.idr's re-time at entry, then the called run.
+||| THE PUMP: Rete/NetworkTimed.idr's entry -- the TTL sweep, then the
+||| re-time -- and then the called run.
 public export
 lcrs_6_2_1__pump_called : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1__cool -> Iret_7_6__env -> Lcrs_4_3_2__corr_of -> Lcrs_4_2_2__answers ->
                           List (List (Nat, Lcrs_6_2_1__site)) -> List (Maybe Ltim_2_4_1__ttest) -> Nat -> Lcrs_6_2_1__called_state ->
                           (Lcrs_6_2_1__called_state, Iret_11_4__halt, List Lcrs_6_2_1__firing)
 lcrs_6_2_1__pump_called pg ttl cools env corrOf ans sites tests fuel ((s, trk), ctrk) =
-  lcrs_6_2_1__run_called pg ttl cools env corrOf ans sites fuel ((ltim_2_4_3__retime_at_entry pg tests s, trk), ctrk)
+  lcrs_6_2_1__run_called pg ttl cools env corrOf ans sites fuel ((ltim_2_4_3__enter_timed pg tests s, trk), ctrk)
 
 --@spec [LCRS.6.2.1]
 --@spec [LTIM.2.8.4]
@@ -766,8 +767,9 @@ lcrs_6_2_4__arrival_victims env corrOf ans (Assert k key pay) wm =
 --@spec [NCBK.6.4]
 --@spec [LTIM.2.8.6]
 ||| A DATA INPUT ARRIVES: the arrival's sweep on the net as it stands, then
-||| Rete/NetworkTimed.idr's input -- the TTL sweep, the event applied and
-||| stamped -- so the retractions precede the answer in working memory
+||| Rete/NetworkTimed.idr's input -- the event applied and stamped, no TTL
+||| sweep, which is the pump's -- so the retractions precede the answer in
+||| working memory
 ||| ([LCRS.6.2.4]) and the answer is stamped at the held sample as any
 ||| entered fact is. The trackers stand.
 public export
@@ -995,7 +997,7 @@ lcrs_6_2_1__no_site_is_the_timed_pump : (pg : Lcyc_3_2_1__program) -> (ttl : Ire
                                           ( lcrs_6_2_1__pump_called pg ttl cools env corrOf ans sites tests fuel ((ts, trk), ctrk) = (s', h, tr)
                                           , ltim_2_4_2__pump_timed pg ttl cools tests fuel (ts, trk) = (fst s', h, map fst tr) ))))
 lcrs_6_2_1__no_site_is_the_timed_pump pg ttl cools env corrOf ans sites u tests fuel ts trk ctrk =
-  lcrs_6_2_1__no_site_run_projects pg ttl cools env corrOf ans sites u fuel ((ltim_2_4_3__retime_at_entry pg tests ts, trk), ctrk)
+  lcrs_6_2_1__no_site_run_projects pg ttl cools env corrOf ans sites u fuel ((ltim_2_4_3__enter_timed pg tests ts, trk), ctrk)
 
 --@derives [LCRS.6.2.4]
 --@derives [LTIM.2.8.6]

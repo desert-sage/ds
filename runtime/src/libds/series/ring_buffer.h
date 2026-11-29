@@ -100,6 +100,14 @@ double ds_series_ring_buffer_min(
 double ds_series_ring_buffer_max(
     const ds_series_ring_buffer_t *rb);
 
+/* [LSER.17.2]: `min` and `max` of an Int element type are an observed sample,
+   exactly, so they are taken in int64 and never through a double. 0 on an empty
+   window, or on any element type but Int. */
+int64_t ds_series_ring_buffer_min_int(
+    const ds_series_ring_buffer_t *rb);
+int64_t ds_series_ring_buffer_max_int(
+    const ds_series_ring_buffer_t *rb);
+
 /* LSER.18.2. Numeric element types only; 0 on an empty window. `_sum` accumulates
    as double, `_sum_int` as int64. The sample forms return false for n <= 1: the
    read is `null` ([LSER.16.3.3]). */

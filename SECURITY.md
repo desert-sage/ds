@@ -24,7 +24,7 @@ every release signed under an earlier key has to keep verifying.
 
 `KEYS` was cleared at the 0.20.0 cut, so it starts with the v1 key. 0.17.0 to
 0.19.0 were signed by an earlier key whose public half is in each release's
-notes; earlier releases by the daily keys in [`keys/`](keys).
+notes; earlier releases by daily keys.
 
 The v1 key, which signs 0.20.0 and every later release until it rotates:
 

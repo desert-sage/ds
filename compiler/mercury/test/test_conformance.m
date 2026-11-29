@@ -113,6 +113,7 @@
 
 :- import_module dsc.cli.
 :- import_module dsc.diag.
+:- import_module dsc.parse_codes.
 :- import_module dsc.validate_codes.
 :- import_module dsc.driver.
 :- import_module dsc.encode.
@@ -574,15 +575,19 @@ expected_line_self_test(Registry, Stdlib, FoTable, !T, !IO) :-
     ).
 
     % [RCTS.1.2.36]'s exact set of codes, shown able to fail. The program raises
-    % two error codes for one interpolated `cache` key, read off the compile.
+    % two error codes, read off the compile: an interpolated `cache` key's
+    % ([LGRA.10.3.7]) and a `dwell` read on a `ttl` schema's ([LFAC.1.4.2]),
+    % each the one code its own vector pins.
     % @spec [RCTS.1.2.36]
     %
 :- pred also_raises_self_test(registry::in, stdlib::in, maybe(fo_table)::in,
     tally::in, tally::out, io::di, io::uo) is det.
 
 also_raises_self_test(Registry, Stdlib, FoTable, !T, !IO) :-
-    Source = "schema Src scope logical:\n    id: String key\n\nrule r:\n"
-        ++ "    Src s\n->\n    cache key: \"k.{s.id}\" value: 1\n",
+    Source = "schema Src scope logical:\n    id: String key\n\n"
+        ++ "schema Evt scope ttl 1_min:\n    code: String\n    ts: Time\n\n"
+        ++ "rule r:\n    Src s\n->\n    cache key: \"k.{s.id}\" value: 1\n\n"
+        ++ "rule stale:\n    Evt e where e.dwell > 60\n->\n    log info \"x\"\n",
     fixture_compile(Registry, as_though("default"), yes(map.init), Source,
         Compiled),
     ( if

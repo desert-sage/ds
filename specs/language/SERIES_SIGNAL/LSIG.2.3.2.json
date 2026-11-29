@@ -7,9 +7,11 @@
   "depth": 3,
   "kind": "normative",
   "heading": null,
-  "text": "[LSIG.2.3.2] On a new assertion $(t_{\\mathrm{new}}, x_{\\mathrm{new}})$ the\nruntime, in this order:\n\n1. closes the open interval: $S \\leftarrow S + x_{\\mathrm{open}}\\,(t_{\\mathrm{new}} - t_{\\mathrm{open}})$;\n2. evicts the expired entries from the ring and subtracts their contribution\n   from $S$, clipping a partial interval at the window boundary;\n3. pushes $(t_{\\mathrm{open}}, x_{\\mathrm{open}})$, the just-closed interval's\n   **start**, as [LSIG.2.3.1] stores entries and [LSIG.2.3.3] reads them;\n4. sets $x_{\\mathrm{open}} = x_{\\mathrm{new}}$ and $t_{\\mathrm{open}} = t_{\\mathrm{new}}$.\n\n",
+  "text": "[LSIG.2.3.2] On a new assertion $(t_{\\mathrm{new}}, x_{\\mathrm{new}})$ the\nruntime, in this order:\n\n1. closes the open interval: $S \\leftarrow S + x_{\\mathrm{open}}\\,(t_{\\mathrm{new}} - t_{\\mathrm{open}})$;\n2. under `sliding`, pushes $(t_{\\mathrm{open}}, x_{\\mathrm{open}})$, the\n   just-closed interval's **start**, as [LSIG.2.3.1] stores entries and\n   [LSIG.2.3.3] reads them;\n3. sets $x_{\\mathrm{open}} = x_{\\mathrm{new}}$ and $t_{\\mathrm{open}} = t_{\\mathrm{new}}$;\n4. under `sliding`, evicts the expired entries, oldest first: while the oldest\n   entry's end $t_{i+1}$ is at or before $t_{\\mathrm{new}} - W$, it removes the\n   entry, sets $S \\leftarrow S - x_i\\,(t_{i+1} - t_i)$, counts the eviction, and\n   at the `K`-th count recomputes $S$ ([LSIG.2.3.4]).\n\nAn entry is evicted whole or not at all. An entry whose interval straddles\n$t_{\\mathrm{new}} - W$ stays in the ring with all of its area in $S$, and a\nquery discounts the part outside the window ([LSIG.2.3.3]). The just-closed\ninterval ends at $t_{\\mathrm{new}}$, inside the window, so it is never evicted\nby the assertion that closes it. This is the one place an `integral`'s\nentries are evicted ([LSIG.2.5.1]).\n\n",
   "refs": [
     "LSIG.2.3.1",
-    "LSIG.2.3.3"
+    "LSIG.2.3.3",
+    "LSIG.2.3.4",
+    "LSIG.2.5.1"
   ]
 }

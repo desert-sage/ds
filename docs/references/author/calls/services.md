@@ -70,7 +70,7 @@ A `default` fits the kwarg's declared type; one that does not is refused with `D
 
 | Kwarg type | `default` |
 |---|---|
-| unit-typed | a quantity in the unit's dimension; where the dimension declares `storage int64`, a whole number of the kwarg's unit |
+| unit-typed | a quantity in the unit's dimension; where the dimension declares `storage Int`, a whole number of the kwarg's unit |
 | dimension-typed | a quantity in that dimension |
 | `Int`, `Float`, `String`, `Bool` | a literal of its type; a `Float` kwarg takes an `Int` literal too |
 | `Bytes`, `Date`, `Duration`, `Interval`, `Json`, `Time` | none |

@@ -56,8 +56,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 # A registry may have more than one view in one language, each shaped for its
 # consumer ([STYL.2.13.3]: the numbers are normative, the names suggestive). The
 # validate registry has two Mercury views: the runtime's `ds.ds_validate` and
-# the compiler's `dsc.validate_codes`.
+# the compiler's `dsc.validate_codes`. The parse registry ([RCLI.5.4]) has one,
+# the compiler's `dsc.parse_codes`: only a compiler raises a front-end code.
 GENERATED: dict[str, list[tuple[str, str]]] = {
+    "specs/registry/parse.ebnf": [
+        ("mercury_front", "compiler/mercury/src/dsc.parse_codes.m"),
+    ],
     "specs/registry/validate.ebnf": [
         ("mercury", "runtime/mercury/src/ds.ds_validate.m"),
         ("mercury_compiler", "compiler/mercury/src/dsc.validate_codes.m"),
@@ -300,7 +304,57 @@ def render_mercury_compiler(r: Registry, source: str) -> str:
     return "\n".join(out) + "\n"
 
 
-RENDER = {"mercury": render_mercury, "mercury_compiler": render_mercury_compiler}
+# The compiler's view of the parse registry ([RCLI.5.4]). `dsc.diag` raises a
+# front-end diagnostic as the code name lower-cased without its `DS_` prefix
+# (`lex_generic` for DS_LEX_GENERIC, `parse_bad_escape` for
+# DS_PARSE_BAD_ESCAPE), and this view keeps that idiom, so no raise site changed
+# when the hand-kept `ds_front` went.
+FRONT_PREFIXES = ("DS_LEX_", "DS_PARSE_")
+
+
+def render_mercury_front(r: Registry, source: str) -> str:
+    if r.name != "ds_parse":
+        raise SystemExit(f"{source}: the front-end view is the parse "
+                         f"registry's, not {r.name}'s")
+    bad = [n for n, _ in r.live if not n.startswith(FRONT_PREFIXES)]
+    if bad:
+        raise SystemExit(f"{source}: no DS_LEX_ or DS_PARSE_ prefix: "
+                         f"{', '.join(bad)}")
+    ctor = {n: n[len("DS_"):].lower() for n, _ in r.live}
+    out = [
+        "% SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors",
+        "% SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later",
+        f"% GENERATED from {source} by scripts/spec/gen_ebnf_registry.py. Do not edit.",
+        "%",
+        "% The compiler's view of the front end's registry ([RCLI.5.4]): one",
+        "% constructor per live DS_LEX_* or DS_PARSE_* code, the name without its",
+        "% `DS_`, lower-cased.",
+        ":- module dsc.parse_codes.",
+        ":- interface.",
+        "",
+        ":- type ds_front",
+    ]
+    for i, (n, _v) in enumerate(r.live):
+        out.append(("    --->    " if i == 0 else "    ;       ") + ctor[n])
+    out[-1] += "."
+    out += [
+        "",
+        ":- func ds_front_name(ds_front) = string.",
+        ":- func ds_front_code(ds_front) = int.",
+        "",
+        ":- implementation.",
+        "",
+    ]
+    for n, _v in r.live:
+        out.append(f'ds_front_name({ctor[n]}) = "{n}".')
+    out.append("")
+    for n, v in r.live:
+        out.append(f"ds_front_code({ctor[n]}) = {v}.")
+    return "\n".join(out) + "\n"
+
+
+RENDER = {"mercury": render_mercury, "mercury_compiler": render_mercury_compiler,
+          "mercury_front": render_mercury_front}
 
 
 def main(argv: list[str]) -> int:
@@ -310,7 +364,8 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--pairings", default="",
                     help="`<number> <NAME>` lines recovered from history, for "
                          "retirements protobuf recorded without a pairing")
-    ap.add_argument("--emit", choices=("mercury", "mercury_compiler", "ebnf"))
+    ap.add_argument("--emit", choices=("mercury", "mercury_compiler",
+                                       "mercury_front", "ebnf"))
     ap.add_argument("--out", default="")
     ap.add_argument("--check", action="store_true",
                     help="registry invariants only; emits nothing")

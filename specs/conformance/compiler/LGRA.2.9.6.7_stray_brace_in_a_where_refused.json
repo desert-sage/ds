@@ -1,0 +1,10 @@
+{
+    "id": "LGRA.2.9.6.7_stray_brace_in_a_where_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.2.9.6.7]: the refusal holds in every string position, an ineligible one included. A `where` string is not interpolated ([LGRA.2.9.6.8]), and `where s.label == \"a }\"` carries a `}` that closes no site: DS_VALIDATE_INTERP_BAD_PATH, never literal text. The same `where` with `{{x}}` compiles (`LGRA.2.9.6.7_doubled_braces_compile`). PATH PINNED: `dsc.validate.lgra_2_9_6_7_no_site_strings`, over the rule's `where` (`rule_strings`), then `dsc.strlit.lgra_2_9_6_7_no_site` on the `p_stray`.",
+    "rules_ds": "use default\n\nschema Src scope logical:\n    obj: String key\n    label: String mutable\n\nrule r:\n    Src s where s.label == \"a }\"\n->\n    log info \"done\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_INTERP_BAD_PATH"
+    }
+}

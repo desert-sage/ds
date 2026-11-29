@@ -50,13 +50,13 @@
 # `-include core_math_fenv.h`, which defines the C11 7.6 exception macros a
 # soft-float target leaves undefined (the header says why no result reads one).
 #
-# `corroborated`: the probe's copies of two unmodified files under
-# dev/probes/core-math-u128/ have the same git blob ids as this commit's.
+# `corroborated`: the portable 128-bit layer's copies of two unmodified files,
+# under vendor/core-math-u128/, have the same git blob ids as this commit's.
 [core-math]
 commit       = 6b84457310ad90b644b3335af2faa8c7301e1c47
 url          = https://gitlab.inria.fr/core-math/core-math/-/raw/6b84457310ad90b644b3335af2faa8c7301e1c47
 license      = MIT
-corroborated = dev/probes/core-math-u128 binary64/log/log.c e66f7241, binary64/log10/log10.c 5a6ebe6d (2026-10-07)
+corroborated = vendor/core-math-u128 binary64/log/log.c e66f7241, binary64/log10/log10.c 5a6ebe6d (2026-10-07)
 cflags       = -O2 -std=gnu11 -ffp-contract=off
 files        =
     LICENSE                        81830875362f4d477637de58eecd6d458db108cc90c40904fca3694807b86de3
@@ -144,7 +144,10 @@ files        =
 # `files` is what those two programs compile and nothing else, derived from
 # their links, and never hand-picked: f64, f32 (which
 # the generator and verifier always carry) and the integer conversions, and no
-# f16, bf16, extF80 or f128 code. SoftFloat's specialisation is 8086-SSE, the one its
+# f16, bf16, extF80 or f128 code. The links were first taken on x86_64, where
+# SoftFloat multiplies through `__int128` (runtime/tests/testfloat/platform.h);
+# a row with no 128-bit integer (armv6hf, #5927) links SoftFloat's portable
+# s_mul64To128.c instead, taken from the same commit on 2026-11-20. SoftFloat's specialisation is 8086-SSE, the one its
 # Linux-x86_64-GCC build takes. It decides NaN payloads and invalid integer
 # results, and the check checks neither (TestFloat's defaults, `-checkNaNs` and
 # `-checkInvInts` off), so it fixes no verdict on another row. Upstream's
@@ -164,7 +167,7 @@ files        =
 commit       = 497c81c1f5016dc6ef5b3219ece2f3c261d4d8f1
 url          = https://raw.githubusercontent.com/ucb-bar/berkeley-softfloat-3/497c81c1f5016dc6ef5b3219ece2f3c261d4d8f1
 license      = BSD-3-Clause
-corroborated = github.com/ucb-bar/berkeley-softfloat-3 clone and raw blobs (2026-10-27)
+corroborated = github.com/ucb-bar/berkeley-softfloat-3 clone and raw blobs (2026-10-27; s_mul64To128.c 2026-11-20)
 cflags       = -O2 -DSOFTFLOAT_FAST_INT64 -DSOFTFLOAT_ROUND_ODD -DINLINE_LEVEL=5 -DSOFTFLOAT_FAST_DIV32TO16 -DSOFTFLOAT_FAST_DIV64TO32
 files        =
     COPYING.txt                             145ea96b4a4a04a1a7738d2a2bf9e830f861971e69606187b018d9e8fc0b95c7
@@ -230,7 +233,8 @@ files        =
     source/s_addMagsF64.c                   2b4f69206b4e8d3fc26bc64ca147663530b68b53b0b0e7817c724e2d99376ec5
     source/s_approxRecipSqrt32_1.c          dae5502facf520d0915403967e3436e1c2d2f5b848527accdb3b1d2a3654a47f
     source/s_approxRecipSqrt_1Ks.c          d7c4b4833ce9f42e86d9933a550ad0d6e4b8bc4df4bb30518c8a747b12699bf8
-    source/s_mulAddF32.c                    fdfa3a9d52c8e8406d5121ed3c11838c0f643c37dadecb408ff1842a05a7dcd1
+    source/s_mul64To128.c                   1cff12724898aaace69ba3d7301404ded67156ba13466aec4a25f1a3cbb9564d
+    source/s_mulAddF32.c                   fdfa3a9d52c8e8406d5121ed3c11838c0f643c37dadecb408ff1842a05a7dcd1
     source/s_mulAddF64.c                    1761bdb8cc07d782f17a59ae62f931bf7a238fdabf8f3dc7190d0f40237469f7
     source/s_normRoundPackToF32.c           2e473ba709740808cfd59931034be7c67c80c87ddb76a4765dceb23c9bb518d2
     source/s_normRoundPackToF64.c           4e65ccecf8ee96e2c5815575df3a0e4495ac82987a841868cb1d130556a3dd0a

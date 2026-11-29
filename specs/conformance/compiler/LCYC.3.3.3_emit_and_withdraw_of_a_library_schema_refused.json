@@ -1,0 +1,13 @@
+{
+    "id": "LCYC.3.3.3_emit_and_withdraw_of_a_library_schema_refused",
+    "category": "compiler",
+    "scenario": "[LCYC.3.3.3]: a rule whose RHS both emits a schema and withdraws a binding of it is refused with DS_VALIDATE_WITHDRAW_EMIT_SAME_SCHEMA, a schema a library declares included. Library `feed` declares `Trig` `scope explicit`; rule `r` matches `feed.Trig t`, writes `emit feed.Trig v: t.v` and `withdraw t`. The local twin is `LCYC.3.3.3`. A compiler that resolves only a bare pattern head passes over the qualified one and compiles this. PATH PINNED: `dsc.validate.lcyc_3_3_3_withdraw_emit`'s `withdraw_of_emitted`, through `withdrawn_schema`'s `head_qualified` arm; the emit side through `emitted_schema`.",
+    "rules_ds": "use default\n\nimport feed\n\nrule r:\n    feed.Trig t\n->\n    emit feed.Trig v: t.v\n    withdraw t\n",
+    "libraries": {
+        "feed": "schema Trig scope explicit:\n    v: Int\n"
+    },
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_WITHDRAW_EMIT_SAME_SCHEMA"
+    }
+}

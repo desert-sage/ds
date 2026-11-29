@@ -40,13 +40,16 @@
 ||| the sample admitted, which is [LTIM.2.5.4]'s conjunction and
 ||| [RDSC.4a.8.2.3]'s "whose condition was true", by construction: an
 ||| activation exists only where the re-timed test holds. A TICK is
-||| Rete/NetworkTtl.idr's prepare (the clock takes the sample, the sweep runs
-||| where Rete/TtlSweep.idr's header says); a DATA INPUT is that prepare with the
+||| Rete/NetworkTtl.idr's prepare (the clock takes the sample and nothing is
+||| retracted); a DATA INPUT is that prepare with the
 ||| stamps as Rete/NetworkTwoClocks.idr's `ltim_2_8_4__apply_sampled` has
-||| them, at the held sample; neither moves a tracker, and neither re-times.
-||| A PUMP re-times every timed chain at the held sample over the stamps as
-||| they then stand -- Rete/NetworkClocked.idr's re-time stage with its
-||| cascade, [IRET.19.5] steps 1 to 3 -- then runs the gated stamped fold
+||| them, at the held sample; neither moves a tracker, neither re-times, and
+||| neither sweeps: a fact whose deadline has passed stays until the pump
+||| (RARC.5.6.3, RARC.7.15).
+||| A PUMP, at its entry (`ltim_2_4_3__enter_timed`), sweeps the expired
+||| facts and then re-times every timed chain at the held sample over the
+||| stamps as they then stand -- Rete/NetworkClocked.idr's re-time stage with
+||| its cascade, [IRET.19.5] steps 1 to 3 -- then runs the gated stamped fold
 ||| (step 4). Between two pumps the engine re-evaluates once, at the pump:
 ||| [LTIM.2.4.2]'s "every engine tick (each pump)", and what libds does; a
 ||| tick that advances and a tick that samples at a data input are one
@@ -87,10 +90,11 @@
 |||     `ltim_2_8_6__input_timed_projects`).
 |||   * THE FRAME. With no timed rule the entry re-time is the cascade alone,
 |||     the identity on a state between actions (`ltim_2_4_1__tick_untimed`,
-|||     `ltim_2_4_3__entry_retime_untimed`), so the timed pump's net, trackers,
-|||     halt and trace are Rete/NetworkCooldown.idr's gated pump's from the
-|||     same net and trackers (`ltim_2_4_1__no_timed_rule_is_the_gated_pump`),
-|||     the stamps beside. Every fixture the Idris model compared before this rung
+|||     `ltim_2_4_3__entry_retime_untimed`), so, both pumps sweeping alike at
+|||     their entry, the timed pump's net, trackers, halt and trace are
+|||     Rete/NetworkCooldown.idr's gated pump's from the same net and
+|||     trackers (`ltim_2_4_1__no_timed_rule_is_the_gated_pump`), the stamps
+|||     beside. Every fixture the Idris model compared before this rung
 |||     runs through the timed engine, and its agreement holds by this
 |||     theorem and Rete/NetworkCooldown.idr's; the eighteen smoke pairs
 |||     stay byte for byte.
@@ -122,6 +126,16 @@
 |||     fires once per opening ([LTIM.2.5.1]); a condition true at the assert
 |||     fires on the next pump if it still holds there and not if the pump's
 |||     sample refuses it ([LTIM.2.5.3]).
+|||   * EXECUTED, WHERE THE SWEEP RUNS (RARC.7.15): a fact whose deadline a
+|||     clock move has passed is still in working memory after that move and
+|||     after an assert that follows it, and the assert's fact joins against
+|||     it (`rarc_7_15__assert_after_deadline_joins`); the next pump retracts
+|||     it at its entry, the match ends unfired and nothing fires
+|||     (`rarc_7_15__pump_retracts_before_firing`); with no clock move the
+|||     same match fires (`rarc_7_15__unexpired_match_fires`). Three
+|||     schedules on one two-pattern rule, and no more than that: the
+|||     general statements are the definitions of the tick, the input and the
+|||     pump's entry, and Rete/TtlSweep.idr's invariants.
 |||
 ||| WHAT THIS FILE RELIES ON AND DOES NOT ESTABLISH. That the stamps cover
 ||| every live fact: the stamp update reads Rete/FireLoop.idr's assert on the
@@ -133,8 +147,8 @@
 ||| Integer order does not reduce on variables. The wall sample is held and
 ||| moved by nothing in this half of the rung (`now()` is R4b's). One timed
 ||| test per single-positive-pattern chain, as Rete/NetworkTick.idr has it
-||| ([LTIM.2.6.1]); the lowering refuses any other shape. The sweep's
-||| placement is Rete/TtlSweep.idr's. The edge-once set of [IRET.11.3.5] is the
+||| ([LTIM.2.6.1]); the lowering refuses any other shape. The sweep is at
+||| the pump's entry, as Rete/TtlSweep.idr has it. The edge-once set of [IRET.11.3.5] is the
 ||| `fired` flag here. A series or zone read is outside the fragment.
 module Rete.NetworkTimed
 
@@ -755,23 +769,39 @@ ltim_2_4_2__run_timed : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1_
 ltim_2_4_2__run_timed pg ttl cools fuel s = iret_11_4__trace_by (ltim_2_5_4__fire_timed pg ttl cools) fuel s
 
 --@spec [IRET.19.5]
+--@spec [IRET.19.3]
+--@spec [RARC.5.6.3]
+--@spec [LTIM.2.4.3]
+||| THE PUMP'S ENTRY, before anything fires, in [IRET.19.5]'s order: the
+||| sweep of the facts whose deadline is at or before the held monotonic
+||| sample (step 2, RARC.5.6.3: Rete/NetworkTtl.idr's
+||| `rarc_5_6_3__sweep_net`, which reads neither the wall sample nor the
+||| stamps), then the re-time of every timed chain (step 3,
+||| `ltim_2_4_3__retime_at_entry`). The sweep comes first, so a fact that
+||| has expired is gone before its chain is re-timed and can open no window.
+public export
+ltim_2_4_3__enter_timed : Lcyc_3_2_1__program -> List (Maybe Ltim_2_4_1__ttest) -> Ltim_2_8_1__sampled_net -> Ltim_2_8_1__sampled_net
+ltim_2_4_3__enter_timed pg tests (MkSampled net w st) = ltim_2_4_3__retime_at_entry pg tests (MkSampled (rarc_5_6_3__sweep_net pg net) w st)
+
+--@spec [IRET.19.5]
 --@spec [LTIM.2.4.2]
 --@spec [LTIM.2.4.3]
-||| THE PUMP: the re-time at entry, then the run (step 4). A rate modifier
-||| does not exempt a rule from the re-time ([LTIM.2.4.2]): the cooldowns
-||| are read by the firing alone.
+||| THE PUMP: its entry -- the sweep, then the re-time -- and then the run
+||| (step 4). A rate modifier does not exempt a rule from the re-time
+||| ([LTIM.2.4.2]): the cooldowns are read by the firing alone.
 public export
 ltim_2_4_2__pump_timed : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Lcdb_3_2_1__cool -> List (Maybe Ltim_2_4_1__ttest) -> Nat -> Ltim_2_4_1__timed_state ->
                          (Ltim_2_4_1__timed_state, Iret_11_4__halt, List (Nat, Iret_7_1__token, Bool))
-ltim_2_4_2__pump_timed pg ttl cools tests fuel (s, trk) = ltim_2_4_2__run_timed pg ttl cools fuel (ltim_2_4_3__retime_at_entry pg tests s, trk)
+ltim_2_4_2__pump_timed pg ttl cools tests fuel (s, trk) = ltim_2_4_2__run_timed pg ttl cools fuel (ltim_2_4_3__enter_timed pg tests s, trk)
 
 --@spec [LTIM.2.8.4]
 --@spec [RARC.5.6.3]
---@spec [IRET.19.3]
-||| A TICK: the clock takes the sample and the sweep runs, as
-||| Rete/NetworkTtl.idr's prepare has it; the wall sample, the stamps and
-||| the trackers stand. A tick enters no fact, so it stamps nothing
-||| ([LTIM.2.8.6]), and it re-times nothing: the pump does.
+||| A TICK: the clock takes the sample, as Rete/NetworkTtl.idr's prepare has
+||| it, and nothing else moves: the net, the wall sample, the stamps and
+||| the trackers stand. A clock move retracts nothing (RARC.5.6.3), so a
+||| fact the tick expired stays until the next pump; a tick enters no fact,
+||| so it stamps nothing ([LTIM.2.8.6]); and it re-times nothing: the pump
+||| does.
 public export
 ltim_2_8_4__tick_timed : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Nat -> Ltim_2_4_1__timed_state -> Ltim_2_4_1__timed_state
 ltim_2_8_4__tick_timed pg ttl t (MkSampled net w st, trk) = (MkSampled (rarc_5_6_3__prepare_net pg ttl (Tick t) net) w st, trk)
@@ -779,14 +809,15 @@ ltim_2_8_4__tick_timed pg ttl t (MkSampled net w st, trk) = (MkSampled (rarc_5_6
 --@spec [RARC.5.6.4]
 --@spec [LTIM.2.8.6]
 --@spec [LTIM.2.8.4]
-||| A DATA INPUT at the held sample: swept for, applied and stamped --
-||| Rete/NetworkTwoClocks.idr's `ltim_2_8_4__apply_sampled` on the swept net,
-||| so the net component is Rete/NetworkTtl.idr's prepare of the event. A
-||| suppressed reassertion keeps its stamp, an entered fact takes the
-||| clock, a replace restamps; the trackers stand.
+||| A DATA INPUT at the held sample: applied and stamped --
+||| Rete/NetworkTwoClocks.idr's `ltim_2_8_4__apply_sampled` on the net as it
+||| stands, facts whose deadline has passed included (RARC.7.15), so the net
+||| component is Rete/NetworkTtl.idr's prepare of the event. A suppressed
+||| reassertion keeps its stamp, an entered fact takes the clock, a replace
+||| restamps; the trackers stand.
 public export
 ltim_2_8_6__input_timed : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Rarc_5_6_1__event -> Ltim_2_4_1__timed_state -> Ltim_2_4_1__timed_state
-ltim_2_8_6__input_timed pg ttl ev (MkSampled net w st, trk) = (ltim_2_8_4__apply_sampled pg ttl ev (MkSampled (rarc_5_6_3__sweep_net pg net) w st), trk)
+ltim_2_8_6__input_timed pg ttl ev (MkSampled net w st, trk) = (ltim_2_8_4__apply_sampled pg ttl ev (MkSampled net w st), trk)
 
 --@spec [LTIM.2.4.1]
 --@spec [RARC.5.6.1]
@@ -820,7 +851,7 @@ ltim_2_8_4__tick_timed_projects pg ttl t (MkSampled net w st, trk) = Refl
 --@derives [LTIM.2.8.6]
 --@derives [RARC.5.6.4]
 ||| A DATA INPUT PROJECTS to Rete/NetworkCooldown.idr's prepared data event:
-||| the stamps ride beside the sweep and the apply.
+||| the stamps ride beside the apply.
 export
 ltim_2_8_6__input_timed_projects : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (ev : Rarc_5_6_1__event) -> (s : Ltim_2_4_1__timed_state) ->
                                    ltim_2_4_1__proj (ltim_2_8_6__input_timed pg ttl ev s) = iret_10_4__prepare_gated pg ttl (Data ev) (ltim_2_4_1__proj s)
@@ -919,25 +950,33 @@ ltim_2_4_3__entry_retime_untimed pg tests u eng rows dl c w st noEnd =
 
 --@derives [LTIM.2.4.1]
 --@derives [LTIM.2.5.4]
-||| THE FRAME: with no rule timed, from a state between actions, the timed
-||| pump's net, trackers, halt and trace are Rete/NetworkCooldown.idr's
-||| gated pump's from the same net and trackers, the stamps and the wall
-||| beside. Every fixture the Idris model compared before this rung runs through
-||| the timed engine, and its agreement holds by this theorem and
-||| Rete/NetworkCooldown.idr's frame rather than by a rerun.
+||| THE FRAME: with no rule timed, the timed pump's net, trackers, halt and
+||| trace are Rete/NetworkCooldown.idr's gated pump's from the same net and
+||| trackers, the stamps and the wall beside -- when the state the pump's
+||| sweep leaves is between actions, no row ended. That is this theorem's
+||| HYPOTHESIS: the cascade that closes the sweep runs FireLoop's fuel, under
+||| which FireLoop's cascade is proved to end there (Rete/TmsBridge.idr's
+||| `iret_12_2__phase_n_fixed`), and no theorem states it of the network's
+||| cascade alone. Both pumps sweep alike at their entry; the
+||| re-time that follows on this engine is then the identity, and the timed
+||| run projects to the gated run. Every fixture the Idris model compared
+||| before this rung runs through the timed engine, and its agreement holds
+||| by this theorem and Rete/NetworkCooldown.idr's frame rather than by a
+||| rerun.
 export
 ltim_2_4_1__no_timed_rule_is_the_gated_pump : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (cools : List Lcdb_3_2_1__cool) ->
                                               (tests : List (Maybe Ltim_2_4_1__ttest)) -> ltim_2_4_1__untimed tests = True -> (fuel : Nat) ->
-                                              (eng : Iret_19__engine) -> (rows : Iret_12_4__table) -> (dl : Iret_4_3__deadlines) -> (c, w : Nat) ->
+                                              (net : Iret_19_3__clocked_net) -> (w : Nat) ->
                                               (st : Ltim_2_8_6__stamps) -> (trk : Iret_10_4__trackers) ->
-                                              iret_12_2__ended_net eng rows = [] ->
+                                              iret_12_2__ended_net (ncore (nengine (rarc_5_6_3__sweep_net pg net))) (ndeps (nengine (rarc_5_6_3__sweep_net pg net))) = [] ->
                                               (s' : Ltim_2_4_1__timed_state ** (h : Iret_11_4__halt ** (tr : List (Nat, Iret_7_1__token, Bool) **
-                                                ( ltim_2_4_2__pump_timed pg ttl cools tests fuel (MkSampled (MkClockedNet (MkTmsNet eng rows) dl c) w st, trk) = (s', h, tr)
-                                                , lcdb_3_2_1__run_gated_traced pg ttl cools fuel (MkClockedNet (MkTmsNet eng rows) dl c, trk) = (ltim_2_4_1__proj s', h, tr) ))))
-ltim_2_4_1__no_timed_rule_is_the_gated_pump pg ttl cools tests u fuel eng rows dl c w st trk noEnd =
-  let (s' ** (h ** (tr ** (rE, gE)))) = ltim_2_4_2__run_timed_projects pg ttl cools fuel (MkSampled (MkClockedNet (MkTmsNet eng rows) dl c) w st, trk)
-  in (s' ** (h ** (tr ** ( trans (cong (\x => ltim_2_4_2__run_timed pg ttl cools fuel (x, trk)) (ltim_2_4_3__entry_retime_untimed pg tests u eng rows dl c w st noEnd)) rE
-                         , gE ))))
+                                                ( ltim_2_4_2__pump_timed pg ttl cools tests fuel (MkSampled net w st, trk) = (s', h, tr)
+                                                , lcdb_3_2_1__pump_gated pg ttl cools fuel (net, trk) = (ltim_2_4_1__proj s', h, tr) ))))
+ltim_2_4_1__no_timed_rule_is_the_gated_pump pg ttl cools tests u fuel net w st trk noEnd with (rarc_5_6_3__sweep_net pg net)
+  ltim_2_4_1__no_timed_rule_is_the_gated_pump pg ttl cools tests u fuel net w st trk noEnd | (MkClockedNet (MkTmsNet eng rows) dl c) =
+    let (s' ** (h ** (tr ** (rE, gE)))) = ltim_2_4_2__run_timed_projects pg ttl cools fuel (MkSampled (MkClockedNet (MkTmsNet eng rows) dl c) w st, trk)
+    in (s' ** (h ** (tr ** ( trans (cong (\x => ltim_2_4_2__run_timed pg ttl cools fuel (x, trk)) (ltim_2_4_3__entry_retime_untimed pg tests u eng rows dl c w st noEnd)) rE
+                           , gE ))))
 
 -- ---------------------------------------------------------------------
 -- A tick then a pump is the clocked pump [IRET.19.5], [LTIM.2.8.4]
@@ -951,9 +990,9 @@ ltim_2_4_1__no_timed_rule_is_the_gated_pump pg ttl cools tests u fuel eng rows d
 ||| tick and the pump after it leave is Rete/NetworkClocked.idr's
 ||| `iret_19_5__pump_clocked` at the tick with the tests fixed at the wall
 ||| sample over the stamps, which is Rete/NetworkTwoClocks.idr's
-||| `ltim_2_8_4__pump_sampled` at the sample `(t, w)`. The re-time at entry
-||| after the tick's advance and sweep is that module's composed tick, by
-||| definition; the gated run with nothing cooled is the plain traced run,
+||| `ltim_2_8_4__pump_sampled` at the sample `(t, w)`. The pump's entry --
+||| the sweep, then the re-time -- after the tick's clock move is that
+||| module's composed tick, by definition; the gated run with nothing cooled is the plain traced run,
 ||| whose state is the pump's (Rete/NetworkCooldown.idr's frame and
 ||| Rete/NetworkTraced.idr's `_traced_core`). What lets C2, C3a and B2 be
 ||| read on this engine's tick-then-pump cycle.
@@ -1241,3 +1280,91 @@ ltim_2_5_3__fires_on_the_next_pump :
     [SInput (Data (Assert 0 1 0)), SPumpT 3]
     = [[(0, True)]]
 ltim_2_5_3__fires_on_the_next_pump = Refl
+
+-- ---------------------------------------------------------------------
+-- Executed: an input retracts nothing, the pump's sweep does [RARC.7.15]
+-- ---------------------------------------------------------------------
+
+--@spec [RARC.7.15]
+||| THE LIFECYCLES OF THE EXPIRY SHAPE: every kind explicit, as a `ttl`
+||| schema is ([LFAC.1.3.5]).
+public export
+rarc_7_15__life : Nat -> Lscp_1_3__lifecycle
+rarc_7_15__life _ = Explicit
+
+--@spec [RARC.7.15]
+||| Kind 0 carries a TTL of 1; kind 1 carries none.
+public export
+rarc_7_15__ttl : Iret_4_2__ttl
+rarc_7_15__ttl Z = 1
+rarc_7_15__ttl (S _) = 0
+
+--@spec [RARC.7.15]
+||| ONE RULE THAT JOINS THE TWO KINDS: a fact of kind 0, then a fact of kind
+||| 1, any pair; no action.
+public export
+rarc_7_15__pair_rule : List (List (Nat, Iret_7_5__join, Bool), List Lgra_10_1__action)
+rarc_7_15__pair_rule = [([(0, lcdb_3_2_1__any_join, False), (1, lcdb_3_2_1__any_join, False)], [])]
+
+--@spec [RARC.7.15]
+||| How many matches a chain holds, fired or not.
+public export
+rarc_7_15__matches : Rlow_4_2_1__chain -> Nat
+rarc_7_15__matches ch = length (cacts ch)
+
+--@spec [RARC.7.15]
+||| THE MATCHES EACH RULE HOLDS after a schedule from the loaded network.
+public export
+rarc_7_15__matches_after : (Nat -> Lscp_1_3__lifecycle) -> Iret_4_2__ttl -> List (Nat, Lfac_1_7_1__fact -> Bool) ->
+                           List (List (Nat, Iret_7_5__join, Bool), List Lgra_10_1__action) -> List Lcdb_3_2_1__cool -> List (Maybe Ltim_2_4_1__ttest) ->
+                           List Rarc_5_6_2__step -> List Nat
+rarc_7_15__matches_after life ttl alphas rules cools tests steps =
+  map rarc_7_15__matches (nchains (enet (ncore (nengine (ltim_2_4_1__net_of (fst (ltim_2_4_1__run_steps_timed (lcyc_3_2_1__program_of life (enet (rdsc_4a_5__load alphas rules))) ttl cools tests steps (ltim_2_4_1__loaded alphas rules))))))))
+
+--@derives [RARC.7.15]
+--@derives [RARC.5.6.3]
+||| AN INPUT RETRACTS NOTHING, AND AN ASSERT MADE AFTER A DEADLINE JOINS
+||| AGAINST THE EXPIRED FACT. A kind-0 fact asserted at 0 under a TTL of 1;
+||| the clock moved to 5, past its deadline; then a kind-1 fact asserted.
+||| With no pump yet, the expired fact is still in working memory beside
+||| the new one, and the rule holds the match the two make. Executed.
+export
+rarc_7_15__assert_after_deadline_joins :
+  ( ltim_2_4_1__wm_after rarc_7_15__life rarc_7_15__ttl ltim_2_7_2__alphas_two rarc_7_15__pair_rule [Nothing] [Nothing]
+      [SInput (Data (Assert 0 1 0)), SInput (Tick 5), SInput (Data (Assert 1 2 0))]
+      = [MkFact 0 0 1 0, MkFact 1 1 2 0]
+  , rarc_7_15__matches_after rarc_7_15__life rarc_7_15__ttl ltim_2_7_2__alphas_two rarc_7_15__pair_rule [Nothing] [Nothing]
+      [SInput (Data (Assert 0 1 0)), SInput (Tick 5), SInput (Data (Assert 1 2 0))]
+      = [1] )
+rarc_7_15__assert_after_deadline_joins = (Refl, Refl)
+
+--@derives [RARC.7.15]
+--@derives [RARC.5.6.3]
+--@derives [IRET.19.3]
+||| THE NEXT PUMP RETRACTS IT, AT ITS ENTRY AND BEFORE ANYTHING FIRES: the
+||| pump after that assert sweeps the expired fact, the match ends with it,
+||| and nothing fires -- one pump with no firing, the kind-1 fact alone
+||| live, no match standing. Executed.
+export
+rarc_7_15__pump_retracts_before_firing :
+  ( ltim_2_4_1__verdicts_of rarc_7_15__life rarc_7_15__ttl ltim_2_7_2__alphas_two rarc_7_15__pair_rule [Nothing] [Nothing]
+      [SInput (Data (Assert 0 1 0)), SInput (Tick 5), SInput (Data (Assert 1 2 0)), SPumpT 3]
+      = [[]]
+  , ltim_2_4_1__wm_after rarc_7_15__life rarc_7_15__ttl ltim_2_7_2__alphas_two rarc_7_15__pair_rule [Nothing] [Nothing]
+      [SInput (Data (Assert 0 1 0)), SInput (Tick 5), SInput (Data (Assert 1 2 0)), SPumpT 3]
+      = [MkFact 1 1 2 0]
+  , rarc_7_15__matches_after rarc_7_15__life rarc_7_15__ttl ltim_2_7_2__alphas_two rarc_7_15__pair_rule [Nothing] [Nothing]
+      [SInput (Data (Assert 0 1 0)), SInput (Tick 5), SInput (Data (Assert 1 2 0)), SPumpT 3]
+      = [0] )
+rarc_7_15__pump_retracts_before_firing = (Refl, Refl, Refl)
+
+--@derives [RARC.7.15]
+||| WITH NO CLOCK MOVE THE SAME MATCH FIRES: the two asserts and the pump,
+||| the kind-0 fact unexpired at clock 0. The silence above is the sweep's
+||| doing and not the rule's. Executed: `[[(0, True)]]`.
+export
+rarc_7_15__unexpired_match_fires :
+  ltim_2_4_1__verdicts_of rarc_7_15__life rarc_7_15__ttl ltim_2_7_2__alphas_two rarc_7_15__pair_rule [Nothing] [Nothing]
+    [SInput (Data (Assert 0 1 0)), SInput (Data (Assert 1 2 0)), SPumpT 3]
+    = [[(0, True)]]
+rarc_7_15__unexpired_match_fires = Refl

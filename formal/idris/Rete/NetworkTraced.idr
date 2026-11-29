@@ -12,8 +12,9 @@
 ||| firing's terminal ordinal and fired match, [IRET.11.4] step 1a --
 ||| whose engine, halt and count are the pump's own. The same twice over
 ||| for the CLOCKED engine of Rete/NetworkTtl.idr: a fixture's inputs are
-||| then [RARC.5.6.2]'s -- a data event or a clock tick, each through the
-||| loop's steps before firing -- and the traced pump names each firing's
+||| then [RARC.5.6.2]'s -- a data event or a clock tick, neither of which
+||| retracts an expired fact -- its pump is the sweep at the entry and then
+||| the run (RARC.5.6.3), and the traced run names each firing's
 ||| facts, not only their ids, so a runner can evaluate what the firing's
 ||| effects read. Fixture.idr, not a model module, runs exactly the clocked
 ||| forms on a lowered fixture and prints what they hold; what it prints is
@@ -187,14 +188,17 @@ data Rarc_5_6_2__step : Type where
 
 --@spec [RARC.5.6.2]
 --@spec [RARC.5.6.1]
-||| The steps, in order, on the clocked network engine: an input through
-||| the loop's steps before firing (the sweep, then the data event or the
-||| tick), a pump through its run.
+||| The steps, in order, on the clocked network engine: an input consumed
+||| (the tick's clock move, or the data event applied, neither retracting
+||| an expired fact), a pump through its sweep and its run
+||| (Rete/NetworkTtl.idr's `rarc_5_6_6__pump_ttl_net`). In a cadence that
+||| issues several inputs before a pump, an event applied after a tick
+||| meets the facts that tick expired, as RARC.7.15 has it.
 public export
 rarc_5_6_2__run_steps_ttl_net : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Rarc_5_6_2__step -> Iret_19_3__clocked_net -> Iret_19_3__clocked_net
 rarc_5_6_2__run_steps_ttl_net pg ttl [] cs = cs
 rarc_5_6_2__run_steps_ttl_net pg ttl (SInput inp :: ss) cs = rarc_5_6_2__run_steps_ttl_net pg ttl ss (rarc_5_6_3__prepare_net pg ttl inp cs)
-rarc_5_6_2__run_steps_ttl_net pg ttl (SPumpT fuel :: ss) cs = rarc_5_6_2__run_steps_ttl_net pg ttl ss (fst (iret_11_4__run_ttl_net pg ttl fuel cs))
+rarc_5_6_2__run_steps_ttl_net pg ttl (SPumpT fuel :: ss) cs = rarc_5_6_2__run_steps_ttl_net pg ttl ss (fst (rarc_5_6_6__pump_ttl_net pg ttl fuel cs))
 
 --@spec [RARC.5.6.2]
 --@spec [RARC.5.6.1]
@@ -203,14 +207,14 @@ public export
 rarc_5_6_2__run_steps_ttl : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List Rarc_5_6_2__step -> Iret_19_3__clocked -> Iret_19_3__clocked
 rarc_5_6_2__run_steps_ttl pg ttl [] cs = cs
 rarc_5_6_2__run_steps_ttl pg ttl (SInput inp :: ss) cs = rarc_5_6_2__run_steps_ttl pg ttl ss (rarc_5_6_3__prepare pg ttl inp cs)
-rarc_5_6_2__run_steps_ttl pg ttl (SPumpT fuel :: ss) cs = rarc_5_6_2__run_steps_ttl pg ttl ss (fst (iret_11_4__run_ttl pg ttl fuel cs))
+rarc_5_6_2__run_steps_ttl pg ttl (SPumpT fuel :: ss) cs = rarc_5_6_2__run_steps_ttl pg ttl ss (fst (rarc_5_6_6__pump_ttl pg ttl fuel cs))
 
 --@derives [RLOW.4.2.1]
 --@derives [RARC.5.6.2]
 ||| ANY SEQUENCE OF INPUTS, TICKS AND PUMPS keeps the agreement, with one
 ||| deadline table and one clock on both sides: each input agrees
-||| (Rete/NetworkTtl.idr's `rlow_4_2_1__prepare_agree`), each pump agrees
-||| (`rlow_4_2_1__run_ttl_agree`).
+||| (Rete/NetworkTtl.idr's `rlow_4_2_1__prepare_agree`), each pump agrees,
+||| its sweep and its run (`rlow_4_2_1__pump_ttl_agree`).
 export
 rlow_4_2_1__steps_ttl_agree : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (steps : List Rarc_5_6_2__step) ->
                               (wm : Rarc_5_6_4__wm) -> (net : Rarc_5_3_1__network) -> (toks : List (List Iret_11__tok)) -> (rows : Iret_12_4__table) ->
@@ -228,7 +232,7 @@ rlow_4_2_1__steps_ttl_agree pg ttl (SInput inp :: ss) wm net toks rows dl c ag =
           , trans (cong (rarc_5_6_2__run_steps_ttl pg ttl ss) pF) rF
           , ag2 ))
 rlow_4_2_1__steps_ttl_agree pg ttl (SPumpT fuel :: ss) wm net toks rows dl c ag =
-  let (wm1 ** net1 ** toks1 ** rows1 ** dl1 ** h ** n ** (pN, pF, ag1)) = rlow_4_2_1__run_ttl_agree pg ttl fuel wm net toks rows dl c ag
+  let (wm1 ** net1 ** toks1 ** rows1 ** dl1 ** h ** n ** (pN, pF, ag1)) = rlow_4_2_1__pump_ttl_agree pg ttl fuel wm net toks rows dl c ag
   in let (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** c2 ** (rN, rF, ag2)) = rlow_4_2_1__steps_ttl_agree pg ttl ss wm1 net1 toks1 rows1 dl1 c ag1
      in (wm2 ** net2 ** toks2 ** rows2 ** dl2 ** c2 **
           ( trans (cong (\t => rarc_5_6_2__run_steps_ttl_net pg ttl ss (fst t)) pN) rN

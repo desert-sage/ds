@@ -267,8 +267,6 @@ lnul_5_2_unnarrowed_type(Env, Expr) = Type :-
             Type = CursorType
         else if lser_10_4_dwell_read(Env, Base, Field, DwellType) then
             Type = DwellType
-        else if hydrated_corr_read(Env, Base, Field) then
-            Type = scalar(lk_string)
         else
             Type = luni_7_1_access_type(Env, Base, Field, Pos)
         )
@@ -817,17 +815,21 @@ bridges_pair(Env, DimA, DimB, Unit) :-
     Unit = au_formula(_, Modifiers, Lines, _),
     list.member(afm_implicit(_), Modifiers),
     list.member(Line, Lines),
-    unit_dimension(Env, Line ^ afl_param_type, From),
-    unit_dimension(Env, Line ^ afl_return, To),
+    Scope = limp_1_5_formula_scope(Env ^ te_file, Line),
+    unit_dimension(Scope, Line ^ afl_param_type, From),
+    unit_dimension(Scope, Line ^ afl_return, To),
     ( From = DimA, To = DimB
     ; From = DimB, To = DimA
     ).
 
+    % The dimension a formula line's type names, read in the line's own scope
+    % (`limp_1_5_formula_scope`).
+    %
     %@helper
-:- pred unit_dimension(type_env::in, ident::in, decl_ref::out) is semidet.
+:- pred unit_dimension(resolved_file::in, ident::in, decl_ref::out) is semidet.
 
-unit_dimension(Env, Id, Dimension) :-
-    map.search(Env ^ te_file ^ rf_types, Id ^ id_name, te_unit(Kind, Declared)),
+unit_dimension(RF, Id, Dimension) :-
+    map.search(RF ^ rf_types, Id ^ id_name, te_unit(Kind, Declared)),
     (
         Kind = uk_symbol(Dimension)
     ;
@@ -1211,7 +1213,8 @@ lexp_7_1a_arithmetic(Env, Op, Left, Right, Pos) = Type :-
             Dim = luni_8_1_combine(luni_8_3_class_of(Op), L ^ dt_dim, R ^ dt_dim),
             (
                 Dim = dr_ok(ResultDim),
-                Type = ty_known(ds_type(lexp_7_2_arith_leaf(Op, L, R, Right),
+                Type = ty_known(ds_type(
+                    lexp_7_2_arith_leaf(Env ^ te_file, Op, L, R, Right),
                     ResultDim, propagated(L, R)))
             ;
                 Dim = dr_cross_dimension(LeftDim, RightDim),
@@ -1342,30 +1345,37 @@ luni_8_4_ambiguous(LeftDim, RightDim, Pos) =
     %@spec [LEXP.7.2]
     %@spec [LEXP.7.3]
     %@spec [LEXP.7.4]
-:- func lexp_7_2_arith_leaf(lgra_9_3_1_binary_op, ds_type, ds_type,
-                            lgra_9_3_1_expr) = leaf_kind.
+:- func lexp_7_2_arith_leaf(resolved_file, lgra_9_3_1_binary_op, ds_type,
+                            ds_type, lgra_9_3_1_expr) = leaf_kind.
 
-lexp_7_2_arith_leaf(Op, L, R, RightExpr) = Leaf :-
+lexp_7_2_arith_leaf(RF, Op, L, R, RightExpr) = Leaf :-
     ( if Op = bo_div then
         Leaf = lk_float
     else if Op = bo_pow then
-        Leaf = lexp_7_3a_pow_leaf(L, R, RightExpr)
+        Leaf = lexp_7_3a_pow_leaf(RF, L, R, RightExpr)
     else if L ^ dt_leaf = lk_int, R ^ dt_leaf = lk_int then
         Leaf = lk_int
     else
         Leaf = lk_float
     ).
 
+    % `Int ** Int` is `Int` only where the exponent is known at compile time to
+    % be non-negative: a literal, or a `const` that folds to one, through as
+    % many `const`s as it reads, folded as `dsc.validate` folds a `const`
+    % (`dsc.dstest.ltsl_4_1_constant`). An exponent written in place as an
+    % expression (`2 + 1`) is neither of the two forms the clause names, so it
+    % is `Float`.
+    %
     %@spec [LEXP.7.3a]
     %@spec [LEXP.7.3a.1]
-:- func lexp_7_3a_pow_leaf(ds_type, ds_type, lgra_9_3_1_expr) = leaf_kind.
+:- func lexp_7_3a_pow_leaf(resolved_file, ds_type, ds_type, lgra_9_3_1_expr)
+    = leaf_kind.
 
-lexp_7_3a_pow_leaf(L, R, RightExpr) = Leaf :-
+lexp_7_3a_pow_leaf(RF, L, R, RightExpr) = Leaf :-
     ( if
         L ^ dt_leaf = lk_int,
         R ^ dt_leaf = lk_int,
-        RightExpr = ex_int(N, _),
-        N >= 0i64
+        lexp_7_3a_int_exponent(RF, RightExpr)
     then
         Leaf = lk_int
     else
@@ -1588,7 +1598,7 @@ lexp_5_3_call(Env, Callee, Args, Pos) = Type :-
         ; ReceiverType ^ dt_leaf = lk_date
         )
     then
-        Type = ltim_8_1_2_to_string(ReceiverType, Method, Args)
+        Type = ltim_8_1_2_to_string(ReceiverType, Args)
     else if
         Callee = ex_slot(Receiver, Method, _),
         Method ^ id_name = "date",
@@ -1771,23 +1781,52 @@ member_arity(Name) = ( if Name = "bits" then 2 else 1 ).
     = lexp_7_type.
 
 ltim_3_3_1_date(Env, ReceiverType, Args) = Type :-
-    ArgErrors = list.condense(list.filter_map(errors_of,
-        list.map(type_of_expr(Env), Args))),
+    ArgTypes = list.map(type_of_expr(Env), Args),
+    ArgErrors = list.condense(list.filter_map(errors_of, ArgTypes)),
     (
         ArgErrors = [_ | _],
         Type = ty_error(ArgErrors)
     ;
         ArgErrors = [],
-        Type = ty_known(ds_type(lk_date, dimensionless,
-            ReceiverType ^ dt_null))
+        ( if
+            Args = [_ | _],
+            ltim_10_5_3_zone_errors("date", Args, ArgTypes,
+                expr_start(list.det_head(Args)), ZoneErrors)
+        then
+            Type = ty_error(ZoneErrors)
+        else
+            Type = ty_known(ds_type(lk_date, dimensionless,
+                ReceiverType ^ dt_null))
+        )
     ).
 
-    %@spec [LTIM.8.1.2]
-:- func ltim_8_1_2_to_string(ds_type, ident, list(lgra_9_3_1_expr))
-    = lexp_7_type.
+    % A zone operand is a `String` or `String?`. A `null` literal, or an operand
+    % whose known type is anything else, is no zone to resolve; one of unknown
+    % type is not judged here.
+    %
+    %@spec [LTIM.10.5.3]
+:- pred ltim_10_5_3_zone_errors(string::in, list(lgra_9_3_1_expr)::in,
+                                list(lexp_7_type)::in, pos::in,
+                                list(diagnostic)::out) is semidet.
 
-ltim_8_1_2_to_string(ReceiverType, Method, Args) = Type :-
-    Errors = ltim_8_3_2_format_errors(ReceiverType ^ dt_leaf, Method, Args),
+ltim_10_5_3_zone_errors(Name, [Zone], [ZoneType], Pos, [Error]) :-
+    ( if Zone = ex_null(_) then
+        What = "a `null` literal"
+    else
+        ZoneType = ty_known(Z),
+        Z ^ dt_leaf \= lk_string,
+        What = leaf_text(Z ^ dt_leaf)
+    ),
+    Error = with_hint(error_at(dv_type_mismatch, Pos,
+        "`." ++ Name ++ "(tz)` takes a zone, a `String` or `String?`, and this "
+            ++ "operand is " ++ What ++ " ([LTIM.10.5.3])"),
+        "name the zone as a string, such as `\"Europe/Paris\"`").
+
+    %@spec [LTIM.8.1.2]
+:- func ltim_8_1_2_to_string(ds_type, list(lgra_9_3_1_expr)) = lexp_7_type.
+
+ltim_8_1_2_to_string(ReceiverType, Args) = Type :-
+    Errors = ltim_8_3_2_format_errors(ReceiverType ^ dt_leaf, Args),
     (
         Errors = [_ | _],
         Type = ty_error(Errors)
@@ -1797,52 +1836,34 @@ ltim_8_1_2_to_string(ReceiverType, Method, Args) = Type :-
             ReceiverType ^ dt_null))
     ).
 
-    % A computed format identifier is the runtime's ([LTIM.8.3.2]).
+    % A `Time` or `Date` receiver's one format argument, the only shape the
+    % caller passes: a formatless `to_string`, and a `Duration`'s in any form,
+    % are refused as retired spellings first ([LGRA.9.6.3]). A computed format
+    % identifier is the runtime's ([LTIM.8.3.2]).
     %
-    %@spec [LTIM.8.1.3]
     %@spec [LTIM.8.3.2]
     %@spec [LTIM.8.2.1]
-:- func ltim_8_3_2_format_errors(leaf_kind, ident, list(lgra_9_3_1_expr))
+:- func ltim_8_3_2_format_errors(leaf_kind, list(lgra_9_3_1_expr))
     = list(diagnostic).
 
-ltim_8_3_2_format_errors(Leaf, Method, Args) = Errors :-
-    Name = Method ^ id_name,
-    ( if Leaf = lk_duration then
-        (
-            Args = [],
-            Errors = []
-        ;
-            Args = [_ | _],
-            Errors = [with_hint(error_at(dv_bad_arity, Method ^ id_pos,
-                "`." ++ Name ++ "()` takes no format; the compact form is "
-                    ++ "the only one ([LTIM.8.1.3])"),
-                "write `." ++ Name ++ "()`")]
-        )
-    else if Args = [] then
-        Errors = []
-    else if Args = [Format] then
-        ( if
-            Format = ex_string(Id, IdPos),
-            not ltim_8_2_1_admits(Leaf, string.to_lower(Id))
-        then
-            ( if Leaf = lk_date then
-                Formats = "a `Date` has iso8601 only"
-            else
-                Formats = "the formats are iso8601, epoch_seconds, "
-                    ++ "epoch_millis, epoch_micros and epoch_nanos"
-            ),
-            Errors = [with_hint(error_at(dv_unknown_time_format, IdPos,
-                "`\"" ++ Id ++ "\"` is not " ++ leaf_text(Leaf)
-                    ++ " format ([LTIM.8.3.2])"),
-                Formats)]
+ltim_8_3_2_format_errors(Leaf, Args) = Errors :-
+    ( if
+        Args = [Format],
+        Format = ex_string(Id, IdPos),
+        not ltim_8_2_1_admits(Leaf, string.to_lower(Id))
+    then
+        ( if Leaf = lk_date then
+            Formats = "a `Date` has iso8601 only"
         else
-            Errors = []
-        )
+            Formats = "the formats are iso8601, epoch_seconds, "
+                ++ "epoch_millis, epoch_micros and epoch_nanos"
+        ),
+        Errors = [with_hint(error_at(dv_unknown_time_format, IdPos,
+            "`\"" ++ Id ++ "\"` is not " ++ leaf_text(Leaf)
+                ++ " format ([LTIM.8.3.2])"),
+            Formats)]
     else
-        Errors = [with_hint(error_at(dv_bad_arity, Method ^ id_pos,
-            "`." ++ Name ++ "` takes at most one argument, the format "
-                ++ "([LTIM.8.1.2])"),
-            "write `." ++ Name ++ "()` or `." ++ Name ++ "(\"iso8601\")`")]
+        Errors = []
     ).
 
     %@helper
@@ -1927,7 +1948,11 @@ member_result(K, Name, Args, ArgTypes, Pos) = Type :-
     ( if Leaf = lk_int, member_with_arguments(lk_int, Name) then
         Type = lexp_3_7_3_member_type(Null, Name, ArgTypes, Pos)
     else if Leaf = lk_time, Name = "local" then
-        Type = ty_known(ds_type(lk_time, dimensionless, Null))
+        ( if ltim_10_5_3_zone_errors(Name, Args, ArgTypes, Pos, ZoneErrors) then
+            Type = ty_error(ZoneErrors)
+        else
+            Type = ty_known(ds_type(lk_time, dimensionless, Null))
+        )
     else if Leaf = lk_time, Name = "floor" then
         ( if
             ltim_7_1_floor_operands([ty_known(K) | ArgTypes], Pos, FloorError)
@@ -2472,6 +2497,13 @@ lexp_5_3_plain_call(Env, Callee, Args, Pos) = Type :-
             Type = ty_error(DimErrors)
         else if
             Callee = ex_name(Id),
+            DistErrors = lexp_7_17_1_numeric_operands(Id ^ id_name, ArgTypes,
+                Pos),
+            DistErrors = [_ | _]
+        then
+            Type = ty_error(DistErrors)
+        else if
+            Callee = ex_name(Id),
             Id ^ id_name = "distance.great_circle",
             lgra_9_8_11_builtin_call(Id, list.length(Args), Pos) = ty_unknown,
             map.search(Env ^ te_file ^ rf_types, "meter", Meter)
@@ -2518,6 +2550,16 @@ lexp_5_3_plain_call(Env, Callee, Args, Pos) = Type :-
                 = dr_needs_annotation(PowLeft, PowRight)
         then
             Type = luni_8_4_ambiguous(PowLeft, PowRight, Pos)
+        else if
+            % [LEXP.3.2]: `math.pow(x, y)` is `x ** y`, typed by [LEXP.7.3a] as
+            % the operator is, so the base conversion its lowering makes
+            % ([RLOW.6.1.11]) follows the one test, `lexp_7_3a_pow_leaf`.
+            Callee = ex_name(Id),
+            Id ^ id_name = "math.pow",
+            lgra_9_8_11_builtin_call(Id, list.length(Args), Pos) = ty_unknown,
+            Args = [PowX, PowY]
+        then
+            Type = type_of_expr(Env, ex_binary(bo_pow, PowX, PowY, Pos))
         else if Callee = ex_name(Id) then
             Type = lgra_9_8_11_builtin_call(Id, list.length(Args), Pos)
         else
@@ -2643,6 +2685,44 @@ lexp_3_2_2_fma_type(Env, X, Y, Z, Pos) = Type :-
         ),
         Type = AsWritten
     ).
+
+    % A `distance` function's operands are numbers, an `Int` promoting to
+    % `Float`. Any other known type is refused here; a `Json` leaf is judged at
+    % runtime ([LEXP.7.12.1]), an operand of unknown type is not judged, and a
+    % dimensioned one is [LUNI.8.9]'s, refused ahead of this.
+    %
+    %@spec [LEXP.7.17.1]
+:- func lexp_7_17_1_numeric_operands(string, list(lexp_7_type), pos)
+    = list(diagnostic).
+
+lexp_7_17_1_numeric_operands(Name, ArgTypes, Pos) = Errors :-
+    ( if lexp_7_17_1_distance_fn(Name) then
+        Errors = list.filter_map(
+            ( func(ArgType::in) = (Error::out) is semidet :-
+                ArgType = ty_known(A),
+                A ^ dt_leaf \= lk_int,
+                A ^ dt_leaf \= lk_float,
+                A ^ dt_leaf \= lk_json,
+                Error = with_hint(error_at(dv_type_mismatch, Pos,
+                    "`" ++ Name ++ "` takes numeric operands, `Int` or "
+                        ++ "`Float`, not " ++ leaf_text(A ^ dt_leaf)
+                        ++ " ([LEXP.7.17.1])"),
+                    "pass a number, converting the operand with `::Float` "
+                        ++ "where it has one")
+            ), ArgTypes)
+    else
+        Errors = []
+    ).
+
+    %@spec [LEXP.7.17.1]
+:- pred lexp_7_17_1_distance_fn(string::in) is semidet.
+
+lexp_7_17_1_distance_fn("distance.chebyshev").
+lexp_7_17_1_distance_fn("distance.cosine").
+lexp_7_17_1_distance_fn("distance.euclidean").
+lexp_7_17_1_distance_fn("distance.great_circle").
+lexp_7_17_1_distance_fn("distance.hypotenuse").
+lexp_7_17_1_distance_fn("distance.manhattan").
 
     %@spec [LTIM.14.1]
 :- func ltim_14_1_int_fields(string, list(lexp_7_type), pos)
@@ -2771,7 +2851,9 @@ lgra_9_8_11_builtin_call(Id, Arity, Pos) = Type :-
                                  list(lexp_7_type), pos) = lexp_7_type.
 
 lgra_9_8_11_formula_call(Env, Id, Line, ArgTypes, Pos) = Type :-
-    RF = Env ^ te_file,
+    % The line's types mean what they mean in the file declaring it
+    % ([LIMP.1.5]); the argument is the caller's.
+    RF = limp_1_5_formula_scope(Env ^ te_file, Line),
     Name = Id ^ id_name,
     ( if ArgTypes = [ArgType] then
         ( if
@@ -2826,8 +2908,6 @@ lcst_4_6_1_coercion_head(RF, Name, Rewrite) :-
         Rewrite = "Int"
     else if Name = "Json" then
         Rewrite = "Json"
-    else if Name = "int" then
-        Rewrite = "Int?"
     else
         not lgra_22_7_builtin_fn(Name),
         ( map.search(RF ^ rf_types, Name, te_unit(_, _))
@@ -2851,7 +2931,9 @@ limp_4_3_2_qualified_const(Env, Lib, NameId, Pos) = Type :-
     Binding = string.join_list(".", list.map((func(I) = I ^ id_name), Lib)),
     Name = NameId ^ id_name,
     File = Env ^ te_file,
-    ( if map.search(File ^ rf_qualified_consts, Binding ++ ";" ++ Name, Const)
+    ( if
+        map.search(File ^ rf_qualified_consts,
+            qualified_member(Binding, Name), Const)
     then
         Type = lgra_13_3_const_type(Env, Name, Const)
     else if
@@ -3181,11 +3263,15 @@ lgra_22_7_value_name(Env, Id) = Type :-
                 Type = ty_unknown
             )
         ;
+            % A qualified head types as its fact by the schema's own name, which
+            % `fact_schema` reads back.
             Binding ^ pb_head = head_qualified(Lib, Head),
-            Key = string.join_list(".", list.map((func(I) = I ^ id_name), Lib))
-                ++ ";" ++ Head ^ id_name,
-            ( if fact_schema(Env, Key, _) then
-                Type = ty_known(ds_type(lk_fact(Key), dimensionless, non_null))
+            ( if
+                map.search(Env ^ te_file ^ rf_qualified_schemas,
+                    member_key(Lib, Head), Schema)
+            then
+                Type = ty_known(ds_type(lk_fact(Schema ^ as_own),
+                    dimensionless, non_null))
             else
                 Type = ty_unknown
             )
@@ -3276,7 +3362,12 @@ luni_7_1_access_type(Env, Base, Field, _Pos) = Type :-
     ;
         BaseType = ty_known(K),
         Leaf = K ^ dt_leaf,
-        ( if Leaf = lk_fact(SchemaName) then
+        ( if
+            Leaf = lk_fact(SchemaName),
+            Base = ex_slot(_, Slot, _)
+        then
+            Type = ty_error([lgra_5_7a_3_chained(Slot, SchemaName, Field)])
+        else if Leaf = lk_fact(SchemaName) then
             Type = schema_slot(Env, SchemaName, Field)
         else if Leaf = lk_interval(Element) then
             Type = lint_6_1_component(Element, K ^ dt_dim, Field)
@@ -3291,6 +3382,22 @@ luni_7_1_access_type(Env, Base, Field, _Pos) = Type :-
                     ++ "value has fields")])
         )
     ).
+
+    % A read that continues past a slot typed by a schema: the slot holds a
+    % reference, not the fact's slots, so the path has nowhere to go.
+    %
+    %@spec [LGRA.5.7a.3]
+:- func lgra_5_7a_3_chained(ident, string, ident) = diagnostic.
+
+lgra_5_7a_3_chained(Slot, SchemaName, Field) =
+    with_hint(error_at(dv_bad_path, Field ^ id_pos,
+        "`" ++ Slot ^ id_name ++ "." ++ Field ^ id_name ++ "`: `"
+            ++ Slot ^ id_name ++ "` is a slot typed by the schema `"
+            ++ SchemaName ++ "`, and a read does not continue through it "
+            ++ "([LGRA.5.7a.3])"),
+        "denormalize: give this schema a slot of its own for `"
+            ++ Field ^ id_name ++ "`, or match the `" ++ SchemaName
+            ++ "` fact in a pattern and read it there").
 
     % Past a builtin slot that is not `Json`, the set `member_leaf` names.
     %
@@ -3595,18 +3702,6 @@ lser_10_4_dwell_read(Env, Base, Field, Type) :-
 
 %-----------------------------------------------------------------------------%
 
-    % The compiler supplies this slot ([LHYD.4.1.7]).
-    %
-    %@helper
-:- pred hydrated_corr_read(type_env::in, lgra_9_3_1_expr::in,
-                           ident::in) is semidet.
-
-hydrated_corr_read(Env, Base, Field) :-
-    Field ^ id_name = "hydrated_corr",
-    type_of_expr(Env, Base) = ty_known(BaseType),
-    BaseType ^ dt_leaf = lk_fact(SchemaName),
-    not declared_slot(Env, SchemaName, "hydrated_corr", _).
-
     % The statistical family is `Float`, with the slot's dimension: they
     % interpolate. Over a `Duration` it is a `Duration`, which the lowering
     % rounds ([LSER.17.2]). `variance`, `pvariance` and `rate` are typed only over
@@ -3709,9 +3804,9 @@ luni_9_3_count_agg("count_of").
 
 %-----------------------------------------------------------------------------%
 
-    % The schema a fact type names: a type-namespace entry, a qualified
-    % `lib;Schema`, or the schema's own name ([LIMP.13.1]), which is how a
-    % binding is typed.
+    % The schema a fact type names: a type-namespace entry, or the schema's own
+    % name ([LIMP.13.1]), which is how a binding is typed. A schema reached
+    % only through a whole-library import is found by its own name.
     %
     %@helper
 :- pred fact_schema(type_env::in, string::in, ast_schema::out) is semidet.
@@ -3723,13 +3818,11 @@ fact_schema(Env, Name, Schema) :-
     Types = Env ^ te_file ^ rf_types,
     ( if map.search(Types, Name, te_schema(Found)) then
         Schema = Found
-    else if
-        map.search(Env ^ te_file ^ rf_qualified_schemas, Name, Qualified)
-    then
-        Schema = Qualified
     else
         list.find_first_match(limp_13_1_own_named(Name),
-            list.filter_map(entry_schema, map.values(Types)), Schema)
+            list.filter_map(entry_schema, map.values(Types))
+                ++ map.values(Env ^ te_file ^ rf_qualified_schemas),
+            Schema)
     ).
 
     %@helper

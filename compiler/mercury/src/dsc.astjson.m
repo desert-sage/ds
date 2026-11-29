@@ -43,7 +43,8 @@
 :- type astjson_result
     --->    astjson_ok(string)
     ;       astjson_refused(pos, string)
-            % A token span the expression reader cannot parse.
+            % A token span the expression reader cannot parse. The parser
+            % admits no such span, so `dsc.cli` takes one as a compiler fault.
     ;       astjson_stopped(pos, string).
             % A bad escape, met only inside a literal.
 
@@ -185,7 +186,8 @@ first_bad(jobj(Ms), S, P, M) :-
             ).
 
 astjson_file(Source, File, Tokens, Trivia, Result) :-
-    Lines = source_lines(Source),
+    % The lexer's positions are over the source with a leading BOM stripped.
+    Lines = source_lines(llex_1_2_strip_bom(Source)),
     % Only tokens with width: layout's synthetic tokens sit on a real token's
     % position at zero width, and would take its slot in the map.
     TokenMap = list.foldl(
@@ -993,10 +995,6 @@ action_json(Cx, lgra_10_1_action(Head, Args, Block, As, P), J, !Tv) :-
         Head = ah_cache_delete,
         J = node("CacheDelete", ["args" - ArgsJ, "block" - BlockJ], A)
     ;
-        Head = ah_record_event(Schema),
-        J = node("RecordEvent", ["schema" - type_ref_json(Schema),
-            "args" - ArgsJ, "block" - BlockJ], A)
-    ;
         Head = ah_withdraw(Binding),
         J = node("Withdraw", ["binding" - name_of(Binding), "args" - ArgsJ],
             A)
@@ -1088,9 +1086,9 @@ part_chars(part_site(Path, Format, _)) = ['{' | Path] ++ Spec ++ ['}'] :-
     ; Format = no, Spec = []
     ).
 
-    % A piece as literal text. `{}` and an unclosed `{` are text, as the
-    % lowering reads them -- `validate` refuses both where interpolation is
-    % eligible -- and so is a site that `part` could not read.
+    % A piece as the text written. The tree is the source's: `{}`, an unclosed
+    % `{`, a stray brace and a site that `part` could not read are text here,
+    % and `validate` refuses each in every string position ([LGRA.2.9.6.7]).
     %
     %@helper
 :- func piece_text(piece) = list(char).
@@ -1099,6 +1097,7 @@ piece_text(p_text(Chars)) = Chars.
 piece_text(p_site(Body)) = ['{' | Body] ++ ['}'].
 piece_text(p_empty) = ['{', '}'].
 piece_text(p_unclosed(Chars)) = Chars.
+piece_text(p_stray(C)) = [C].
 
     %@helper
 :- func part_json(cx, pos, part) = jv.

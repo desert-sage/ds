@@ -16,6 +16,7 @@
 
 :- import_module dsc.cst.
 :- import_module dsc.diag.
+:- import_module dsc.parse_codes.
 :- import_module dsc.validate_codes.
 :- import_module dsc.dialect.
 :- import_module dsc.imports.
@@ -833,7 +834,7 @@ after_finance(Registry, Mode, Libraries, Dsrt, Labels, Source, Ast0, Result) :-
     (
         MaybeUse = no,
         Result = compile_rejected([with_hint(error_at(dv_not_a_program,
-            pos(1, 1), "this file has no `use` directive, so it is a "
+            pos(1, 0), "this file has no `use` directive, so it is a "
                 ++ "library, and a library has no settings to be built under "
                 ++ "([LDIA.2.10.8])"),
             "build a program that imports it, or begin this file with "
@@ -1156,7 +1157,7 @@ decl_rule_name(ad_rule(R)) = R ^ ar_name ^ id_name.
 
 after_tests(Binding, Dsrt, Libraries, Labels, Source, Ast, RF,
         LibraryModules, Warnings, LibraryTests - FileTests, Result) :-
-    lower_schemas(RF, rhim_2_2_hydration_targets(RF), LowerResult),
+    lower_schemas(RF, LowerResult),
     (
         LowerResult = lower_errors(Located),
         Result = compile_rejected(

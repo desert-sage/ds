@@ -7,14 +7,14 @@
   "depth": 3,
   "kind": "normative",
   "heading": null,
-  "text": "[LFST.9.2.1] **A replayable event trace.** A trace is replayable when it holds\nevery recordable event the engine emitted, as [RFCS.3.6] records it: an\ninject-class atom for every input the engine consumed, a compare-class atom for\nevery observable [RFCS.3.6] gives an atom, and every clock value it observed\n([RFCS.17.1]). Its prelude also carries the host's cache seeds, which are\nstarting state and no event ([RFCS.26.1]). An event of a kind [RFCS.3.6] gives no atom is not in a trace,\nand its absence does not make the trace unreplayable. A replayable trace is replayed\nagainst an engine configured as the recording one was: the trace carries no\nengine setting, and configuration is a precondition of replay ([LDET.2.7]).\n\n**The engine must emit all three, so producing a replayable trace is not a\ndiscipline the integrator follows** ([LFST.1.3]). An integrator that subscribes\nto the whole surface and records what it receives holds one by construction. A\ntrace is unreplayable only where a subscriber filtered, and a replayer **must**\nrefuse such a trace rather than report the absent events as divergences.\n\n**Replay drives the engine from the trace's own clock.** The replayer applies\neach `ClockAdvance` before the atoms that follow it ([RFCS.10.5]), so every\nre-derived atom's `clock_ns` reproduces. Where the recording engine read that\nclock from is immaterial — a wall-clock reading written into a `ClockAdvance`\nis a recorded number like any other. What matters is that the engine recorded\n**every** value it observed, which [RFCS.10.3] requires of it.\n\n**Cadence is likewise the recorder's obligation and not the replayer's\nproblem.** The replayer fires the engine to quiescence ([RARC.5.6.6]) between\nthe inputs the trace marks as separately pumped, and the trace marks them\nbecause the engine emits a pump boundary rather than leaving a reader to infer\none.\n\n**One fault ends a trace rather than making it unreplayable.** A\n`pump_wcet_ns` overrun halts the tier ([RTCT.7.3]), so the `EngineError` it\nemits is the last record on the trace. A replayer drives the trace to that\npoint, comparing every atom before it, and stops there; the terminal fault is\nthe recorded run's cause of death, not an observable the replay must reproduce.\nThat is the only cap of [RTCT.7.1] decided on a measurement rather than on a\ncount the engine holds, and it is the only place a replay meets a recorded atom\nit does not compare.\n\n",
+  "text": "[LFST.9.2.1] **A replayable event trace.** A trace is replayable when it holds\nevery recordable event the engine emitted, as [RFCS.3.6] records it: an\natom for every input the engine consumed, an atom for every observable\n[RFCS.3.6] gives one, and every clock value the engine observed ([LTIM.2.8.5]). Its prelude also carries the host's cache seeds, which are\nstarting state and no event ([RFCS.26.1]). An event of a kind [RFCS.3.6] gives no atom is not in a trace,\nand its absence does not make the trace unreplayable. A replayable trace is replayed\nagainst an engine configured as the recording one was: the trace carries no\nengine setting, and configuration is a precondition of replay ([LDET.2.7]).\n\n**The engine must emit all three, so producing a replayable trace is not a\ndiscipline the integrator follows** ([LFST.1.3]). An integrator that subscribes\nto the whole surface and records what it receives holds one by construction. A\ntrace is unreplayable only where a subscriber filtered, and the runtime **must**\nrefuse to replay such a trace rather than report the absent events as divergences.\n\n**Replay drives the engine from the trace's own clock.** The runtime supplies\neach recorded clock sample before the atoms that follow it ([RFCS.10.5]), so\nevery atom the engine produces carries the recorded `clock_ns`. Where the\nrecording engine read that clock from is immaterial — a wall-clock reading\nwritten into a `ClockAdvance` is a recorded number like any other. What matters\nis that the engine recorded **every** value it observed, which [RFCS.10.3]\nrequires of it.\n\n**Cadence is likewise recorded, not inferred.** The runtime pumps the engine to\nquiescence ([RARC.5.6.6]) where the trace records a pump, and the trace records\none because the engine emits a pump boundary rather than leaving a reader to\ninfer one.\n\n**One fault ends a trace rather than making it unreplayable.** A\n`pump_wcet_ns` overrun halts the tier ([RTCT.7.3]), so the `EngineError` it\nemits is the last record on the trace. The runtime drives the trace to that\npoint, checking every atom before it, and stops there; the terminal fault is\nthe recorded run's cause of death, not an observable the replay must reproduce.\nThat is the only cap of [RTCT.7.1] decided on a measurement rather than on a\ncount the engine holds, and it is the only atom the engine produced that a\nreplay does not check.\n\n",
   "refs": [
     "LDET.2.7",
     "LFST.1.3",
+    "LTIM.2.8.5",
     "RARC.5.6.6",
     "RFCS.10.3",
     "RFCS.10.5",
-    "RFCS.17.1",
     "RFCS.26.1",
     "RFCS.3.6",
     "RTCT.7.1",
@@ -370,7 +370,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "The canonical cadence with ticks on the network: one input, then a pump."
+        "note": "The canonical cadence with ticks on the network: one input, consumed, then a pump -- the sweep at its entry and the run."
       },
       {
         "path": "formal/idris/Rete/NetworkTtl.idr",
@@ -378,7 +378,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "AN INPUT PUMPED agrees: the steps before firing, then the run, same halt and count."
+        "note": "AN INPUT PUMPED agrees: the input, then the pump -- its sweep and its run -- same halt and count."
       },
       {
         "path": "formal/idris/Rete/NetworkTtl.idr",
@@ -458,7 +458,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "The canonical cadence with ticks: one input, prepared, then a pump."
+        "note": "The canonical cadence with ticks: one input, consumed, then a pump -- the sweep at its entry and the run."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -466,7 +466,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "One boundary with ticks keeps the clocked invariant."
+        "note": "One boundary with ticks leaves the whole clocked invariant, from the between-pumps one: the input keeps the deadline table's clock-free parts, and the pump's sweep and firings leave every live deadline after the clock."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",

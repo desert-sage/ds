@@ -96,12 +96,6 @@ test("at an action line's start, the action verbs; at a pattern line's, the sche
     assert.ok(!pattern.includes("emit"), "an action does not start a pattern");
 });
 
-test("at an action line's start, `record_event` is not offered: it is reserved and starts no action (LGRA.10.1.5, LLEX.9.8)", { skip: NO_DSC }, () => {
-    const action = labels(RULE_ACTION, "    re");
-    assert.ok(action.includes("publish"), action.join(" "));
-    assert.ok(!action.includes("record_event"), action.join(" "));
-});
-
 test("at the top level: the declaration keywords; after `::`, the builtin types", { skip: NO_DSC }, () => {
     const top = labels(BLANK, "sc");
     assert.ok(top.includes("schema") && top.includes("rule") && top.includes("use"), top.join(" "));

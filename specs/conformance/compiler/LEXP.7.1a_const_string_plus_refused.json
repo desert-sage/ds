@@ -1,0 +1,10 @@
+{
+    "id": "LEXP.7.1a_const_string_plus_refused",
+    "category": "compiler",
+    "scenario": "[LEXP.7.1a] with [LEXP.8.8]: there is no string `+`, in a `const` right-hand side as anywhere, between two literals or any other operands. `const GREET: String = \"hi\" + \"!\"` is refused with DS_VALIDATE_BAD_OPERAND_TYPE, though nothing reads `GREET` and its annotation already gives it a type: the refusal reaches a `const` the program never reads. PATH PINNED: `dsc.validate.lexp_8_8_2_no_value`'s arithmetic arm through `lexp_7_1a_folds_to_string`, reached from `const_checks` for every `const`. Without that arm the right-hand side still folds to nothing and is refused as DS_VALIDATE_CONST_NOT_FOLDABLE, so the code is what this vector pins.",
+    "rules_ds": "const GREET: String = \"hi\" + \"!\"\n\nschema Sensor scope logical:\n    state: Int key\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_BAD_OPERAND_TYPE"
+    }
+}

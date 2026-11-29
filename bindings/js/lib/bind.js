@@ -75,6 +75,25 @@ export class CompileRefused extends Error {
 }
 
 /**
+ * A compile the compiler stopped before it finished (its exit status 3, an
+ * internal compiler error, [RCLI.3.1]): `file`, and dsc's `reason`. It reached
+ * no verdict on the program, so it carries no diagnostics. Here, beside
+ * CompileRefused, so every host throws the same class.
+ */
+export class InternalCompilerError extends Error {
+    /**
+     * @param {string} file  what the source was called
+     * @param {string} reason  what dsc wrote to stderr
+     */
+    constructor(file, reason) {
+        super(`${file}: dsc stopped before it finished (exit 3)${reason ? `\n${reason}` : ""}`);
+        this.name = "InternalCompilerError";
+        this.file = file;
+        this.reason = reason;
+    }
+}
+
+/**
  * A call argument of kind `Json`: libds's canonical JSON text. A `String`
  * argument is a plain string, so `instanceof JsonText` tells the two apart.
  *
@@ -313,6 +332,7 @@ function bind(b, target, host) {
         STREAM_EVENT_KINDS,
         DsError,
         CompileRefused,
+        InternalCompilerError,
         status,
         setUnraisableHook,
         compile,

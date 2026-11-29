@@ -73,7 +73,12 @@ libre2 = dependency('re2', required: true, static: vendored)
 # drives the link with the C compiler, which adds none. Two names because the
 # two platforms disagree — GNU ships libstdc++, macOS ships libc++ and no
 # libstdc++ at all — and `required: false` on the first is how we ask.
-libcxx = cc.find_library('stdc++', required: false)
+#
+# `static_cxx` (meson.options) takes libstdc++'s archive instead, and the link
+# below adds `-static-libgcc`, so the extension needs no C++ runtime of the
+# system's.
+static_cxx = get_option('static_cxx')
+libcxx = cc.find_library('stdc++', required: static_cxx, static: static_cxx)
 if not libcxx.found()
     libcxx = cc.find_library('c++', required: true)
 endif
@@ -175,6 +180,9 @@ pyds_deps = [libds_a, libprotobuf_c, libre2, libcxx, libpthread, libm]
 # result.
 pyds_c_args = get_option('harden').split() + get_option('harden_cfi').split()
 pyds_link_args = ['-Wl,-z,relro,-z,now']
+if static_cxx
+    pyds_link_args += ['-static-libgcc']
+endif
 
 py.extension_module('_pyds',
     sources: [

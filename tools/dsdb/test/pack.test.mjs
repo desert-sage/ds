@@ -282,7 +282,7 @@ describe("pack.mjs --binding: @ds-lang/ds alone", () => {
 describe("pack.mjs: the notices both packages carry", () => {
     /** The `## ` section names of a notices text, in order. @param {string} text */
     const sectionsOf = (text) => [...text.matchAll(/^## (.+?)\s*$/gm)].map((m) => m[1]);
-    const CHECK = join(ROOT, "scripts", "private", "release", "notices_check.py");
+    const CHECK = join(ROOT, "scripts", "release", "notices_check.py");
 
     test("stripSections drops a named section from its heading to the next, and nothing else", () => {
         const text = "# Notices\n\nintro\n\n## RE2\nre2\n\n## Fira Code  \nfont\n#### a sub-heading\nmore\n\n## musl\nm\n";

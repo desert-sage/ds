@@ -134,7 +134,7 @@ A failed call leaves the engine usable, unless its entry states otherwise. The r
 
 Give a replaying engine the recording engine's `run_id` and `tier_id`, which the stream [header](../determinism/provenance.md#ds_session_header_t) records, and its [cache bounds](../callbacks/cache.md#ds_engine_set_cache_cap).
 
-The admission policy, the clocks and the reporting callbacks change no observable. The replayer drives both clocks from the trace. The integrator does not seed an engine it replays into: the recording carries each seed.
+The admission policy, the clocks and the reporting callbacks change no observable. Replay drives both clocks from the trace. The integrator does not seed an engine it replays into: the recording carries each seed.
 
 A replay invokes no effect callback. It hands no call to the call callback and no write, delete or expiry to the cache persistence callbacks. The engine still applies each cache write to its own cache.
 

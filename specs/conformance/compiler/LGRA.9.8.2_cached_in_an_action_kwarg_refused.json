@@ -1,0 +1,10 @@
+{
+    "id": "LGRA.9.8.2_cached_in_an_action_kwarg_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.9.8.2]: `cached(key)` may appear only as the whole right-hand side of a `let`, or in a `where`; an action kwarg is named as a compile error. `emit Out s: cached(\"k\") ?? \"none\"` reads it inside an `emit` slot value, and is refused with DS_VALIDATE_LET_IMPURE_EMBEDDED, the code the clause names. The same read bound by a `let` and emitted through the binding compiles (`LGRA.9.8.2_cached_bound_by_a_let_compiles`). PATH PINNED: `dsc.validate.lgra_9_8_2_rule_body_read`, over the action's kwargs (`action_expressions`), then `read_calls`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: Int key\n\nschema Out scope ttl 1_h:\n    s: String\n\nrule r:\n    Reading\n->\n    emit Out s: cached(\"k\") ?? \"none\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_LET_IMPURE_EMBEDDED"
+    }
+}

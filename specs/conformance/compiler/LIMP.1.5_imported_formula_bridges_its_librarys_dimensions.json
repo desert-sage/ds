@@ -1,0 +1,12 @@
+{
+    "id": "LIMP.1.5_imported_formula_bridges_its_librarys_dimensions",
+    "category": "compiler",
+    "scenario": "[LIMP.1.5], [LUNI.4.5.1]: `freq_lib`'s `implicit` formula `hz_period` converts its `Hz`, of `frequency`, to `nanosecond`. The importer declares a `Hz` of its own, of `pitch`, and binds `let period: nanosecond = s.freq` on `freq_lib`'s `Signal`, whose `freq` is `frequency`. The formula's `Hz` is read in `freq_lib`, so it bridges `frequency` and `time`, and the program compiles. Read in the importer's scope, the formula bridges `pitch` and `time` and the `let` is refused with DS_VALIDATE_LET_DIM_MISMATCH. The control for `LIMP.1.5_imported_formula_does_not_bridge_the_importers_dimension`. PATH PINNED: `dsc.imports.limp_1_5_formula_line`, then `dsc.typecheck.bridges_pair` and `dsc.rete.luni_4_5_implicit_formula`, each through `dsc.resolve.limp_1_5_formula_scope`.",
+    "rules_ds": "from freq_lib import (Signal, hz_period)\n\nunit dimension pitch storage Float base Hz\nunit Hz: pitch\n\nrule slow:\n    Signal s\n->\n    let period: nanosecond = s.freq\n    log info \"x\"\n",
+    "libraries": {
+        "freq_lib": "unit dimension frequency storage Float base Hz\nunit Hz: frequency\n\nschema Signal scope logical:\n    freq: Hz key\n\nunit formula hz_period implicit:\n    hz_to_period(x: Hz): nanosecond  = 1e9 / x\n    period_to_hz(x: nanosecond): Hz  = 1e9 / x\n"
+    },
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

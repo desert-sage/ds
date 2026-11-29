@@ -84,9 +84,9 @@ series Reading.missing:
 
 ### Schemas and samples
 
-A series is declared on a `logical` or a `ttl` schema.
+A series is declared on a schema of any lifecycle.
 
-On `logical`, a sample enters on a meaningful change alone, as [No-op reassertion](../facts/lifecycles.md#no-op-reassertion) states. On `ttl`, every fact assertion absorbs as a sample. A series holds samples of a slot's history, across all activations.
+On `logical`, a sample enters on a meaningful change alone, as [No-op reassertion](../facts/lifecycles.md#no-op-reassertion) states. On every other lifecycle, every fact assertion absorbs as a sample. A series holds samples of a slot's history, across all activations.
 
 *(Spec: [LSER.7.6.3], [LSER.10.13], [LSER.10.20])*
 
@@ -112,7 +112,7 @@ With `by:` omitted:
 |---|---|
 | `logical`, one `key` slot | that slot |
 | `logical`, several `key` slots or none | refused with `DS_VALIDATE_SERIES_NO_IDENTITY_SLOT` |
-| `ttl` | refused with `DS_VALIDATE_SERIES_NO_IDENTITY_SLOT` |
+| `ttl`, `explicit`, `activation` | refused with `DS_VALIDATE_SERIES_NO_IDENTITY_SLOT` |
 
 A `by:` naming a slot the schema does not have is refused with `DS_VALIDATE_SERIES_BAD_IDENTITY_SLOT`.
 
@@ -124,7 +124,7 @@ A `by:` naming a slot the schema does not have is refused with `DS_VALIDATE_SERI
 
 `capacity:` caps the samples each identity retains, for every backing the block's lines select that retains samples.
 
-`N` below 1 is refused with `DS_VALIDATE_CAPACITY_NOT_POSITIVE`, and below the `n` of any `sample <n>` line with `DS_VALIDATE_SERIES_CAPACITY_BELOW_SAMPLE`. With no `capacity`, a window bounds the samples.
+`N` below 1 is refused with `DS_VALIDATE_CAPACITY_NOT_POSITIVE`, above 4294967295 with `DS_VALIDATE_CAPACITY_TOO_LARGE`, and below the `n` of any `sample <n>` line with `DS_VALIDATE_SERIES_CAPACITY_BELOW_SAMPLE`. With no `capacity`, a window bounds the samples.
 
 The count is the samples retained inside the window, plus each sample admitted for that identity in the current pump and not yet absorbed. A step aggregation's carried value before the window start is not counted. A `null` reading counts when the `nulls:` policy absorbs a value for it.
 

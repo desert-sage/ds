@@ -1,0 +1,9 @@
+{
+    "id": "LGRA.9.8.2_cached_bound_by_a_let_compiles",
+    "category": "compiler",
+    "scenario": "[LGRA.9.8.2]: a read function is the whole right-hand side of a `let`, and the binding may be used anywhere. `let c = cached(\"k\")`, then `c ?? \"none\"` as an `emit` slot value and as a `call ... as` key, compiles. The control for `LGRA.9.8.2_cached_in_an_action_kwarg_refused` and `LGRA.9.8.2_cached_in_a_call_as_refused`, which read the cache in those two places directly. PINS ONLY THAT IT COMPILES: nothing is read. PATH PINNED: `dsc.validate.lgra_9_8_2_embedded_read`, which admits `cached(\"k\")` as the `let`'s whole right-hand side, and `lgra_9_8_2_rule_body_read`, which finds no `cached()` call in the `emit` or the `as`, only the binding `c`.",
+    "rules_ds": "use default\n\nservice svc.do:\n    kwarg line: String\n    no response\n\nschema Reading scope logical:\n    id: Int key\n\nschema Out scope ttl 1_h:\n    s: String\n\nrule r:\n    Reading\n->\n    let c = cached(\"k\")\n    emit Out s: c ?? \"none\"\n    call svc.do line: \"x\" nocooldown as c ?? \"none\"\n",
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

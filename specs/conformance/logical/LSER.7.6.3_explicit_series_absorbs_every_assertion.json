@@ -1,0 +1,20 @@
+{
+    "id": "LSER.7.6.3_explicit_series_absorbs_every_assertion",
+    "category": "logical",
+    "scenario": "[LSER.7.6.3]: on a lifecycle other than `logical`, every fact assertion absorbs as a sample, with no no-op suppression. `Job` is `scope explicit` with `count sliding 1_h` grouped `by: k`. Two Jobs with equal slots (k `a`, v 1) are asserted one per pump, then a `Probe`. The series absorbs at the end of each pump ([LSER.8.6]), so at the Probe's pump the identity `a` holds two samples, and `read` logs `count 2` once for each live Job: two messages. A runtime that suppressed the second assertion as a no-op, as a `logical` schema would ([LFAC.2.5.1]), logs `count 1` twice. PATH PINNED: each runtime's absorb on a non-`logical` schema: libds's series absorb on fact assert, and Mercury `ds.series`'s absorb.",
+    "rules_ds": "use default\n\nschema Job scope explicit:\n    k: String\n    v: Int\n\nschema Probe scope explicit:\n    n: Int\n\nseries Job.v (by: k):\n    count sliding 1_h\n\nrule read:\n    Probe\n    Job j\n->\n    log info \"count {j.count}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Job", "slots": { "k": "a", "v": 1 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Job", "slots": { "k": "a", "v": 1 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "Probe", "slots": { "n": 1 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["count 2", "count 2"]
+    }
+}

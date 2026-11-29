@@ -440,9 +440,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # `map_entry` option under the pure-Python runtime, and a proto map silently
 # degrades to a repeated composite.
 #
-# apt's protobuf-compiler stays, because protobuf-c-compiler depends on it for
-# protoc-c; /usr/local/bin precedes /usr/bin, so this shadows it. The C path uses
-# protoc-c, and protobuf-c has no maps.
+# apt's protobuf-compiler stays, because protobuf-c-compiler depends on it;
+# /usr/local/bin precedes /usr/bin, so this shadows it. The C path runs this
+# protoc with apt's protoc-gen-c plugin, which reads the parsed files over
+# protoc's plugin protocol and emits the same C, and protobuf-c has no maps.
 #
 # Late in the file, so editing it does not invalidate the Python-from-source
 # layer; unpacked with python's zipfile so the early apt list does not change.
@@ -555,8 +556,8 @@ RUN set -eu; \
 # browser download and `install-deps` (about 40 shared libraries) need root and a
 # package manager, so they are in the image rather than run per gate.
 #
-# PLAYWRIGHT_BROWSERS_PATH keeps the download out of ~/.cache, so it works for
-# any user; the frontend's `@playwright/test` resolves browsers through it.
+# PLAYWRIGHT_BROWSERS_PATH keeps the download out of the user's cache
+# directory, so it works for any user; the frontend's `@playwright/test` resolves browsers through it.
 #
 # The gate still runs `playwright install chromium` after npm install: a no-op
 # when the resolved runner matches the browser baked here, a download when

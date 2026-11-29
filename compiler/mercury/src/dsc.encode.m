@@ -652,8 +652,9 @@ rdsc_5_6_1_hydr(SchemaName, SlotName, Clip) = Bytes :-
     rdsc_4_7_put_clip(Clip, B2a, B2),
     rfcs_19_1_frame(da_hydration, B2, Bytes).
 
-    % The series atoms are all in the file's group, since `series_decl` carries no
-    % module. The runtime keys a backing by name, not by group.
+    % The series atoms are all in the group of the file compiled: a series
+    % backend atom carries no `module_id` and belongs to that group, and the
+    % runtime keys a backing by name, not by group ([RDSC.5a.1]).
     %
     %@spec [RDSC.8.1]
     %@spec [RDSC.8.6]
@@ -1378,7 +1379,8 @@ packed_caps(Nodes) = builder_bytes(B) :-
     % `window_ns` at 4; the second puts `element_type` at 4 and shifts the rest up
     % one, with `SeriesBackendIntervalPulse` leaving 4 a hole.
     %
-    % `module_id`, field 10, is not written.
+    % Field 10 is reserved on every backend message: a backend atom carries no
+    % `module_id` ([RDSC.5a.1]).
     %
     %@spec [RDSC.5a.1]
     %@spec [RDSC.5a.4.1]

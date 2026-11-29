@@ -187,19 +187,6 @@
     % one changes rule semantics [IRET.10].
 
 %-----------------------------------------------------------------------------%
-% The error policy
-%-----------------------------------------------------------------------------%
-
-    % [LNUL.11.1]'s table, verb by verb. Nothing in `ds.exec` consults this.
-    %
-:- type arg_error_policy
-    --->    degrade
-    ;       substitute
-    ;       abort.
-
-:- func arg_error_policy(action) = arg_error_policy.
-
-%-----------------------------------------------------------------------------%
 :- implementation.
 
 :- import_module pair.
@@ -220,26 +207,5 @@ log_level(1i64, log_info).
 log_level(2i64, log_warning).
 log_level(3i64, log_error).
 log_level(4i64, log_critical).
-
-%-----------------------------------------------------------------------------%
-
-arg_error_policy(a_log(_, _)) = degrade.
-
-arg_error_policy(a_emit(_, _, _, _)) = substitute.
-arg_error_policy(a_publish(_, _)) = substitute.
-
-arg_error_policy(a_call(_, _, _, _)) = abort.
-
-    % The rest are not verbs, so the table doesn't reach them.
-
-arg_error_policy(a_bind(_, _)) = substitute.
-arg_error_policy(a_withdraw(_)) = abort.
-arg_error_policy(a_withdraw_by_id(_)) = abort.
-arg_error_policy(a_retract_token_fact(_)) = abort.
-arg_error_policy(a_retract_corr(_)) = abort.
-arg_error_policy(a_hydration_call(_, _, _, _, _)) = abort.
-arg_error_policy(a_operands_not_admitted(_, _, _)) = abort.
-arg_error_policy(a_cache_set(_, _, _)) = substitute.
-arg_error_policy(a_cache_delete(_)) = substitute.
 
 %-----------------------------------------------------------------------------%

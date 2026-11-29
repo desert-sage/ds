@@ -5,10 +5,10 @@
  *   - ds_rete_beta_presz_lmem_idx sizes an EQ join's lmem_idx map, and is a
  *     no-op on a node with no index;
  *   - an EQ key naming no slot, or the whole-fact marker, takes no index;
- *   - presz allocates ridx on an rt_locked node, and go_live succeeds on an
- *     engine with no betas.
- * The index adds are static, so no test here drives their rt_locked overflow
- * guard.
+ *   - presz allocates ridx on an rt_locked node;
+ *   - go_live locks every beta of a loaded network.
+ * test_rete4_alloc drives the lock itself: a locked beta's full index list
+ * refuses the next join and allocates nothing.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +17,7 @@
 #include "libds.h"
 #include "rete/beta.h"
 #include "rete/engine.h"
+#include "rete/loader.h"
 #include "rete/schema.h"
 #include "rete/schema_reg.h"
 #include "rete/val.h"
@@ -170,9 +171,9 @@ static int test_eq_key_past_uint8_takes_no_index(void)
     return fails;
 }
 
-/* presz allocates ridx on an rt_locked node. ridx_add is static, so the
-   overflow guard itself is not driven here. */
-static int test_ridx_overflow_blocked_when_rt_locked(void)
+/* presz allocates ridx on a node already rt_locked: the lock refuses growth of
+   an index list, not the presizing of the map. */
+static int test_presz_ridx_on_rt_locked_node(void)
 {
     ds_rete_alpha_node_t *alpha = calloc(1, sizeof(*alpha));
     ds_rete_beta_node_t  *node  = NULL;
@@ -194,13 +195,44 @@ static int test_ridx_overflow_blocked_when_rt_locked(void)
     return 0;
 }
 
-/* go_live locks every owned beta. This engine has none, so the loop below
-   checks nothing; go_live's status is what is checked. */
+/* go_live locks every owned beta. The engine loads a one-rule network, `L, R`,
+   so it owns two betas, and the test requires at least one before it reads
+   them: on an engine with none the loop would check nothing. */
 static int test_go_live_sets_beta_rt_locked(void)
 {
     ds_rete_engine_t *engine = NULL;
     if (ds_rete_engine_create(&engine).status != DS_OK)
         return fail("engine_create");
+
+    ds_rete_slot_desc_t slots[] = {{ .name="val", .type=DS_RETE_VAL_INT }};
+    ds_rete_schema_t *sc = NULL;
+    if (ds_rete_schema_register(engine, "L", DS_RETE_SCOPE_PLAIN, 0,
+                                slots, 1, &sc).status != DS_OK ||
+        ds_rete_schema_register(engine, "R", DS_RETE_SCOPE_PLAIN, 0,
+                                slots, 1, &sc).status != DS_OK) {
+        ds_rete_engine_destroy(engine);
+        return fail("schema_register");
+    }
+    ds_alfa_atom_t alfas[] = {
+        { .node_id=1, .schema_name="L", .tests=NULL, .test_count=0 },
+        { .node_id=2, .schema_name="R", .tests=NULL, .test_count=0 },
+    };
+    ds_beta_atom_t betas[] = {
+        { .node_id=3, .right_alpha_id=1, .left_parent_id=0,
+          .join_tests=NULL, .join_test_count=0, .is_negative=false },
+        { .node_id=4, .right_alpha_id=2, .left_parent_id=3,
+          .join_tests=NULL, .join_test_count=0, .is_negative=false },
+    };
+    ds_term_atom_t term = { .node_id=5, .parent_beta_id=4,
+                            .rule_name="join_rule", .bind_count=2,
+                            .actions=NULL, .action_count=0 };
+    ds_rete_network_t net = { .alfas=alfas, .alfa_count=2,
+                              .betas=betas, .beta_count=2,
+                              .terms=&term, .term_count=1 };
+    if (ds_rete_load_network(engine, &net).status != DS_OK) {
+        ds_rete_engine_destroy(engine);
+        return fail("load_network");
+    }
 
     ds_rete_set_clock(engine, mock_clock, NULL);
     ds_rete_engine_set_wm_max(engine, 16);
@@ -210,14 +242,22 @@ static int test_go_live_sets_beta_rt_locked(void)
     ds_rete_engine_presz_rt_tables(engine);
 
     int fails = 0;
+    if (engine->owned_beta_count == 0) {
+        ds_rete_engine_destroy(engine);
+        return fail("the loaded network owns no beta, so nothing is checked");
+    }
+    for (uint32_t i = 0; i < engine->owned_beta_count; i++) {
+        if (engine->owned_betas[i]->rt_locked) {
+            fprintf(stderr, "FAIL: owned_betas[%u] is rt_locked before go_live\n",
+                    i);
+            fails++;
+        }
+    }
     fails += expect_ok("go_live", ds_rete_go_live(engine));
-
-    if (engine->owned_beta_count > 0) {
-        for (uint32_t i = 0; i < engine->owned_beta_count; i++) {
-            if (!engine->owned_betas[i]->rt_locked) {
-                fprintf(stderr, "FAIL: owned_betas[%u]->rt_locked is false after go_live\n", i);
-                fails++;
-            }
+    for (uint32_t i = 0; i < engine->owned_beta_count; i++) {
+        if (!engine->owned_betas[i]->rt_locked) {
+            fprintf(stderr, "FAIL: owned_betas[%u]->rt_locked is false after go_live\n", i);
+            fails++;
         }
     }
     ds_rete_engine_destroy(engine);
@@ -231,7 +271,7 @@ int main(void)
     fails += test_presz_lmem_idx_sizes_map();
     fails += test_presz_lmem_idx_noop_when_disabled();
     fails += test_eq_key_past_uint8_takes_no_index();
-    fails += test_ridx_overflow_blocked_when_rt_locked();
+    fails += test_presz_ridx_on_rt_locked_node();
     fails += test_go_live_sets_beta_rt_locked();
 
     if (fails == 0)

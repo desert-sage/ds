@@ -1,0 +1,11 @@
+{
+    "id": "LNLS.3.2_cached_refused",
+    "category": "compiler",
+    "deprecated": "[LNLS.3.2] is a tombstone: under `linear_scan: false` a `String` a rule computes may reach a fact it asserts. The refusal is `realtime`'s, [LCAP.2.1.2.1], which this edition defers.",
+    "scenario": "[LNLS.3.2] / [LSTO.4.3.1]: under `linear_scan: false`, `cached()` reaching an `emit` slot is a compile error at the call: the cache's string reaches the fact. The read is bound by a `let`, the one place in a rule body [LGRA.9.8.2] admits it, and the slot takes `c ?? \"none\"`. PATH PINNED: `dsc.validate.lnls_3_2_reaches_slot`'s `??` arm, its `let` arm on `c`, then `lnls_3_2_producer`'s `cached()` arm.",
+    "rules_ds": "use default:\n    linear_scan: false\n\nschema Reading scope logical:\n    id: Int key\n    label: String mutable\n    n: Int mutable\n\nschema Out scope ttl 1_h:\n    s: String\n\nrule r:\n    Reading\n->\n    let c = cached(\"k\")\n    emit Out s: c ?? \"none\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_NOLINSCAN_NOVEL_STRING"
+    }
+}

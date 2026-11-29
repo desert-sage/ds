@@ -140,6 +140,8 @@ In `initial`, `inputs` and `responses` replies, a fact is the schema name and a 
 
 Any other value is refused with `DS_VALIDATE_TEST_NON_LITERAL`. The test runner refuses a scenario whose `json()` text is not a JSON value.
 
+A constructed fact that leaves out an author-supplied slot is refused with `DS_VALIDATE_MISSING_SLOT`, except a reply's [`corr`](#reply).
+
 `ts` is not given. A value for it is refused with `DS_VALIDATE_TS_READ_ONLY`, at [`ts` read-only](../facts/schemas.md#ts-read-only).
 
 ```ds test
@@ -337,5 +339,7 @@ An unordered set of observations, each checked over the whole run. It is satisfi
 **`test_assertion ::= 'never'? test_head NEWLINE`**
 
 A bare head asserts the observation occurred at least once over the run. `never` asserts it occurred zero times.
+
+A `wm` head carries no polarity, and `never` before one is refused as a parse error, `DS_PARSE_GENERIC`. `wm count <Schema> == 0` states an absence.
 
 *(Spec: [LGRA.21.1], [LTSL.8.3])*

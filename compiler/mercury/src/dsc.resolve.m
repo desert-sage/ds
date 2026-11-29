@@ -68,13 +68,12 @@
                     % through any other is untyped and unchecked.
                 rf_qualified_surface :: map(string, list(string)),
 
-                    % Each whole-library import's schemas, keyed
-                    % `binding;Schema`.
-                rf_qualified_schemas :: map(string, ast_schema),
+                    % Each whole-library import's schemas, by binding and NAME.
+                rf_qualified_schemas :: map(qualified_member, ast_schema),
 
-                    % Each whole-library import's constants, keyed
-                    % `binding;NAME` ([LGRA.22.9]).
-                rf_qualified_consts :: map(string, ast_const),
+                    % Each whole-library import's constants, by binding and
+                    % NAME ([LGRA.22.9]).
+                rf_qualified_consts :: map(qualified_member, ast_const),
 
                     % Every imported library's schemas, by library, in artefact
                     % order. The grouping is what [RDSC.4.7]'s `module_id` keys.
@@ -100,7 +99,13 @@
                 rf_decl_types :: map(decl_ref, type_entry),
 
                     % Every library's scope for its constants ([LIMP.1.5]).
-                rf_const_scopes :: map(string, library_const_scope)
+                rf_const_scopes :: map(string, library_const_scope),
+
+                    % The `unit formula`s whose functions this file may call
+                    % ([LGRA.9.8.11]): the file's own, then each one an import
+                    % names ([LIMP.7.7]). `rf_units` holds every formula of the
+                    % closure, which an `implicit` one is applied from.
+                rf_formulas :: list(ast_unit)
             ).
 
     % One rule's names, in source order: consumers walk this in step with the
@@ -229,6 +234,13 @@
     %@spec [LIMP.1.5]
 :- func decl_scope(resolved_file, decl_ref) = resolved_file.
 
+    % [LIMP.1.5]: the file a `unit formula` line is read in: its parameter type,
+    % its return type and its body's unit suffixes mean what they mean in the
+    % file declaring it, whatever this file binds those names to.
+    %
+    %@spec [LIMP.1.5]
+:- func limp_1_5_formula_scope(resolved_file, ast_formula_line) = resolved_file.
+
     % The schema a schema reference names, at any [LGRA.22.4] site: a bare
     % name through the type namespace, `lib.Schema` through the qualified
     % imports. Fails for a name this compilation cannot see a schema for --
@@ -245,7 +257,7 @@
     %
     %@spec [LIMP.4.3.2]
 :- pred limp_4_3_2_not_exported(map(string, list(string))::in,
-                                map(string, ast_schema)::in,
+                                map(qualified_member, ast_schema)::in,
                                 list(ident)::in, ident::in) is semidet.
 
     % The name a schema reference ends in, which is where its diagnostics
@@ -253,8 +265,16 @@
     %
     %@helper
 :- func type_ref_name(ast_type_ref) = ident.
+
+    % The reference as the author spelled it: `Schema`, or `lib.Schema`.
+    %
     %@helper
 :- func type_ref_text(ast_type_ref) = string.
+
+    % The key a whole-library import files `Path.Id` under.
+    %
+    %@helper
+:- func member_key(list(ident), ident) = qualified_member.
 
     % [LGRA.22.9]: a dotted name in expression position that is a library
     % member, `lib.NAME` or `units.si.NAME`, as the library's path or alias
@@ -351,7 +371,11 @@ resolve_imported(File0, Scope, Result) :-
             Imports ^ im_qualified_surface, Imports ^ im_qualified_schemas,
             Imports ^ im_qualified_consts,
             Imports ^ im_library_schemas, unresolved_program, [], DeclTypes,
-            Imports ^ im_const_scopes))
+            Imports ^ im_const_scopes,
+            list.filter(
+                ( pred(U::in) is semidet :- U = au_formula(_, _, _, _) ),
+                local_units(Decls))
+                ++ Imports ^ im_formulas))
     ;
         Errors = [_ | _],
         Result = resolve_errors(Errors)
@@ -500,6 +524,8 @@ field_scope(RF, Field) =
     ).
 
 decl_scope(RF, Ref) = limp_1_5_scope(RF, [Ref ^ dr_name - Ref]).
+
+limp_1_5_formula_scope(RF, Line) = limp_1_5_scope(RF, Line ^ afl_units).
 
     %@helper
 :- func limp_1_5_scope(resolved_file, assoc_list(string, decl_ref))
@@ -949,7 +975,7 @@ dotted_name(Segments) =
 :- pred llet_12_4_rule_scopes(map(string, type_entry)::in, list(ast_decl)::in,
                               map(string, ast_const)::in,
                               map(string, list(string))::in,
-                              map(string, ast_schema)::in,
+                              map(qualified_member, ast_schema)::in,
                               list(rule_scope)::out, list(diagnostic)::out)
     is det.
 
@@ -970,7 +996,7 @@ llet_12_4_rule_scopes(Types, Decls, Consts, Surface, QSchemas, Scopes,
     --->    qualified_scope(
                 qs_imported :: set(string),
                 qs_surface  :: map(string, list(string)),
-                qs_schemas  :: map(string, ast_schema)
+                qs_schemas  :: map(qualified_member, ast_schema)
             ).
 
     %@helper
@@ -1118,10 +1144,17 @@ lgra_22_4_pattern_head(Types, Trusted, Quals, TypeRef, MaybeHead, !Errors) :-
             !:Errors = [D | !.Errors]
         else
             MaybeHead = no,
+            Known = map.foldl(
+                ( func(K, E, Ks) = ( if E = te_schema(_) then [K | Ks] else Ks ) ),
+                Types, set.to_sorted_list(Trusted)),
+            ( if near_miss(Name, Known) = yes(Slip) then
+                Hint = "did you mean `" ++ Slip ++ "`?"
+            else
+                Hint = "declare it in this file, or bring it into scope with "
+                    ++ "`from <lib> import " ++ Name ++ "`"
+            ),
             D = with_hint(error_at(dv_unknown_schema, Id ^ id_pos,
-                "unknown schema `" ++ Name ++ "`"),
-                "declare it in this file, or bring it into scope with "
-                    ++ "`from <lib> import " ++ Name ++ "`"),
+                "unknown schema `" ++ Name ++ "`"), Hint),
             !:Errors = [D | !.Errors]
         )
     ;
@@ -1148,7 +1181,7 @@ lgra_22_4_pattern_head(Types, Trusted, Quals, TypeRef, MaybeHead, !Errors) :-
 
 limp_4_3_2_not_exported(Surface, Schemas, Path, Id) :-
     map.contains(Surface, dotted_name(Path)),
-    not map.contains(Schemas, qualified_key(Path, Id)).
+    not map.contains(Schemas, member_key(Path, Id)).
 
     %@spec [LIMP.4.3.2]
 :- func limp_4_3_2_unknown_schema(list(ident), ident) = diagnostic.
@@ -1164,20 +1197,15 @@ limp_4_3_2_unknown_schema(Path, Id) =
 lgra_22_4_schema_of(RF, atr_bare(Id), Schema) :-
     map.search(RF ^ rf_types, Id ^ id_name, te_schema(Schema)).
 lgra_22_4_schema_of(RF, atr_qualified(Path, Id), Schema) :-
-    map.search(RF ^ rf_qualified_schemas, qualified_key(Path, Id), Schema).
+    map.search(RF ^ rf_qualified_schemas, member_key(Path, Id), Schema).
 
 type_ref_name(atr_bare(Id)) = Id.
 type_ref_name(atr_qualified(_, Id)) = Id.
 
 type_ref_text(atr_bare(Id)) = Id ^ id_name.
-type_ref_text(atr_qualified(Path, Id)) = qualified_key(Path, Id).
+type_ref_text(atr_qualified(Path, Id)) = dotted_name(Path) ++ "." ++ Id ^ id_name.
 
-    % `lib;Schema`, the key `dsc.imports` files a library's schemas under.
-    %
-    %@helper
-:- func qualified_key(list(ident), ident) = string.
-
-qualified_key(Path, Id) = dotted_name(Path) ++ ";" ++ Id ^ id_name.
+member_key(Path, Id) = qualified_member(dotted_name(Path), Id ^ id_name).
 
     %@helper
 :- func body_capture_names(ast_pattern_body) = list(ident).

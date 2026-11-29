@@ -244,6 +244,25 @@ codes(Source) = Codes :-
 has_code(Source, Code) =
     ( if list.member(Code, codes(Source)) then yes else no ).
 
+    % A rejected compile reported `Code` with `Text` in its message, and no
+    % message of the compile holds a `;`.
+    %
+:- func has_message(string, string, string) = bool.
+
+has_message(Source, Code, Text) =
+    ( if
+        compile(Source) = compile_rejected(Ds),
+        list.find_first_match(
+            ( pred(D::in) is semidet :-
+                code_name(D ^ dg_code) = Code,
+                string.sub_string_search(D ^ dg_message, Text, _)
+            ), Ds, _),
+        not list.find_first_match(
+            ( pred(D::in) is semidet :-
+                string.sub_string_search(D ^ dg_message, ";", _)
+            ), Ds, _)
+    then yes else no ).
+
 %-----------------------------------------------------------------------------%
 % Sources
 %-----------------------------------------------------------------------------%
@@ -536,6 +555,15 @@ cases(!T, !IO) :-
             "            Nope zone: \"x\"\n" ++
             "    produces:\n        activated cold_detected\n"),
             "DS_VALIDATE_TEST_UNKNOWN_SCHEMA"), !T, !IO),
+    % The message names a qualified schema as the author wrote it. PATH:
+    % `dsc.dstest.rlow_17_3_schema_slots`'s refused arm, through
+    % `dsc.resolve.type_ref_text`.
+    check("[RLOW.17.3] an input of an unknown qualified schema is named "
+            ++ "`calendar.Nope`",
+        has_message(with_calendar_test("    inputs:\n        at 0_s:\n" ++
+            "            calendar.Nope zone: \"x\"\n" ++
+            "    produces:\n        activated cold_detected\n"),
+            "DS_VALIDATE_TEST_UNKNOWN_SCHEMA", "`calendar.Nope`"), !T, !IO),
     check("[RLOW.17.3] a slot the schema lacks",
         has_code(with_test("    inputs:\n        at 0_s:\n" ++
             "            TempReading zone: \"x\" nope: 1\n" ++

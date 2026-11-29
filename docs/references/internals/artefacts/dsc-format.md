@@ -303,7 +303,7 @@ A kwarg's `default_value` is the canonical text of the value the service receive
 | `Float` | the Float's canonical text, from an `Int` literal too |
 | `String` | the value in double quotes, each `"` written `\"` and each `\` written `\\` |
 | `Bool` | `true` or `false` |
-| a unit symbol | the quantity in that unit: decimal where the unit's dimension declares `storage int64`, otherwise the Float's canonical text |
+| a unit symbol | the quantity in that unit: decimal where the unit's dimension declares `storage Int`, otherwise the Float's canonical text |
 | a dimension or scalar-group name | the quantity in the dimension's base unit, written as for a unit symbol |
 
 *(Spec: [RDSC.6a.1], [RDSC.6a.2.1], [RDSC.6a.2.2], [RDSC.6a.2.3], [RDSC.6a.2.4], [RDSC.6a.2.6], proto: service_def.proto)*
@@ -492,7 +492,7 @@ Reading in stream order does not mean acting in stream order. Bodies are decoded
 
 The loader steps over, by name, the atoms a runtime does not consume: the test and oracle atoms, `DocString` and `CompiledCode`.
 
-For each, it logs at info level, category `dsc-load`, naming the atom and its byte offset, and loads the rest of the artefact as it would without it. Every atom a loader meets is in its series' registry. An atom in a container its legality does not admit is refused ([Container legality and stream class](fact-stream.md#container-legality-and-stream-class)). Renaming an atom's body message, with its field number and fields kept, is no format change.
+For each, it logs at info level, category `dsc-load`, naming the atom and its byte offset, and loads the rest of the artefact as it would without it. Every atom a loader meets is in its series' registry. An atom in a container its legality does not admit is refused ([Container legality](fact-stream.md#container-legality)). Renaming an atom's body message, with its field number and fields kept, is no format change.
 
 *(Spec: [RDSC.9.4], [RDSC.16.3.7b], [RFCS.17.3], Source: runtime/src/libds/dsc/loader.c)*
 

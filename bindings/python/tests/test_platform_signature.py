@@ -126,10 +126,13 @@ def test_platform_signature_within_v1_envelope():
         import pytest
 
         pytest.skip(f"non-linux: {sig.os_family!r}")
-    if sig.cpu_arch not in ("x86_64", "aarch64"):
+    # `arm` is the linux-glibc-armv6hf row's, Raspberry Pi OS (32-bit) on
+    # the Pi Zero: a shipped row, whose double arithmetic is admitted
+    # ([NDET.1.4]), so its floors are checked as every shipped row's.
+    if sig.cpu_arch not in ("x86_64", "aarch64", "arm"):
         import pytest
 
-        pytest.skip(f"non-{{x86_64, aarch64}}: {sig.cpu_arch!r}")
+        pytest.skip(f"non-{{x86_64, aarch64, arm}}: {sig.cpu_arch!r}")
 
     # libc must be glibc-X.Y with X.Y >= 2.34 (the build floor).
     m = re.match(r"glibc-(\d+)\.(\d+)$", sig.libc)

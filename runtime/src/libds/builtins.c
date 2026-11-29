@@ -124,8 +124,8 @@ static rcache_result_t rcache_insert(ds_rete_engine_t *engine,
 
 /* ---- compile every pattern at load --------------------------------- */
 
-/* The flag letters ([LREG.5.2]) to the DS_RE2_* mask. A loop, not memchr: memchr
-   is on no microcontroller allow list (runtime/docker/mcu_allow). */
+/* The flag letters ([LREG.5.2]) to the DS_RE2_* mask. A loop, not memchr, so the
+   microcontroller rows ([IARC.7.11]) need no memchr from their C library. */
 static unsigned rcache_flags_of(const char *flags, size_t flen)
 {
     unsigned f = 0;
@@ -532,8 +532,8 @@ static double to_double(const ds_rete_val_t *v)
              { *out = args[0]; return DS_OK_R; } } while (0)
 
 /* An integral double into an Int, or [LEXP.3.2.1]'s NOT_REPRESENTABLE. One range
-   test covers NaN and the infinities, so no isfinite, a libm symbol the
-   microcontroller allowlists refuse (runtime/docker/mcu_allow/). */
+   test covers NaN and the infinities, so no isfinite, which the microcontroller
+   rows ([IARC.7.11]) would otherwise need from a libm. */
 static ds_result_t rounded_to_int(ds_rete_eval_ctx_t *ctx, double r,
                                   ds_rete_val_t *out)
 {
@@ -675,7 +675,7 @@ static ds_result_t builtin_fma(ds_rete_engine_t *e, ds_rete_eval_ctx_t *ctx,
 }
 
 /* `**`: Int ** non-negative Int is an Int ([LEXP.7.3a]); every other form is
- * CORE-MATH's `pow` ([LEXP.3.9.2]). */
+ * the correctly rounded `pow` ([LEXP.3.9.2]), through ds_pow ([IARC.7.16]). */
 static ds_result_t builtin_pow(ds_rete_engine_t *e, ds_rete_eval_ctx_t *ctx,
                                ds_rete_val_t *args, uint32_t argc,
                                ds_rete_val_t *out)
@@ -687,7 +687,7 @@ static ds_result_t builtin_pow(ds_rete_engine_t *e, ds_rete_eval_ctx_t *ctx,
         *out = ds_rete_val_int(ds_i64_pow(args[0].i, args[1].i));
         return DS_OK_R;
     }
-    *out = ds_rete_val_float(ds_cm_pow(to_double(&args[0]), to_double(&args[1])));
+    *out = ds_rete_val_float(ds_pow(to_double(&args[0]), to_double(&args[1])));
     return DS_OK_R;
 }
 

@@ -18,7 +18,7 @@
  *   6. Ids and a schema name longer than 64 bytes: the header decodes the
  *      ids whole, and a replay given them verifies.
  *
- * The program fires a rule, so the stream carries a compare-class FactEmit
+ * The program fires a rule, so the stream carries an engine-produced FactEmit
  * whose event_id a verify replay re-derives, beside the integrator's
  * FactAssert.
  */

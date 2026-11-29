@@ -42,6 +42,7 @@
 :- implementation.
 
 :- import_module dsc.astjson.
+:- import_module dsc.lex.
 :- import_module dsc.token.
 
 :- import_module int.
@@ -141,7 +142,8 @@ render_diagnostic(Input, Source, Diag) = Text :-
     ( if Diag ^ dg_file = yes(_) then
         Lines = []
     else
-        Lines = string.split_at_char('\n', Source)
+        % The lexer's columns are over the source with a leading BOM stripped.
+        Lines = string.split_at_char('\n', llex_1_2_strip_bom(Source))
     ),
     Head = pointed_block(File, Lines, "File", Diag ^ dg_pos, Diag ^ dg_end),
     Code = [code_name(Diag ^ dg_code) ++ ": " ++ Diag ^ dg_message],

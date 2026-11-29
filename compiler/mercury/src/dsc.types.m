@@ -354,10 +354,7 @@ luni_3_1_9_whole_dimension(Storage, Dimension) :-
     ( if Dimension = time_dimension then
         true
     else
-        map.search(Storage, Dimension, Declared),
-        ( Declared = "int64"
-        ; Declared = "int32"
-        )
+        map.search(Storage, Dimension, "Int")
     ).
 
     %@helper

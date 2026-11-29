@@ -1,0 +1,13 @@
+{
+    "id": "LIMP.1.5_imported_formula_does_not_bridge_the_importers_dimension",
+    "category": "compiler",
+    "scenario": "[LIMP.1.5], [LUNI.4.5.1]: the library and the importer's `Hz` of `LIMP.1.5_imported_formula_bridges_its_librarys_dimensions`, with `let period: nanosecond = t.p` on the importer's own `Tone`, whose `p` is the importer's `Hz`, of `pitch`. `hz_period`'s `Hz` is `freq_lib`'s, of `frequency`, so no formula bridges `pitch` and `time`, and the `let` is refused. Read in the importer's scope, the formula bridges `pitch` and `time` and the program compiles. PATH PINNED: `dsc.imports.limp_1_5_formula_line`, then `dsc.typecheck.bridges_pair` through `dsc.resolve.limp_1_5_formula_scope`.",
+    "rules_ds": "from freq_lib import (Signal, hz_period)\n\nunit dimension pitch storage Float base Hz\nunit Hz: pitch\n\nschema Tone scope logical:\n    p: Hz key\n\nrule slow:\n    Tone t\n->\n    let period: nanosecond = t.p\n    log info \"x\"\n",
+    "libraries": {
+        "freq_lib": "unit dimension frequency storage Float base Hz\nunit Hz: frequency\n\nschema Signal scope logical:\n    freq: Hz key\n\nunit formula hz_period implicit:\n    hz_to_period(x: Hz): nanosecond  = 1e9 / x\n    period_to_hz(x: nanosecond): Hz  = 1e9 / x\n"
+    },
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_LET_DIM_MISMATCH"
+    }
+}

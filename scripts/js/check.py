@@ -18,9 +18,10 @@ compiler and a C++ driver,
 The wasm target builds its own `libds.a` and its own compiler, so it needs
 what those take: emsdk 3.1.74, activated (`emcc`, `em++`, `emar`, `emranlib`,
 `emnm` and `em-config` on `PATH`); `cmake`, GNU `make`, `curl`, `pkg-config`
-and `cosign`, which verifies RE2's signature; a NATIVE `protoc-c`, protobuf-c
-1.x, to generate libds's protobuf sources (`--protoc-c PATH`, or `PROTOC_C`,
-or `protoc-c` on `PATH`); and Mercury 22.01.8 cross-built for
+and `cosign`, which verifies RE2's signature; a NATIVE `protoc` and protobuf-c
+1.x's `protoc-gen-c` plugin, to generate libds's protobuf sources (`--protoc
+PATH` and `--protoc-gen-c PATH`, or `PROTOC` and `PROTOC_GEN_C`, or each on
+`PATH`); and Mercury 22.01.8 cross-built for
 `wasm32-unknown-emscripten`, grade `hlc`, as `runtime/docker/ds-emsdk.Dockerfile`
 builds it with `scripts/vendor/mercury-wasm32.py`'s patches (`--mmc-wasm32
 PATH`, or `MMC_WASM32`: its `bin/mmc`). The protobuf-c it links, and the RE2
@@ -411,7 +412,7 @@ def emsdk() -> tuple[dict[str, str], Path]:
 def wasm_deps(tools: dict[str, str], toolchain: Path) -> dict[str, Path]:
     """Each dependency libds.a takes, built for wasm32 by `scripts/vendor/vendor.py` into
     a store under WORK, by name. Its cross set (`CROSS_ORDER`): no protobuf,
-    because only protoc-c links it, and protoc-c runs where code is generated.
+    because only the generator links it, and it runs where code is generated.
     A prefix already built is reused; the store key holds its pin and its
     toolchain."""
     say("js wasm: Abseil, RE2 and protobuf-c for wasm32, at the pins (scripts/vendor/vendor.py)")
@@ -429,7 +430,8 @@ def wasm_deps(tools: dict[str, str], toolchain: Path) -> dict[str, Path]:
     return prefixes
 
 
-def wasm_libds(tools: dict[str, str], prefixes: dict[str, Path], protoc_c: str) -> Path:
+def wasm_libds(tools: dict[str, str], prefixes: dict[str, Path],
+               generator: tuple[str, str]) -> Path:
     """libds.a for wasm32, by the projected Makefile (PORTING.md) under emcc.
 
     IN A COPY OF ITS DIRECTORY, so a native build beside it in the tree is left
@@ -437,11 +439,16 @@ def wasm_libds(tools: dict[str, str], prefixes: dict[str, Path], protoc_c: str) 
     sources are copied, no product; what the recipes read beside it (the public
     header, the allocator probe's two headers every object's rule names, the
     protos, the vendored sources) is linked in. The version is the
-    tree's own, as the Makefile would derive it in place."""
+    tree's own, as the Makefile would derive it in place. `generator` is the
+    native `protoc` and the `protoc-gen-c` plugin it runs, each by absolute
+    path: protoc runs a plugin it is given exactly as named."""
     say("js wasm: libds.a for wasm32, by its projected Makefile under emcc")
-    if not protoc_c or not Path(protoc_c).is_file():
-        raise SystemExit(f"js: no native protoc-c at {protoc_c!r} -- pass --protoc-c, "
-                         "or set PROTOC_C")
+    protoc, protoc_gen_c = generator
+    for name, flag, path in (("protoc", "--protoc", protoc),
+                             ("protoc-gen-c", "--protoc-gen-c", protoc_gen_c)):
+        if not path or not Path(path).is_absolute() or not Path(path).is_file():
+            raise SystemExit(f"js: no native {name} at {path!r} -- pass {flag} "
+                             f"with an absolute path, or set {name.upper().replace('-', '_')}")
     tree = WORK / "wasm" / "tree"
     if tree.exists():
         shutil.rmtree(tree)
@@ -459,7 +466,8 @@ def wasm_libds(tools: dict[str, str], prefixes: dict[str, Path], protoc_c: str) 
     cflags = " ".join(f"-I{p / 'include'}" for p in prefixes.values())
     run("make", "-C", src, f"-j{os.cpu_count() or 1}",
         *(f"{var}={tools[var]}" for var in ("CC", "CXX", "AR", "LD")),
-        f"PROTOC_C={protoc_c}", f"VERSION={version}", f"CFLAGS_EXTRA={cflags}")
+        f"PROTOC={protoc}", f"PROTOC_GEN_C={protoc_gen_c}",
+        f"VERSION={version}", f"CFLAGS_EXTRA={cflags}")
     return src / "libds.a"
 
 
@@ -507,7 +515,7 @@ def wasm_glue(includes: list[Path], link: list[str | Path]) -> tuple[Path, Path]
     return out, runtime
 
 
-def build_wasm(protoc_c: str, tools: dict[str, str] | None = None,
+def build_wasm(generator: tuple[str, str], tools: dict[str, str] | None = None,
                prefixes: dict[str, Path] | None = None) -> tuple[Path, Path]:
     """The wasm target from the public tree: the pinned set, libds.a, then the
     glue linked against them. Returns `wasm_glue`'s module and runtime. A
@@ -516,7 +524,7 @@ def build_wasm(protoc_c: str, tools: dict[str, str] | None = None,
     if tools is None or prefixes is None:
         tools, toolchain = emsdk()
         prefixes = wasm_deps(tools, toolchain)
-    libds = wasm_libds(tools, prefixes, protoc_c)
+    libds = wasm_libds(tools, prefixes, generator)
     libprotobuf_c = prefixes["protobuf-c"] / "lib" / "libprotobuf-c.a"
     return wasm_glue([ROOT / "runtime" / "include", libds.parent],
                      [libds, libprotobuf_c, *re2_link(prefixes), "-lm"])
@@ -684,14 +692,24 @@ def run_suite(target: str, fixtures: Path, junit: str | None = None, *,
     run(node, "--test", *reporters, *tests, env=env)
 
 
+def add_generator_args(ap: argparse.ArgumentParser) -> None:
+    """The wasm target's native generator: `protoc` and the `protoc-gen-c`
+    plugin it runs, as `wasm_libds` takes them. dsdb's check.py takes the same."""
+    ap.add_argument("--protoc", default=os.environ.get("PROTOC") or shutil.which("protoc"),
+                    help="wasm: the native protoc (default: PROTOC, else protoc on PATH)")
+    ap.add_argument("--protoc-gen-c",
+                    default=os.environ.get("PROTOC_GEN_C") or shutil.which("protoc-gen-c"),
+                    help="wasm: protobuf-c's protoc-gen-c plugin, by absolute path "
+                         "(default: PROTOC_GEN_C, else protoc-gen-c on PATH)")
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="Build @ds-lang/ds and run its suite.")
     ap.add_argument("--target", choices=("native", "wasm"), default="native",
                     help="the Node-API module (default), or the wasm32 module")
     ap.add_argument("--libds", type=Path,
                     help="native: the libds.a to link (PORTING.md builds one)")
-    ap.add_argument("--protoc-c", default=os.environ.get("PROTOC_C") or shutil.which("protoc-c"),
-                    help="wasm: the native protoc-c (default: PROTOC_C, else protoc-c on PATH)")
+    add_generator_args(ap)
     ap.add_argument("--dsc", default=os.environ.get("DS_MERCURY_DSC") or shutil.which("dsc"),
                     help="the Mercury dsc (default: DS_MERCURY_DSC, else dsc on PATH)")
     ap.add_argument("--mmc-wasm32", default=os.environ.get("MMC_WASM32"),
@@ -716,7 +734,7 @@ def main(argv: list[str]) -> int:
     else:
         tools, toolchain = emsdk()
         prefixes = wasm_deps(tools, toolchain)
-        module, runtime = build_wasm(args.protoc_c, tools, prefixes)
+        module, runtime = build_wasm((args.protoc, args.protoc_gen_c), tools, prefixes)
         compiler = build_wasm_dsc(tools, prefixes, args.mmc_wasm32)
         fixtures = compile_fixtures_wasm(compiler)
         run_suite("wasm", fixtures, args.junit,

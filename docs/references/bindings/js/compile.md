@@ -31,6 +31,7 @@ Compiles DS source text to `.dsc` bytes for [`loadDsc`](engine.md#loaddsc), with
 | Throws | Condition |
 |---|---|
 | [`CompileRefused`](#compilerefused) | exit status 1 |
+| [`InternalCompilerError`](#internalcompilererror) | exit status 3 |
 | `Error` | any other non-zero status; no binary |
 | `TypeError` | `source` is not a string |
 
@@ -70,6 +71,16 @@ A compile the compiler refused, and `class CompileRefused extends Error`.
 `file` is what the source was called, and `diagnostics` is the compiler's report. Its `name` is `"CompileRefused"`, and its `message` is `<file>: refused by dsc`, then a newline and the diagnostics. Every host throws this class.
 
 *(Source: bindings/js/types/bind.d.ts, bindings/js/lib/bind.js)*
+
+### `InternalCompilerError`
+
+**`constructor(file: string, reason: string);`**
+
+A compile the compiler stopped before it finished, its exit status 3, and `class InternalCompilerError extends Error`.
+
+`file` is what the source was called, and `reason` is what the compiler wrote to standard error. It carries no diagnostics. Its `name` is `"InternalCompilerError"`, and its `message` is `<file>: dsc stopped before it finished (exit 3)`, then a newline and the compiler's standard-error text, when that text is not empty. Every host throws this class.
+
+*(Source: bindings/js/types/bind.d.ts, bindings/js/lib/bind.js, bindings/js/lib/compile.js, bindings/js/lib/dsc-wasm.js, bindings/js/lib/index.js, Spec: [RCLI.3.1])*
 
 ## Bound to a target
 

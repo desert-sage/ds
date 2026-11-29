@@ -1,0 +1,15 @@
+{
+    "id": "LIMP.5.2.4_one_qualifier_two_libraries_refused",
+    "category": "compiler",
+    "scenario": "[LIMP.5.2.4]: \"A qualifier names one library.\" The file writes `import a as q` and then `import b as q`, binding `q` to two different libraries, so it is refused at the second import with DS_VALIDATE_IMPORT_NAME_COLLISION. `q.Trig` is `a`'s, so nothing else in the program is refused once the second binding is not taken. Its control is `LIMP.5.2.4_two_aliases_for_one_library_compiles`, and `LIMP.5.2.3_repeated_import_is_one_binding` is one library under one qualifier, which is no collision. PATH PINNED: `dsc.imports`' `limp_7_1_take`, whose `aif_qualified` arm finds `q` already bound to `a` in `im_qualified_origin`.",
+    "rules_ds": "import a as q\nimport b as q\n\nrule r:\n    q.Trig\n->\n    log info \"x\"\n",
+    "libraries": {
+        "a": "schema Trig scope logical:\n    v: Int key\n",
+        "b": "schema Other scope logical:\n    v: Int key\n"
+    },
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_IMPORT_NAME_COLLISION",
+        "expected_line": 2
+    }
+}

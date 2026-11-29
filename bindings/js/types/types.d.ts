@@ -505,6 +505,7 @@ export type Api<H extends Host> = {
     STREAM_EVENT_KINDS: readonly StreamEventKind[];
     DsError: typeof DsError;
     CompileRefused: typeof CompileRefused;
+    InternalCompilerError: typeof InternalCompilerError;
     status: typeof status;
     /**
      *   replace where a throwing callback's exception is reported; null restores
@@ -527,4 +528,5 @@ import type { EngineEvent } from "./bind.js";
 import type { Engine } from "./bind.js";
 import type { DsError } from "./bind.js";
 import type { CompileRefused } from "./bind.js";
+import type { InternalCompilerError } from "./bind.js";
 import type * as status from "./status.js";

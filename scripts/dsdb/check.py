@@ -10,7 +10,8 @@ the public tree.
 dsdb runs on @ds-lang/ds, so this is @ds-lang/ds's own check,
 `scripts/js/check.py`, with dsdb's beside it, and it takes that check's
 arguments and needs its prerequisites, which its docstring states: on the wasm
-target, emsdk, a native `protoc-c` and the cross `mmc`, and no native `dsc`.
+target, emsdk, a native `protoc` with protobuf-c's `protoc-gen-c` plugin and
+the cross `mmc`, and no native `dsc`.
 Run from anywhere; paths are the repository's.
 
 ## The check, in order
@@ -194,8 +195,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--target", choices=("native", "wasm"), default="native",
                     help="@ds-lang/ds's Node-API module (default), or its wasm32 module")
     ap.add_argument("--libds", type=Path, help="native: the libds.a to link")
-    ap.add_argument("--protoc-c", default=os.environ.get("PROTOC_C") or shutil.which("protoc-c"),
-                    help="wasm: the native protoc-c (default: PROTOC_C, else protoc-c on PATH)")
+    check.add_generator_args(ap)
     ap.add_argument("--dsc", default=os.environ.get("DS_MERCURY_DSC") or shutil.which("dsc"),
                     help="native: the Mercury dsc (default: DS_MERCURY_DSC, else dsc on PATH)")
     ap.add_argument("--mmc-wasm32", default=os.environ.get("MMC_WASM32"),
@@ -225,7 +225,7 @@ def main(argv: list[str]) -> int:
         return 0
     tools, toolchain = check.emsdk()
     prefixes = check.wasm_deps(tools, toolchain)
-    glue, runtime = check.build_wasm(args.protoc_c, tools, prefixes)
+    glue, runtime = check.build_wasm((args.protoc, args.protoc_gen_c), tools, prefixes)
     compiler = check.build_wasm_dsc(tools, prefixes, args.mmc_wasm32)
     fixtures = check.compile_fixtures_wasm(compiler, dsdb_fixtures())
     check.run_suite("wasm", fixtures, args.junit, extra_tests=dsdb_tests(),

@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 
 import {
     open, Cache, Clock, DsError, Engine, EngineEvent, Fact, JsonText, STREAM_EVENT_KINDS, status as S, compile,
-    compileFile, CompileRefused,
+    compileFile, CompileRefused, InternalCompilerError, compileWasm,
 } from "../lib/index.js";
 
 const TARGET = process.env.DS_JS_TARGET ?? "native";
@@ -1771,6 +1771,72 @@ describe(`@ds-lang/ds compile (native runner) on the ${TARGET} target`, () => {
             else process.env.DS_MERCURY_DSC = saved;
         }
     });
+
+    // [RCLI.3.1]: exit 3 is the compiler stopping before it finished, with its
+    // reason on stderr, and is neither a refusal nor a failed invocation. A
+    // stand-in `dsc` exits with each status, so no real compiler is needed.
+    test("exit 3 is InternalCompilerError, with the file and dsc's reason; exit 2 is a plain Error", () => {
+        const dir = mkdtempSync(join(process.env.DS_MERCURY_SCRATCH || tmpdir(), "ds-js-exit-"));
+        const saved = process.env.DS_MERCURY_DSC;
+        /** @param {number} status */
+        const exiting = (status) => {
+            const path = join(dir, `dsc-${status}.mjs`);
+            writeFileSync(path, `#!${process.execPath}\nprocess.stderr.write("Mercury runtime: heap overflow\\n");\n`
+                                + `process.exit(${status});\n`, { mode: 0o755 });
+            return path;
+        };
+        try {
+            process.env.DS_MERCURY_DSC = exiting(3);
+            let err;
+            try { compile("use default\n", { file: "big.ds" }); } catch (e) { err = e; }
+            assert.ok(err instanceof InternalCompilerError, `${err}`);
+            assert.ok(!(err instanceof CompileRefused));
+            assert.equal(err.name, "InternalCompilerError");
+            assert.equal(err.file, "big.ds");
+            assert.equal(err.reason, "Mercury runtime: heap overflow");
+            assert.equal(err.message, "big.ds: dsc stopped before it finished (exit 3)\nMercury runtime: heap overflow");
+            process.env.DS_MERCURY_DSC = exiting(2);
+            err = undefined;
+            try { compile("use default\n", { file: "big.ds" }); } catch (e) { err = e; }
+            assert.ok(err instanceof Error && !(err instanceof InternalCompilerError) && !(err instanceof CompileRefused),
+                      `${err}`);
+            assert.match(err.message, /^dsc exited 2 on big\.ds:/);
+        } finally {
+            if (saved === undefined) delete process.env.DS_MERCURY_DSC;
+            else process.env.DS_MERCURY_DSC = saved;
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+});
+
+// The wasm runner's exit statuses, with a stand-in for ds_dsc's factory whose
+// `main` writes a reason to stderr and returns the status: no compiler needed,
+// so it runs on either target.
+test("compileWasm: exit 3 is InternalCompilerError, exit 1 CompileRefused, exit 2 a plain Error", async () => {
+    /** @param {number} status */
+    const stopping = (status) => async (/** @type {any} */ options) => {
+        /** @type {(c: number | null) => void} */
+        let toStderr = () => {};
+        const M = {
+            FS: { init: (_in, _out, e) => { toStderr = e; }, mkdirTree: () => {}, writeFile: () => {} },
+            callMain: () => {
+                for (const c of new TextEncoder().encode("Mercury runtime: heap overflow\n")) toStderr(c);
+                return status;
+            },
+        };
+        for (const f of options.preRun) f(M);
+        return M;
+    };
+    await assert.rejects(compileWasm(stopping(3), "use default\n", { file: "big.ds" }), (err) => {
+        assert.ok(err instanceof InternalCompilerError, `${err}`);
+        assert.equal(err.file, "big.ds");
+        assert.equal(err.reason, "Mercury runtime: heap overflow");
+        return true;
+    });
+    await assert.rejects(compileWasm(stopping(1), "use default\n", { file: "big.ds" }), CompileRefused);
+    await assert.rejects(compileWasm(stopping(2), "use default\n", { file: "big.ds" }),
+                         (err) => err instanceof Error && !(err instanceof InternalCompilerError)
+                             && !(err instanceof CompileRefused) && /^dsc exited 2 on big\.ds:/.test(err.message));
 });
 
 // The compiler shim, wasm runner: under Node the wasm target compiles

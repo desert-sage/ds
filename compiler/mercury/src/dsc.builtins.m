@@ -23,6 +23,13 @@
     %@helper
 :- func admitted_builtin_names = list(string).
 
+    % The functions a builtin module carries: the names [LEXP.17.2] lists under
+    % the module's, unqualified (`great_circle` for `distance.great_circle`),
+    % sorted. `[]` for a name no row is qualified by.
+    %
+    %@spec [LIMP.3.3.4]
+:- func limp_3_3_4_module_functions(string) = list(string).
+
     % Calls refused with `DS_VALIDATE_BYTES_CONVERSION_RETIRED`. None is a
     % builtin name, so a binding may take one.
     %
@@ -135,6 +142,14 @@ admitted_builtin_names = Names ++ ["p1 … p99"] :-
         ( pred(N::out) is nondet :-
             lexp_17_2_row(N, _, _),
             not quantile_fn(N)
+        ), Names).
+
+limp_3_3_4_module_functions(Module) = Names :-
+    Prefix = Module ++ ".",
+    solutions(
+        ( pred(N::out) is nondet :-
+            lexp_17_2_row(Row, _, _),
+            string.remove_prefix(Prefix, Row, N)
         ), Names).
 
 %-----------------------------------------------------------------------------%

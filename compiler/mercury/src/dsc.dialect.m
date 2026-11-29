@@ -115,6 +115,7 @@
 :- import_module dsc.expr.
 :- import_module dsc.layout.
 :- import_module dsc.lex.
+:- import_module dsc.quantity.
 :- import_module dsc.types.
 
 :- import_module bool.
@@ -532,11 +533,35 @@ ldia_3_4_1_gate(RF) = list.filter_map(
     %@spec [LDIA.5.5]
 :- func ldia_5_1_disabled(program_settings, use_site) = diagnostic.
 
-ldia_5_1_disabled(Program, use_site(Cap, Construct, Pos)) =
+ldia_5_1_disabled(Program, use_site(Cap, Construct, Pos, Clause)) =
     with_hint(error_at(dv_capability_disabled, Pos,
-        Construct ++ " is not permitted: capability `" ++ capability_name(Cap)
-            ++ "` is " ++ source_of(Program, Cap)),
-        lfca_1_3_hint(Cap)).
+        Construct ++ " is not permitted" ++ clause_cite(Clause)
+            ++ ": capability `" ++ capability_name(Cap) ++ "` is "
+            ++ source_of(Program, Cap)),
+        lfca_1_3_construct_hint(Cap, Clause)).
+
+    %@helper
+:- func clause_cite(maybe(string)) = string.
+
+clause_cite(no) = "".
+clause_cite(yes(Clause)) = " ([" ++ Clause ++ "])".
+
+    % [LNOG.3] and [LNRE.3]: the message names the paragraph violated, and the
+    % hint is that paragraph's remedy.
+    %
+    %@spec [LNOG.3]
+    %@spec [LNRE.3]
+:- func lfca_1_3_construct_hint(capability, maybe(string)) = string.
+
+lfca_1_3_construct_hint(Cap, Clause) =
+    ( if Clause = yes("LNOG.3.2") then
+        "remove `logical`: under `logical: false` no schema is declared "
+            ++ "`logical`, so it has nothing to apply to ([LNOG.3.2])"
+    else if Clause = yes(C) then
+        lfca_1_3_hint(Cap) ++ " ([" ++ C ++ "])"
+    else
+        lfca_1_3_hint(Cap)
+    ).
 
 ldia_5_1_disabled_at(Program, Cap, Construct, Pos) =
     ldia_5_1_disabled(Program, use_site(Cap, Construct, Pos)).
@@ -549,12 +574,11 @@ lfca_1_3_hint(cap_constspace) = "drop the construct, or set `constspace: true`".
 lfca_1_3_hint(cap_linear_scan) =
     "anchor the join on a full `logical` key, or set `linear_scan: true`".
 lfca_1_3_hint(cap_logical) =
-    "use `scope explicit`, `scope ttl` or `scope activation` instead "
-        ++ "([LNOG.3.1])".
+    "use `scope explicit`, `scope ttl` or `scope activation` instead".
 lfca_1_3_hint(cap_dynamic_ttl) =
     "set `dynamic_ttl: true`, or remove the `retain:` override".
 lfca_1_3_hint(cap_regex) =
-    "compare against fixed strings, or set `regex: true` ([LFCA.13.1])".
+    "compare against fixed strings, or set `regex: true`".
 lfca_1_3_hint(cap_float) =
     "use `Int` arithmetic and `//` for division, or set `float: true` "
         ++ "([LCAP.2.9])".
@@ -629,8 +653,18 @@ rdsc_16_2_8_requires(Program, Modules) = Requires :-
     --->    use_site(
                 us_cap       :: capability,
                 us_construct :: string,
-                us_pos       :: pos
+                us_pos       :: pos,
+                us_clause    :: maybe(string)
+                % The paragraph the construct violates, where its capability's
+                % document gives each construct its own ([LNOG.3], [LNRE.3]).
             ).
+
+    % A site whose capability's document names no paragraph per construct.
+    %
+    %@helper
+:- func use_site(capability, string, pos) = use_site.
+
+use_site(Cap, Construct, Pos) = use_site(Cap, Construct, Pos, no).
 
     %@helper
 :- func use_sites(resolved_file) = list(use_site).
@@ -685,7 +719,8 @@ schema_sites(RF, S) = LifecycleSites ++ FieldSites :-
     Name = S ^ as_name ^ id_name,
     ( if S ^ as_lifecycle = al_logical(_) then
         LifecycleSites = [use_site(cap_logical,
-            "schema `" ++ Name ++ "` declared `scope logical`", S ^ as_pos)]
+            "schema `" ++ Name ++ "` declared `scope logical`", S ^ as_pos,
+            yes("LNOG.3.1"))]
     else
         LifecycleSites = []
     ),
@@ -709,7 +744,7 @@ field_sites(RF, Schema, F) = TypeSites ++ MarkerSites :-
             M = am_sampled(P)
         ), F ^ af_markers).
 
-    % `Float`, or a unit whose dimension stores `float64`.
+    % `Float`, or a unit whose dimension stores `Float`.
     %
     %@helper
 :- pred float_slot(resolved_file::in, ast_field::in) is semidet.
@@ -745,16 +780,25 @@ series_sites(Ser) = [use_site(cap_series, "a `series` declaration", Pos)]
         ( func(Agg) = use_site(cap_float, "the `" ++ Agg ^ id_name
                 ++ "` aggregation, which produces a `Float`", Agg ^ id_pos)
             is semidet :-
-            float_aggregation(Agg ^ id_name)
+            lcap_2_9_float_aggregation(Agg ^ id_name)
         ), list.condense(list.map((func(L) = L ^ asl_aggs),
             Ser ^ asr_lines))).
 
-    %@helper
-:- pred float_aggregation(string::in) is semidet.
+    % The aggregations the engine computes in `Float`, whatever they return
+    % ([LCAP.2.9]): [LSER.17.2]'s statistical family and `rate`, and
+    % [LSIG.1.1]'s three. Over a slot of the `time` dimension `mean`, `median`,
+    % `stdev`, `pstdev` and `pXX` return `Duration?`, and are still computed in
+    % `Float`. `min`, `max`, `sum`, `first` and `last` take the slot's type,
+    % which `float_slot` judges.
+    %
+    %@spec [LCAP.2.9]
+    %@spec [LSER.17.2]
+    %@spec [LSIG.1.1]
+:- pred lcap_2_9_float_aggregation(string::in) is semidet.
 
-float_aggregation(Name) :-
-    ( list.member(Name, ["mean", "avg", "stdev", "variance", "rate",
-        "integral", "active_fraction", "onset_rate", "median", "ewma"])
+lcap_2_9_float_aggregation(Name) :-
+    ( list.member(Name, ["mean", "median", "variance", "stdev", "pvariance",
+        "pstdev", "rate", "integral", "active_fraction", "onset_rate"])
     ; string.remove_prefix("p", Name, Digits),
       Digits \= "",
       string.all_match(char.is_digit, Digits)
@@ -829,7 +873,7 @@ action_sites(RF, Action) = HeadSites ++ FlagSites ++ ArgSites ++ AsSites
             else
                 Id ^ id_name = "logical",
                 Site = use_site(cap_logical, "`logical` on `"
-                    ++ head_word(Head) ++ "`", Id ^ id_pos)
+                    ++ head_word(Head) ++ "`", Id ^ id_pos, yes("LNOG.3.2"))
             )
         ), Args),
     ArgSites = list.condense(list.map(
@@ -853,8 +897,6 @@ head_sites(aah_publish(_), Pos) = [use_site(cap_publish, "`publish`", Pos)].
 head_sites(aah_cache, Pos) = [use_site(cap_cache, "`cache`", Pos)].
 head_sites(aah_cache_delete, Pos) =
     [use_site(cap_cache_delete, "`cache_delete`", Pos)].
-    % `lgra_10_1_5_record_event` refuses this head under every dialect.
-head_sites(aah_record_event(_), _) = [].
 
     % `call <method>` by its bare name; the capability is `storage_<method>`.
     %
@@ -875,7 +917,6 @@ head_word(aah_emit(_)) = "emit".
 head_word(aah_publish(_)) = "publish".
 head_word(aah_cache) = "cache".
 head_word(aah_cache_delete) = "cache_delete".
-head_word(aah_record_event(_)) = "record_event".
 head_word(aah_withdraw(_)) = "withdraw".
 
     %@helper
@@ -961,21 +1002,27 @@ maybe_expr_sites(RF, yes(E)) = expr_sites(RF, E).
     %@helper
 :- func expr_sites(resolved_file, lgra_9_3_1_expr) = list(use_site).
 
-expr_sites(RF, E) = own_sites(E)
+expr_sites(RF, E) = own_sites(RF, E)
     ++ list.condense(list.map(expr_sites(RF), expr_children(E))).
 
+    % A unit literal is a `Float` when its dimension stores `Float`
+    % ([LUNI.8.7.3]); an `Int` dimension's, and a time literal,
+    % is not. A literal whose unit names nothing is refused elsewhere, and is no
+    % site here.
+    %
     %@helper
-:- func own_sites(lgra_9_3_1_expr) = list(use_site).
+:- func own_sites(resolved_file, lgra_9_3_1_expr) = list(use_site).
 
-own_sites(E) = Sites :-
+own_sites(RF, E) = Sites :-
     ( if E = ex_float(_, Pos) then
         Sites = [use_site(cap_float, "a `Float` literal", Pos)]
     else if
         E = ex_unit(_, Suffix, Pos),
-        not luni_10_2_time_unit(llex_12_5_symbol_of(Suffix), _)
+        luni_3_1_7_unit_of(RF, Suffix, Dimension, _),
+        luni_8_7_3_leaf(RF ^ rf_unit_storage, Dimension) = lk_float
     then
         Sites = [use_site(cap_float, "the unit literal `_" ++ Suffix
-            ++ "`, whose value is a `Float`", Pos)]
+            ++ "`, whose dimension stores a `Float`", Pos)]
     else if
         E = ex_binary(bo_div, L, R, Pos),
         not ( L = ex_int(_, _), R = ex_int(_, _) )
@@ -986,7 +1033,8 @@ own_sites(E) = Sites :-
     else if E = ex_cast(_, Target, _, Pos), Target ^ id_name = "Float" then
         Sites = [use_site(cap_float, "a cast to `Float`", Pos)]
     else if E = ex_match(_, _, _, _, Pos) then
-        Sites = [use_site(cap_regex, "a regular-expression match", Pos)]
+        Sites = [use_site(cap_regex, "a regular-expression match", Pos,
+            yes("LNRE.3.1"))]
     else
         Sites = []
     ).

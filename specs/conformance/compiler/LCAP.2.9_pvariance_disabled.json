@@ -1,0 +1,10 @@
+{
+    "id": "LCAP.2.9_pvariance_disabled",
+    "category": "compiler",
+    "scenario": "[LCAP.2.9]: `float: false` forbids every series aggregation that produces a `Float`, and [LSER.17.2] gives `pvariance` `Float?` whatever the slot holds. The source slot is an `Int`, so the aggregation is the only site. Rejected with DS_VALIDATE_CAPABILITY_DISABLED. The twin `LCAP.2.9_float_aggregation_disabled` is the same program with `mean`. PATH PINNED: `dsc.dialect.series_sites`, through `lcap_2_9_float_aggregation`.",
+    "rules_ds": "use default:\n    float: false\n\nschema Sensor scope logical:\n    id: String key\n    state: Int mutable\n\nseries Sensor.state:\n    pvariance sliding 10_s\n\nrule r:\n    Sensor\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_CAPABILITY_DISABLED"
+    }
+}

@@ -27,7 +27,23 @@ double ds_cm_atan2(double y, double x);
 double ds_cm_sinh(double x);
 double ds_cm_cosh(double x);
 double ds_cm_tanh(double x);
-double ds_cm_pow(double x, double y);
+double ds_cm_pow(double x, double y);   /* only ds_pow calls it ([IARC.7.16]) */
+
+/* [IARC.7.16]: the correctly rounded `pow` every caller uses, in libds, the
+   Mercury runtime and the compiler (core_math_pow.c). A finite x with a finite
+   y, |y| >= 2^1014, is settled here; every other pair is CORE-MATH's. */
+double ds_pow(double x, double y);
+
+/* Which way ds_pow takes an operand pair: to CORE-MATH, or settled as one of
+   [IARC.7.16]'s three values. A function of its own so a test can show the
+   branch, which the values alone cannot. */
+typedef enum {
+    DS_POW_CORE_MATH = 0,
+    DS_POW_SETTLED_ONE,
+    DS_POW_SETTLED_INF,
+    DS_POW_SETTLED_ZERO
+} ds_pow_way_t;
+ds_pow_way_t ds_pow_way(double x, double y);
 
 /* The worst-case branches' printf and exit, renamed at compile time
    (core_math_unreachable.c). Not for any other caller. */

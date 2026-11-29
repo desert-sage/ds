@@ -1,0 +1,9 @@
+{
+    "id": "LCAP.2.9_int_stored_unit_literal_compiles",
+    "category": "compiler",
+    "scenario": "[LCAP.2.9]: `float: false` forbids every construct whose type is `Float`, and [LUNI.8.7.3] gives a unit value its dimension's storage kind. `data` stores `int64`, so `5_byte` is an `Int`, as the `byte` slot it is compared with is, and the program has no `Float` in it. Compiles. The twin `LCAP.2.9_unit_literal_disabled` writes `5_kg`, a `float64` dimension's literal, and is refused. A compiler that reads every non-time unit literal as a `Float` refuses this with DS_VALIDATE_CAPABILITY_DISABLED. PATH PINNED: `dsc.dialect.own_sites`'s `ex_unit` arm, through `dsc.quantity.luni_3_1_7_unit_of` and `dsc.types.luni_8_7_3_leaf`, giving `lk_int`.",
+    "rules_ds": "use default:\n    float: false\n\nunit dimension data storage Int base bit\nunit bit: data\nunit byte: data = x * 8\n\nschema Blob scope logical:\n    id: Int key\n    size: byte mutable\n\nrule big:\n    Blob b where b.size > 5_byte\n->\n    log info \"big\"\n",
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

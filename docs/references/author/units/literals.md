@@ -89,11 +89,11 @@ A percentage is written with the `percent` unit or its alias `pct`, and `50_perc
 
 ### Whole base units
 
-A literal in a dimension stored as `int64` or `int32` converts exactly to its base unit and lowers as an `Int`.
+A literal in a dimension that declares `storage Int` converts exactly to its base unit and lowers as an `Int`.
 
 A literal that is not a whole number of the base unit is refused with `DS_VALIDATE_UNIT_LITERAL_NOT_WHOLE`, and is neither truncated nor rounded. `1.5_us` is `1500` nanoseconds. `0.5_ns` and `1.5_bit` are refused. A negated literal is checked after negation.
 
-A literal whose value in its base unit lies outside the 64-bit signed range, in an `int64` or `int32` dimension, or past the largest finite `Float`, in a `float64` one, is refused at the literal with `DS_VALIDATE_CONSTANT_OUT_OF_RANGE`, and is never wrapped, truncated or saturated: `10000000000_s` is refused. A numeric prefix past its own range is a lexer error, as [`INT_LIT`](../lang/lexical.md#int_lit) and [`FLOAT_LIT`](../lang/lexical.md#float_lit) state.
+A literal whose value in its base unit lies outside the 64-bit signed range, in `Int` storage, or past the largest finite `Float`, in `Float` storage, is refused at the literal with `DS_VALIDATE_CONSTANT_OUT_OF_RANGE`, and is never wrapped, truncated or saturated: `10000000000_s` is refused. A numeric prefix past its own range is a lexer error, as [`INT_LIT`](../lang/lexical.md#int_lit) and [`FLOAT_LIT`](../lang/lexical.md#float_lit) state.
 
 ```ds expression error=DS_VALIDATE_UNIT_LITERAL_NOT_WHOLE
 r.ts + 0.5_ns
@@ -137,7 +137,7 @@ The standard library's canonical unit names are ASCII words, and its Unicode sym
 
 ### time
 
-`time` is a `unit dimension` based on the nanosecond, with `int64` storage and units from microsecond through day as multiples of it.
+`time` is a `unit dimension` based on the nanosecond, with units from microsecond through day as multiples of it. Its storage is `Int`, a whole number of nanoseconds.
 
 *(Spec: [LUNI.10.2])*
 
@@ -181,13 +181,13 @@ A symbol found nowhere is refused with `DS_VALIDATE_UNKNOWN_UNIT`. A symbol boun
 
 | Dimension | Storage | Anchor | Alias |
 |---|---|---|---|
-| `time` | `int64` | `nanosecond` | `ns` |
-| `length` | `float64` | `meter` | `m` |
-| `mass` | `float64` | `kilogram` | `kg` |
-| `temperature` | `float64` | `kelvin` | `K` |
-| `current` | `float64` | `ampere` | `A` |
-| `amount` | `float64` | `mole` | `mol` |
-| `luminous_intensity` | `float64` | `candela` | `cd` |
+| `time` | `Int` | `nanosecond` | `ns` |
+| `length` | `Float` | `meter` | `m` |
+| `mass` | `Float` | `kilogram` | `kg` |
+| `temperature` | `Float` | `kelvin` | `K` |
+| `current` | `Float` | `ampere` | `A` |
+| `amount` | `Float` | `mole` | `mol` |
+| `luminous_intensity` | `Float` | `candela` | `cd` |
 
 `time` also has `microsecond`/`us`, `millisecond`/`ms`, `second`/`s`, `minute`/`min`, `hour`/`h` and `day`/`d`. A base axis is non-redefinable: redeclaring one is refused with `DS_VALIDATE_UNIT_IMPORT_COLLISION`. Scaled forms on the other six axes, affine units and derived units are in `units.si`.
 

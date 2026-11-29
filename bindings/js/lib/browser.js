@@ -13,7 +13,8 @@
 // are then async, and without one they refuse, saying why.
 
 import {
-    attach, Cache, Clock, CompileRefused, DsError, Engine, EngineEvent, Fact, JsonText, STREAM_EVENT_KINDS, status,
+    attach, Cache, Clock, CompileRefused, DsError, Engine, EngineEvent, Fact, InternalCompilerError, JsonText,
+    STREAM_EVENT_KINDS, status,
 } from "./bind.js";
 import { compileWasm, runDsc } from "./dsc-wasm.js";
 
@@ -21,8 +22,8 @@ import { compileWasm, runDsc } from "./dsc-wasm.js";
 /** @import { Glue } from "./bind.js" */
 
 export {
-    status, DsError, CompileRefused, Engine, EngineEvent, STREAM_EVENT_KINDS, Clock, Cache, Fact, JsonText,
-    compileWasm, runDsc,
+    status, DsError, CompileRefused, InternalCompilerError, Engine, EngineEvent, STREAM_EVENT_KINDS, Clock, Cache,
+    Fact, JsonText, compileWasm, runDsc,
 };
 export * from "./types.js";
 

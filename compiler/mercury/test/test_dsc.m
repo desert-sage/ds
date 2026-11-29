@@ -30,6 +30,7 @@
 :- import_module dsc.builtin_types.
 :- import_module dsc.cast.
 :- import_module dsc.diag.
+:- import_module dsc.parse_codes.
 :- import_module dsc.validate_codes.
 :- import_module dsc.dialect.
 :- import_module dsc.exact.
@@ -451,13 +452,14 @@ occurrences(Hay, Needle) = N :-
 test_strlit(!T, !IO) :-
     Pieces = lgra_2_9_6_7_pieces(string.to_char_list(
         "x{{y}}{a.b:.2f}{\\\"v\\\"}{ñame}")),
-    check("[LGRA.2.9.6.7] runs, escaped braces, a site, a JSON brace, a "
-            ++ "Unicode site",
+    check("[LGRA.2.9.6.7] runs, escaped braces, a site, a stray brace either "
+            ++ "side of a JSON key, a Unicode site",
         ( if
-            Pieces = [p_text(T1), p_site(S1), p_text(T2), p_site(S2)],
+            Pieces = [p_text(T1), p_site(S1), p_stray('{'), p_text(T2),
+                p_stray('}'), p_site(S2)],
             string.from_char_list(T1) = "x{y}",
             string.from_char_list(S1) = "a.b:.2f",
-            string.from_char_list(T2) = "{\\\"v\\\"}",
+            string.from_char_list(T2) = "\\\"v\\\"",
             string.from_char_list(S2) = "ñame"
         then yes else no ), !T, !IO),
     check("[LGRA.2.9.6.7] `{}` is an empty site and an unclosed `{` ends it",
@@ -465,6 +467,35 @@ test_strlit(!T, !IO) :-
             lgra_2_9_6_7_pieces(string.to_char_list("a{}b{c")) =
                 [p_text(['a']), p_empty, p_text(['b']), p_unclosed(U)],
             string.from_char_list(U) = "{c"
+        then yes else no ), !T, !IO),
+    check("[LGRA.2.9.6.7] a lone `}`, a `{` before a digit or a space, and a "
+            ++ "`{` that ends the literal are stray",
+        ( if
+            lgra_2_9_6_7_pieces(string.to_char_list("a } b")) =
+                [p_text(['a', ' ']), p_stray('}'), p_text([' ', 'b'])],
+            lgra_2_9_6_7_pieces(string.to_char_list("{1}")) =
+                [p_stray('{'), p_text(['1']), p_stray('}')],
+            lgra_2_9_6_7_pieces(string.to_char_list("{ x}")) =
+                [p_stray('{'), p_text([' ', 'x']), p_stray('}')],
+            lgra_2_9_6_7_pieces(string.to_char_list("a {")) =
+                [p_text(['a', ' ']), p_stray('{')]
+        then yes else no ), !T, !IO),
+    check("[LGRA.2.9.6.7] `no_site` names the first brace that forms no "
+            ++ "valid site, and passes escapes and valid sites",
+        ( if
+            not lgra_2_9_6_7_no_site(lgra_2_9_6_7_pieces(
+                string.to_char_list("{{x}} {a.b} {c:.2f}")), _),
+            lgra_2_9_6_7_no_site(lgra_2_9_6_7_pieces(
+                string.to_char_list("{a} }")), Stray),
+            string.sub_string_search(Stray, "`}` closes no", _),
+            lgra_2_9_6_7_no_site(lgra_2_9_6_7_pieces(
+                string.to_char_list("{len(x)}")), BadPath),
+            string.sub_string_search(BadPath, "not a valid interpolation path",
+                _),
+            lgra_2_9_6_7_no_site(lgra_2_9_6_7_pieces(
+                string.to_char_list("{}")), _),
+            lgra_2_9_6_7_no_site(lgra_2_9_6_7_pieces(
+                string.to_char_list("{c")), _)
         then yes else no ), !T, !IO),
     check("[LGRA.2.9.6.1] a site's leading NAME is the lexer's identifier",
         ( if
@@ -921,12 +952,12 @@ test_lex(!T, !IO) :-
     check("[LLEX.1.1] but U+10FFFF (F4 8F BF BF) is admitted",
         ( if Ill([0xF4, 0x8F, 0xBF, 0xBF]) = no then yes else no ), !T, !IO),
 
-    % [LIMP.9.9]: a leading `_` begins a name. A `_` no identifier character
-    % follows is refused.
+    % [LIMP.9.9]: a leading `_` begins a name. [LLEX.10.4]: `_` alone is a
+    % `NAME` too, which [LLEX.9.5] reserves.
     check_toks("[LIMP.9.9] `_foo` is an identifier", "_foo",
         [name("_foo")], !T, !IO),
-    check_lex_error("[LLEX.10.4] a lone `_` is not an identifier", "_ ",
-        lx_leading_underscore, !T, !IO),
+    check_toks("[LLEX.10.4] a lone `_` is a name", "_ ",
+        [name("_")], !T, !IO),
 
     % `_` and digits are `XID_Continue`, so [LLEX.10]'s production takes both
     % whole.
@@ -1259,14 +1290,12 @@ test_rhs(!T, !IO) :-
                 [ident("ha", _), ident("core", _)], ident("Alert", _)))
         ), !T, !IO),
 
-    check_rhs("LGRA.10.1 `publish` and `record_event` take `lib.Name` too",
-        "    publish ha.Alert\n    record_event ha.Seen\n",
+    check_rhs("LGRA.10.1 `publish` takes `lib.Name` too",
+        "    publish ha.Alert\n",
         ( pred(R::in) is semidet :-
-            R ^ rr_actions = [P, E],
+            R ^ rr_actions = [P],
             P ^ ac_head = ah_publish(tr_qualified([ident("ha", _)],
-                ident("Alert", _))),
-            E ^ ac_head = ah_record_event(tr_qualified([ident("ha", _)],
-                ident("Seen", _)))
+                ident("Alert", _)))
         ), !T, !IO),
 
     check_rhs("[LGRA.10.1] `cache_delete` takes no name",
@@ -2592,9 +2621,9 @@ test_response_fields(!T, !IO) :-
 :- func currency_units = string.
 
 currency_units =
-    "unit dimension currency_usd storage int64 base USD_cent\n"
+    "unit dimension currency_usd storage Int base USD_cent\n"
     ++ "unit USD_cent: currency_usd\n"
-    ++ "unit dimension currency_eur storage int64 base EUR_cent\n"
+    ++ "unit dimension currency_eur storage Int base EUR_cent\n"
     ++ "unit EUR_cent: currency_eur\n\n"
     ++ "schema FxRate scope ttl 1_h:\n    base_code: String\n    quote_code: String\n"
     ++ "    rate_num: Int\n    rate_den: Int\n    rate_f: Float\n\n".
@@ -3102,7 +3131,7 @@ test_series_declarations(!T, !IO) :-
         declared_series("", "    mean sliding 10_min\n"), !T, !IO),
     check_validate_error("[LSER.15.1] an accuracy phrase",
         declared_series("", "    mean sliding 10_min tolerance 0.1\n"),
-        dv_series_no_exact_backing, !T, !IO),
+        dv_series_accuracy_phrase, !T, !IO),
     check_validate_error("[LSER.13.11] a block option given twice",
         declared_series(" (by: entity_id, by: entity_id)",
             "    mean sliding 10_min\n"),
@@ -3621,47 +3650,47 @@ test_unit_decls(!T, !IO) :-
     % `units.core` and refuses a redeclaration ([LUNI.4.1.2], [LIMP.5.1.5]),
     % and these compile with nothing loaded. So does every suite in this file.
     check_validated("[LUNI.4.3] affine bodies over a declared dimension",
-        "unit dimension warmth storage float64 base therm\n"
+        "unit dimension warmth storage Float base therm\n"
         ++ "unit therm: warmth\n"
         ++ "unit celsius: warmth = x + 273.15\n"
         ++ "unit milli_therm: warmth = x / 1000\n", !T, !IO),
     check_validate_error("[LUNI.4.3] a symbol over no known dimension",
         "unit my_unit: undeclared_dim\n", dv_unit_unknown_dimension, !T, !IO),
     check_validate_error("[LUNI.4.3] a quadratic body is not affine",
-        "unit dimension foo storage float64 base bar\nunit bar: foo\n"
+        "unit dimension foo storage Float base bar\nunit bar: foo\n"
         ++ "unit baz: foo = x * x\n", dv_unit_body_not_affine, !T, !IO),
     check_validate_error("[LUNI.4.3] a unit with no `=` that is not its "
             ++ "dimension's base",
-        "unit dimension span storage float64 base stride\nunit stride: span\n"
+        "unit dimension span storage Float base stride\nunit stride: span\n"
         ++ "unit pace: span\n", dv_unit_body_missing, !T, !IO),
     check_validate_error("[LUNI.4.3] a unit with no `=` that is not its "
             ++ "dimension's base, declared ahead of the base",
-        "unit dimension span storage float64 base stride\nunit pace: span\n"
+        "unit dimension span storage Float base stride\nunit pace: span\n"
         ++ "unit stride: span\n", dv_unit_body_missing, !T, !IO),
     check_validate_error("[LUNI.4.3] a scalar group's second unit with no `=`",
-        "unit scalar ratio storage float64\nunit whole: ratio\n"
+        "unit scalar ratio storage Float\nunit whole: ratio\n"
         ++ "unit half: ratio\n", dv_unit_body_missing, !T, !IO),
     check_validate_error("[LUNI.4.3] a scalar group's first unit is its base "
             ++ "whatever its body",
-        "unit scalar ratio storage float64\nunit half: ratio = x / 2\n"
+        "unit scalar ratio storage Float\nunit half: ratio = x / 2\n"
         ++ "unit whole: ratio\n", dv_unit_body_missing, !T, !IO),
     check_validated("[LUNI.4.3] a unit equal to the base writes `= x`",
-        "unit dimension span storage float64 base stride\nunit stride: span\n"
+        "unit dimension span storage Float base stride\nunit stride: span\n"
         ++ "unit pace: span = x\n", !T, !IO),
     check_validated("[LUNI.4.3] a scalar group's first unit omits `=`",
-        "unit scalar ratio storage float64\nunit whole: ratio\n"
+        "unit scalar ratio storage Float\nunit whole: ratio\n"
         ++ "unit half: ratio = x / 2\n"
-        ++ "unit scalar other storage float64\nunit lone: other\n", !T, !IO),
+        ++ "unit scalar other storage Float\nunit lone: other\n", !T, !IO),
     check_validate_error("[LUNI.4.5] a formula over no known symbol",
-        "unit dimension span storage float64 base stride\nunit stride: span\n"
+        "unit dimension span storage Float base stride\nunit stride: span\n"
         ++ "unit formula foo:\n    fwd(x: stride): nope = x\n"
         ++ "    bwd(x: nope): stride = x\n", dv_unit_unknown_symbol, !T, !IO),
     check_validate_error("[LUNI.4.5] a formula with one line",
-        "unit dimension span storage float64 base stride\nunit stride: span\n"
+        "unit dimension span storage Float base stride\nunit stride: span\n"
         ++ "unit formula foo:\n    fwd(x: stride): stride = x\n",
         dv_unit_formula_pair_arity, !T, !IO),
     check_validate_error("[LUNI.4.5] a formula with three lines",
-        "unit dimension span storage float64 base stride\nunit stride: span\n"
+        "unit dimension span storage Float base stride\nunit stride: span\n"
         ++ "unit formula foo:\n    fwd(x: stride): stride = x\n"
         ++ "    bwd(x: stride): stride = x\n    again(x: stride): stride = x\n",
         dv_unit_formula_pair_arity, !T, !IO),
@@ -4734,6 +4763,18 @@ test_dialect_files(!T, !IO) :-
     check_disabled("[LNOG.3.1] `logical: false` refuses a `logical` schema",
         "use default:\n    logical: false",
         "schema S scope logical:\n    k: Int key\n", "`logical`", !T, !IO),
+    % [LNOG.3] and [LNRE.3]: the message names the paragraph violated.
+    check_disabled("[LNOG.3] a `logical` schema's refusal names [LNOG.3.1]",
+        "use default:\n    logical: false",
+        "schema S scope logical:\n    k: Int key\n", "[LNOG.3.1]", !T, !IO),
+    check_disabled("[LNOG.3] `emit ... logical`'s refusal names [LNOG.3.2]",
+        "use default:\n    logical: false",
+        "schema S:\n    a: Int\n\nschema T:\n    b: Int\n\nrule r:\n    S s\n"
+            ++ "->\n    emit T logical b: 1\n", "[LNOG.3.2]", !T, !IO),
+    check_disabled("[LNRE.3] a regex literal's refusal names [LNRE.3.1]",
+        "use default:\n    regex: false",
+        "schema S:\n    a: String\n\nrule r:\n    S s where s.a ~ /x/\n->\n"
+            ++ "    log info \"m\"\n", "[LNRE.3.1]", !T, !IO),
     FloatOff = "use default:\n    float: false",
     check_disabled("[LCAP.2.9] `float: false` refuses a `Float` slot",
         FloatOff, "schema S:\n    a: Float\n", "`float`", !T, !IO),
@@ -4895,9 +4936,9 @@ test_companion(!T, !IO) :-
     % [LUNI.9.1]: "Return the same unit as the series field."
     Dimensioned = ( func(Guard) =
         "use default\n\n"
-            ++ "unit dimension warmth storage float64 base therm\n"
+            ++ "unit dimension warmth storage Float base therm\n"
             ++ "unit therm: warmth\n"
-            ++ "unit dimension heft storage float64 base lump\n"
+            ++ "unit dimension heft storage Float base lump\n"
             ++ "unit lump: heft\n"
             ++ "schema Reading scope logical:\n    entity_id: String key\n"
             ++ "    temp: therm mutable\n"
@@ -5150,19 +5191,19 @@ test_validate(!T, !IO) :-
     % unit by scale; a tier-2 unit, with no scale, and a dimension name, with
     % no unit to read the literal in, refuse one.
     check_validated("[LGRA.5.9.4] a unit-typed slot takes a tolerance",
-        "unit dimension warmth storage float64 base therm\n" ++
+        "unit dimension warmth storage Float base therm\n" ++
         "unit therm: warmth\n" ++
         "schema S scope logical:\n    t: therm mutable tolerance 0.5\n",
         !T, !IO),
     check_validated("[LGRA.5.9.4] and so does a tier-1 one",
-        "unit dimension warmth storage float64 base therm\n" ++
+        "unit dimension warmth storage Float base therm\n" ++
         "unit therm: warmth\n" ++
         "unit dbl: warmth = 2 * x\n" ++
         "schema S scope logical:\n    t: dbl mutable tolerance 1\n",
         !T, !IO),
     check_validate_error("[LGRA.5.9.4] a tolerance on a tier-2 unit slot",
         "from math import log10\n" ++
-        "unit dimension acidity storage float64 base molar_h\n" ++
+        "unit dimension acidity storage Float base molar_h\n" ++
         "unit molar_h: acidity\n" ++
         "unit pH: acidity:\n" ++
         "    to_base:   10.0 ** (-x)\n" ++
@@ -5170,7 +5211,7 @@ test_validate(!T, !IO) :-
         "schema S scope logical:\n    t: pH mutable tolerance 1\n",
         dv_tolerance_bad_type, !T, !IO),
     check_validate_error("[LGRA.5.9.4] a tolerance on a dimension-typed slot",
-        "unit dimension warmth storage float64 base therm\n" ++
+        "unit dimension warmth storage Float base therm\n" ++
         "unit therm: warmth\n" ++
         "schema S scope logical:\n    t: warmth mutable tolerance 1\n",
         dv_tolerance_bad_type, !T, !IO),
@@ -5243,9 +5284,9 @@ test_validate(!T, !IO) :-
 
     % ── [LUNI.8.4]: refused wherever it stands, an annotation included ─────
     %
-    Dims ="unit dimension span storage float64 base stride\n"
+    Dims ="unit dimension span storage Float base stride\n"
         ++ "unit stride: span\n"
-        ++ "unit dimension area storage float64 base stride_squared\n"
+        ++ "unit dimension area storage Float base stride_squared\n"
         ++ "unit stride_squared: area\n"
         ++ "schema Range scope logical:\n    dist: stride key\n"
         ++ "    w: stride mutable\n",
@@ -5896,13 +5937,7 @@ test_validate(!T, !IO) :-
     check_validated("[LNUL.5.1] the root narrowed, `has()` is admitted",
         Json("Json?", "d.body is not null and has(d.body.x)"), !T, !IO),
     check_validated("[LNUL.8.4] over a `Json` root, `has()` is admitted",
-        Json("Json", "has(d.body.x)"), !T, !IO),
-
-    % [LGRA.10.1.5]: `record_event` is not an action at all.
-    check_validate_error("[LGRA.10.1.5] `record_event` is refused",
-        "schema Out:\n    n: Int\nschema In:\n    a: Int\n" ++
-        "rule r:\n    In i\n->\n    record_event Out n: 1\n",
-        dv_record_event_retired, !T, !IO).
+        Json("Json", "has(d.body.x)"), !T, !IO).
 
 %-----------------------------------------------------------------------------%
 % The typing walk
@@ -5918,7 +5953,7 @@ typed(Guard, Type) :-
     % `distance` is imported so a guard can call its members ([LIMP.3.3.4]);
     % `resolve_file` trusts the import and `dsc.libcall` rewrites the call.
     Src = "import distance\n" ++
-        "unit dimension warmth storage float64 base therm\n" ++
+        "unit dimension warmth storage Float base therm\n" ++
         "unit celsius: warmth label \"C\" alias degC\n" ++
         "schema S:\n    a: Int\n    n: Float?\n    t: celsius\n" ++
         "    j: Json\n    s: String\n" ++
@@ -6449,10 +6484,10 @@ test_dim(!T, !IO) :-
     % ── a declared name becomes a static type -- [LUNI.7.1] ────────────────
 
     % From source, through `resolve`'s type table.
-    Src = "unit dimension warmth storage float64 base therm\n" ++
+    Src = "unit dimension warmth storage Float base therm\n" ++
         "unit celsius: warmth\n" ++
-        "unit dimension currency_usd storage int64 base cent\n" ++
-        "unit scalar angle storage float64\n" ++
+        "unit dimension currency_usd storage Int base cent\n" ++
+        "unit scalar angle storage Float\n" ++
         "schema S:\n    a: Int\n" ++
         "opaque type Handle over Bytes\n",
 
@@ -6730,7 +6765,7 @@ test_resolve(!T, !IO) :-
 
     check_resolved("[LGRA.22.7] a schema and a unit both enter one table",
         "schema Sensor:\n    a: Int\n" ++
-        "unit dimension span storage float64 base stride\n",
+        "unit dimension span storage Float base stride\n",
         ( pred(RF::in) is semidet :-
             map.search(RF ^ rf_types, "Sensor", TS),
             TS = te_schema(_),
@@ -6741,7 +6776,7 @@ test_resolve(!T, !IO) :-
     % [LGRA.22.7]: "a schema and a unit may not both be named `celsius`".
     check_resolve_error("[LGRA.22.7] the type namespace is flat",
         "schema celsius:\n    a: Int\n" ++
-        "unit scalar celsius storage float64\n",
+        "unit scalar celsius storage Float\n",
         dv_duplicate_type_name, !T, !IO),
 
     % Two of a kind gets the more specific code.
@@ -6754,7 +6789,7 @@ test_resolve(!T, !IO) :-
 
     % [LGRA.22.7] names the temporal types among the reserved.
     check_resolve_error("[LGRA.22.7] `Duration` is a reserved type name",
-        "unit scalar Duration storage float64\n",
+        "unit scalar Duration storage Float\n",
         dv_reserved_type_name, !T, !IO),
 
     % ── the value namespace at file scope ───────────────────────────────────
@@ -6974,17 +7009,17 @@ test_unit(!T, !IO) :-
     % ── `unit dimension` and `unit scalar` ──────────────────────────────────
 
     check_built("[LUNI.4.1] a dimension carries storage and a base unit",
-        "unit dimension length storage float64 base meter\n",
+        "unit dimension length storage Float base meter\n",
         ( pred(F::in) is semidet :-
             one_ast_unit(F) = au_dimension(N, S, B, _, _),
             N ^ id_name = "length",
-            S ^ id_name = "float64",
+            S ^ id_name = "Float",
             B ^ id_name = "meter"
         ), !T, !IO),
 
     % The base may be a glyph symbol ([LUNI.3.2]), a `type_sym` ([LLEX.10.2]).
     check_built("[LUNI.4.1] a glyph base symbol is admitted",
-        "unit dimension temperature storage float64 base °C\n",
+        "unit dimension temperature storage Float base °C\n",
         ( pred(F::in) is semidet :-
             one_ast_unit(F) = au_dimension(_, _, B, _, _),
             B ^ id_name = "°C"
@@ -7000,7 +7035,7 @@ test_unit(!T, !IO) :-
         ), !T, !IO),
 
     check_built("[LUNI.4.2] a scalar takes an optional label",
-        "unit scalar dB storage float64 label \"generic decibel\"\n",
+        "unit scalar dB storage Float label \"generic decibel\"\n",
         ( pred(F::in) is semidet :-
             one_ast_unit(F) = au_scalar(N, _, yes("generic decibel"), _, _),
             N ^ id_name = "dB"

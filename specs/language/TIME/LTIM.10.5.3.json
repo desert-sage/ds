@@ -7,10 +7,17 @@
   "depth": 3,
   "kind": "normative",
   "heading": null,
-  "text": "[LTIM.10.5.3] Failure at rule evaluation (`.local(tz)`, `.date(tz)`):\nruntime error. The rule\nmust not fire. An unresolvable zone string in rule source is a\nvisible failure, not a silent rejection.\n\nWhen no `TimeZoneOffset` fact answers for the zone at the instant\n([LTIM.10.7]), such an evaluation is a `ComputationError` of kind `DOMAIN`\n([LERR.1.4.10]), as a `now()` read is while the wall clock has no value: the\nactivation is abandoned, the fault is a stream event ([NCBK.2.8]), and the\nengine continues. It is not an `EngineError`, and the tier does not halt. This\nholds whatever supplied the zone, a literal in rule source or a value read from\ndata: a zone with no fact in force is a read with no answer, not a sign\nthat the artefact or the data is unsound. A zone operand that is not a `String`,\nor is `null`, is not a zone to resolve, and stays a type mismatch.\n\n",
+  "text": "[LTIM.10.5.3] Failure at rule evaluation (`.local(tz)`, `.date(tz)`):\nruntime error. The rule\nmust not fire. An unresolvable zone string in rule source is a\nvisible failure, not a silent rejection.\n\nWhen no `TimeZoneOffset` fact answers for the zone at the instant\n([LTIM.10.7]), such an evaluation is a `ComputationError` of kind `DOMAIN`\n([LERR.1.4.10]), as a `now()` read is while the wall clock has no value: the\nactivation is abandoned, the fault is a stream event ([NCBK.2.8]), and the\nengine continues. It is not an `EngineError`, and the tier does not halt. This\nholds whatever supplied the zone, a literal in rule source or a value read from\ndata: a zone with no fact in force is a read with no answer, not a sign\nthat the artefact or the data is unsound.\n\nA zone operand whose type is not `String` or `String?` is not a zone to resolve:\nthe compiler must refuse it, a `null` literal among them, with\n`DS_VALIDATE_TYPE_MISMATCH`. The zone is an argument of a builtin that demands a\n`String`, so it is a concrete-value position ([LNUL.5.1]): the compiler must\nrefuse a `String?` zone that the rule has not narrowed to `String`, with\n`DS_VALIDATE_NULLABLE_UNNARROWED`. These builtins do not propagate a `null`. A\n`null` that reaches the zone anyway, a `Json` projection whose leaf is a present\nJSON `null`, is a `TypeError` ([LERR.1.3.4], [IRET.9.6]): the engine abandons the\nactivation, and the rule does not fire.\n\n",
   "refs": [
+    "IRET.9.6",
+    "LERR.1.3.4",
     "LERR.1.4.10",
+    "LNUL.5.1",
     "LTIM.10.7",
     "NCBK.2.8"
+  ],
+  "errors": [
+    "DS_VALIDATE_NULLABLE_UNNARROWED",
+    "DS_VALIDATE_TYPE_MISMATCH"
   ]
 }

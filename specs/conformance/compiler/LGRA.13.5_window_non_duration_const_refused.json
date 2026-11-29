@@ -1,0 +1,10 @@
+{
+    "id": "LGRA.13.5_window_non_duration_const_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.13.5]: a series window that is a name of no `Duration` constant is no `time_expr`, and is DS_VALIDATE_SERIES_WINDOW_NOT_DURATION, the series clause's code for that position. Pin: `const N = 5`, then `mean sliding N`. PATH PINNED: `dsc.validate.lgra_13_5_line`, whose `lgra_13_5_duration` types the name and finds an `Int`; `lgra_2_8_11_time_expr_names` stands down for a series declaration, so no second code is raised.",
+    "rules_ds": "use default\n\nconst N = 5\n\nschema Sensor scope logical:\n    entity_id: String key\n    state: Float mutable\n\nseries Sensor.state:\n    mean sliding N\n\nrule trig:\n    Sensor t where t.mean > 0.0\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_SERIES_WINDOW_NOT_DURATION"
+    }
+}

@@ -377,7 +377,7 @@ iret_19_5__tick_clocked_wall : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__tt
                                (cs : Iret_19_3__clocked_net) -> Ltim_2_8_2__monotonic_all ts ->
                                iret_19_5__tick_clocked pg ttl (map (map (ltim_2_8_4__at_wall w)) ts) t cs
                                  = iret_19_5__tick_clocked pg ttl (map (map (ltim_2_8_4__at_wall w')) ts) t cs
-iret_19_5__tick_clocked_wall pg ttl ts t w w' cs mos with (rarc_5_6_3__prepare_net pg ttl (Tick t) cs)
+iret_19_5__tick_clocked_wall pg ttl ts t w w' cs mos with (rarc_5_6_3__sweep_net pg (rarc_5_6_3__prepare_net pg ttl (Tick t) cs))
   iret_19_5__tick_clocked_wall pg ttl ts t w w' cs mos | MkClockedNet (MkTmsNet eng rows) dl c =
     iret_19_5__retime_clocked_wall pg ts w w' eng rows dl c mos
 

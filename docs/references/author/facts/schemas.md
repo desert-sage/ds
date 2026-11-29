@@ -68,7 +68,7 @@ The `.proto` has one field per slot, `optional` exactly when the slot is nullabl
 field_decl ::= NAME ':' field_type NULLABLE? field_capacity? slot_marker* field_tolerance? STRING_LIT? NEWLINE
 field_capacity ::= 'capacity' INT_LIT
 field_type ::= TYPE_SYM
-slot_marker ::= 'key' | 'mutable'
+slot_marker ::= 'retained' | 'key' | 'mutable'
 field_tolerance ::= 'tolerance' (INT_LIT | FLOAT_LIT)
 ```
 
@@ -92,7 +92,8 @@ A type that resolves to none of these is refused with `DS_VALIDATE_UNKNOWN_TYPE`
 
 `key` puts a slot in a `logical` fact's [identity](lifecycles.md#identity); `mutable` makes it payload.
 
-- Every slot of a `logical`-based schema but `ts` carries one of the two. An unmarked slot is refused with `DS_VALIDATE_IDENTITY_ROLE_REQUIRED`.
+- Every slot of a `logical`-based schema, `scope logical` or `scope logical ambient`, but `ts` carries exactly one of the two. An unmarked slot is refused with `DS_VALIDATE_IDENTITY_ROLE_REQUIRED`.
+- A slot of a `logical`-based schema that carries more than one, the same marker twice included, is refused with `DS_VALIDATE_IDENTITY_ROLE_MULTIPLE`. [`retained`](#retained) is no identity marker and is not counted.
 - Either marker on any other base is refused with `DS_VALIDATE_IDENTITY_ROLE_NON_LOGICAL`.
 
 ```ds declaration error=DS_VALIDATE_IDENTITY_ROLE_REQUIRED
@@ -101,6 +102,22 @@ schema Sample scope logical:
 ```
 
 *(Spec: [LGRA.5.10], [LFAC.1.7.1], [LFAC.1.7.4], [LFAC.1.7.6], Source: compiler/mercury/src/dsc.validate.m)*
+
+### `retained`
+
+**`retained`**
+
+A slot marker the compiler records in the artefact.
+
+The compiler sets the `retained` field of the slot's `Slot` atom, and the slot otherwise compiles as it would without the marker. An integrator reads the marker back from the slot's descriptor ([Schemas](inv:integrator:std:doc#facts/schemas)).
+
+```ds declaration
+schema Sample scope logical:
+    id: String key
+    level: Float mutable retained
+```
+
+*(Spec: [LGRA.5.1], [RLOW.3.5.2], [NFCT.1.4.1])*
 
 ### Slot values
 

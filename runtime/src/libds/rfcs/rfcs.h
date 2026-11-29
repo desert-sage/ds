@@ -94,7 +94,7 @@ ds_result_t ds_rfcs_encode_call(uint64_t seq, int64_t clock_ns,
                                 const ds_arg_t *args, uint32_t arg_count,
                                 uint8_t *out, size_t out_cap, size_t *out_len);
 
-/* The four fault atoms, compare-class and stream-only. Each payload carries what its class
+/* The four fault atoms, engine-produced and stream-only. Each payload carries what its class
  * can know, so the class picks the encoder: TypeError and EngineError carry no activation
  * identity. */
 
@@ -289,8 +289,8 @@ ds_result_t ds_rfcs_encode_schema_def(const char *schema_name,
                                       size_t *out_len);
 
 /* FactEmit, a fact a rule's `emit` produced ([RFCS.6a]). `rule_name` is never "". A `publish`
-   is FactPublish's (ds_rfcs_encode_fpub). Compare-class ([RFCS.3.4]): never delivered to the
-   engine as an input. */
+   is FactPublish's (ds_rfcs_encode_fpub). The engine produces it, so replay checks it and never
+   delivers it to the engine as an input ([LFST.9.2]). */
 ds_result_t ds_rfcs_encode_femt(uint64_t fact_id, const char *schema_name,
                                 const uint8_t *fact_body, size_t fact_body_len,
                                 uint64_t ttl_ns,
@@ -304,8 +304,8 @@ ds_result_t ds_rfcs_encode_femt(uint64_t fact_id, const char *schema_name,
    firing's timetag. No slot value and no fact handle: the fact entered no
    working memory ([LTIE.4.3]).
 
-   COMPARE-CLASS ([RFCS.27.2]): re-derived by firing the same rule and compared,
-   never delivered to the engine. */
+   The engine produces it ([RFCS.27.2]): replay re-derives it by firing the same
+   rule and checks it, and never delivers it to the engine ([LFST.9.2]). */
 ds_result_t ds_rfcs_encode_fpub(const char *schema_name, const char *rule_name,
                                 uint64_t clock_ns, uint64_t seq,
                                 int64_t timetag,
@@ -345,8 +345,8 @@ ds_result_t ds_rfcs_decode_fcrt(const uint8_t *body, size_t body_len,
 #define DS_FWTH_CAUSE_AUTHOR_WITHDRAWN 6u
 #define DS_FWTH_CAUSE_ACTIVATION_COMPLETED 7u
 
-/* FactWithdraw, the engine taking back a fact. `cause` must not be UNSPECIFIED. Compare-class
-   ([RFCS.3.4]). */
+/* FactWithdraw, the engine taking back a fact. `cause` must not be UNSPECIFIED. The engine
+   produces it, so replay checks it ([LFST.9.2]). */
 ds_result_t ds_rfcs_encode_fwth(uint64_t fact_id, uint32_t cause,
                                 uint64_t clock_ns, uint64_t seq,
                                 uint8_t *out, size_t out_cap, size_t *out_len);
@@ -412,8 +412,9 @@ ds_result_t ds_rfcs_recorder_on_event(ds_engine_t *engine,
                                       const ds_stream_ev_t *ev,
                                       ds_rfcs_recorder_t *rec);
 
-/* The one replay operation ([LFST.9.6]): deliver each inject-class atom, pump to quiescence
- * after it, and byte-compare each re-derived compare-class atom ([LFST.9.3.1]).
+/* The one replay operation ([LFST.9.6], [LFST.9.2]): make again each host call and clock
+ * sample the trace records, pump to quiescence after it, and byte-compare each atom the
+ * engine re-derives ([LFST.9.3.1]).
  *
  *   StreamHeader  verify the stream header against the engine's session header:
  *         the version, and, when both sides carry a DSC hash, the whole

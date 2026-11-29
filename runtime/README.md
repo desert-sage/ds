@@ -31,9 +31,9 @@ An integrator:
   its own.
 - **Drives the pump.** Rules fire only inside `ds_engine_pump`. Nothing runs in
   the background.
-- **Wires the effect callbacks.** When a rule wants to `call` a service, `cache`
-  a value, `record_event`, `alert` or `log`, the engine invokes a registered
-  callback. It has no idea what a service or a database is.
+- **Wires the effect callbacks.** When a rule wants to `call` a service,
+  `publish` a fact, `cache` or `cache_delete` a value, or `log`, the engine
+  invokes a registered callback. It has no idea what a service or a database is.
 - **Registers `call` targets** — C functions linked with the host — and supplies
   storage and the test clock the same way.
 - **Defines tier dialects** naming which language forms each tier of their

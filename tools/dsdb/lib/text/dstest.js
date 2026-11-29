@@ -9,20 +9,32 @@
 /** @import { CaseResult, Fault, Literal, Oracle, Slots, Verdict } from "../core/dstest.js" */
 
 /**
- * One case: `[PASS] "name"` or `[FAIL] "name"`, and for a failed case each
- * failure, each assertion that did not hold, and then each fault the run met,
- * in stream order ([RTIM.14.16]), indented. A passing case's faults are not
- * shown.
+ * One case: `[PASS] file "name"` or `[FAIL] file "name"`, `file` naming the
+ * module whose test it is, and for a failed case each failure, each assertion
+ * that did not hold, and then each fault the run met, in stream order
+ * ([RTIM.14.16]), indented. A passing case's faults are not shown.
  * @param {CaseResult} r
+ * @param {string} file  the case's module: its DsSource's name ([RDSC.14.2.3]), as `moduleFile` gives it
  * @returns {string[]}
  */
-export function caseLines(r) {
-    const lines = [`[${r.passed ? "PASS" : "FAIL"}] ${JSON.stringify(r.name)}`];
+export function caseLines(r, file) {
+    const lines = [`[${r.passed ? "PASS" : "FAIL"}] ${file} ${JSON.stringify(r.name)}`];
     if (r.passed) return lines;
     for (const f of r.failures) lines.push(`    ${f}`);
     for (const v of r.verdicts) if (!v.ok) lines.push(`    ${assertionText(v.oracle)}: ${verdictText(v)}`);
     for (const f of r.faults) lines.push(`    ${faultText(f)}`);
     return lines;
+}
+
+/**
+ * The name a case's line gives its module: the file its DsSource names, as the
+ * compile spelled it (the program as given, a library as the search path
+ * found it), or `module N` for an artefact compiled without its sources.
+ * @param {ReadonlyMap<number, string>} files  module_id -> DsSource file
+ * @param {number} moduleId
+ */
+export function moduleFile(files, moduleId) {
+    return files.get(moduleId) ?? `module ${moduleId}`;
 }
 
 /**

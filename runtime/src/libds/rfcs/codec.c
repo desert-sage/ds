@@ -2478,9 +2478,8 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
             pos += len;
             if (idx < n) {
                 if (values[idx].kind == DS_SLOT_STRING) {
-                    /* A loop, not memchr: the microcontroller rows link libds
-                       closed-world, and memchr is not on their allow lists
-                       (runtime/docker/mcu_allow/). */
+                    /* A loop, not memchr, so the microcontroller rows
+                       ([IARC.7.11]) need no memchr from their C library. */
                     bool has_nul = false;
                     for (uint64_t k = 0; k < len; k++)
                         if (data[k] == 0) { has_nul = true; break; }
@@ -3914,7 +3913,8 @@ static bool bnds_uncompared(const uint8_t *body, size_t len)
            && cap == (uint64_t)DS_CAP_PUMP_WCET_NS;
 }
 
-/* Sink installed on the replay engine — buffers only compare-class atoms. */
+/* Sink installed on the replay engine: buffers each atom the engine produces,
+   which replay checks against the recorded one ([LFST.9.2], [LFST.9.3.1]). */
 static ds_result_t verify_capture_sink(const uint8_t *bytes, size_t len,
                                        void *user)
 {
@@ -3932,7 +3932,7 @@ static ds_result_t verify_capture_sink(const uint8_t *bytes, size_t len,
         a.field != DS_ATOM_FACT_EMIT && a.field != DS_ATOM_FACT_WITHDRAW &&
         a.field != DS_ATOM_ENGINE_ERROR && a.field != DS_ATOM_TYPE_ERROR &&
         a.field != DS_ATOM_COMPUTATION_ERROR && a.field != DS_ATOM_FACT_PUBLISH)
-        return RFCS_OK;                       /* inject / structural — not compared */
+        return RFCS_OK;                       /* not an atom the engine produces */
     return cap_push(q, a.field, a.body, a.body_len);
 }
 
@@ -3972,9 +3972,9 @@ static ds_result_t verify_match(cap_q *q, uint32_t atom,
     return RFCS_OK;
 }
 
-/* The replay ([LFST.9.6]): deliver each inject-class atom, pump, and
-   byte-compare each re-derived compare-class atom against the recorded one
-   ([LFST.9.3.1]).
+/* The replay ([LFST.9.6], [LFST.9.2]): make again each host call and clock
+   sample the trace records, and byte-compare each atom the engine produces
+   against the recorded one ([LFST.9.3.1]).
 
    `arena` is per-atom String decode scratch: the engine copies strings at
    assert. `acc` re-assembles an atom straddling a chunk boundary. */
@@ -4248,7 +4248,8 @@ static ds_result_t replay_apply_atom(ds_rfcs_replay_ctx_t *ctx,
 
         } else if (atom == DS_ATOM_PUMP_BOUNDARY) {
             /* [RFCS.22]: the body is not consulted, since the ClockAdvance before
-               it set the clock, and a PUMP is never compared ([RFCS.17.5]). */
+               it set the clock. The pump is the host's, made again and not
+               checked ([LFST.9.2]). */
             const bool halted_before = engine->halted;
             r = ds_engine_pump(engine);
             if (replay_halted_by(r, halted_before)) {

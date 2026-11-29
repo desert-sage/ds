@@ -144,10 +144,10 @@ typedef struct {
     dsc_rule_acc_t   *rules;
     size_t            n_rules, cap_rules;
 
-    /* Series backend atoms ([RDSC.5a]). */
+    /* Series backend atoms ([RDSC.5a]). A backend atom carries no `module_id`:
+       it belongs to the group of the file compiled ([RDSC.5a.1]). */
     struct {
         uint32_t atom_field;
-        uint32_t module_id;
         char    *schema_name;
         char    *slot_name;
         char    *identity_slot_name;  /* "" for `by: none` */
@@ -1638,7 +1638,6 @@ static ds_result_t handle_sbwe(dsc_load_state_t *st,
         return r;
     }
     st->series_decls[idx].atom_field = DS_ATOM_SERIES_BACKEND_WELFORD_EWMA;
-    st->series_decls[idx].module_id    = m->module_id;
     st->series_decls[idx].schema_name  = DS_STRDUP(m->schema_name);
     st->series_decls[idx].slot_name    = DS_STRDUP(m->slot_name);
     st->series_decls[idx].identity_slot_name =
@@ -1682,7 +1681,6 @@ static ds_result_t handle_sbrb(dsc_load_state_t *st,
         return r;
     }
     st->series_decls[idx].atom_field = DS_ATOM_SERIES_BACKEND_RING_BUFFER;
-    st->series_decls[idx].module_id    = m->module_id;
     st->series_decls[idx].schema_name  = DS_STRDUP(m->schema_name);
     st->series_decls[idx].slot_name    = DS_STRDUP(m->slot_name);
     st->series_decls[idx].identity_slot_name =
@@ -1727,7 +1725,6 @@ static ds_result_t handle_sbip(dsc_load_state_t *st,
         return r;
     }
     st->series_decls[idx].atom_field = DS_ATOM_SERIES_BACKEND_INTERVAL_PULSE;
-    st->series_decls[idx].module_id    = m->module_id;
     st->series_decls[idx].schema_name  = DS_STRDUP(m->schema_name);
     st->series_decls[idx].slot_name    = DS_STRDUP(m->slot_name);
     st->series_decls[idx].identity_slot_name =
@@ -1764,7 +1761,6 @@ static ds_result_t handle_sbni(dsc_load_state_t *st,
         return r;
     }
     st->series_decls[idx].atom_field = DS_ATOM_SERIES_BACKEND_NUMERIC_INTEGRAL;
-    st->series_decls[idx].module_id    = m->module_id;
     st->series_decls[idx].schema_name  = DS_STRDUP(m->schema_name);
     st->series_decls[idx].slot_name    = DS_STRDUP(m->slot_name);
     st->series_decls[idx].identity_slot_name =
@@ -1802,7 +1798,6 @@ static ds_result_t handle_sbmd(dsc_load_state_t *st,
         return r;
     }
     st->series_decls[idx].atom_field = DS_ATOM_SERIES_BACKEND_MONOTONIC_DEQUE;
-    st->series_decls[idx].module_id    = m->module_id;
     st->series_decls[idx].schema_name =
         DS_STRDUP(m->schema_name);
     st->series_decls[idx].slot_name =
@@ -1838,7 +1833,6 @@ static ds_result_t handle_sbfd(dsc_load_state_t *st,
         return r;
     }
     st->series_decls[idx].atom_field   = DS_ATOM_SERIES_BACKEND_FIFO_DEQUE;
-    st->series_decls[idx].module_id    = m->module_id;
     st->series_decls[idx].schema_name =
         DS_STRDUP(m->schema_name);
     st->series_decls[idx].slot_name =
@@ -1876,7 +1870,6 @@ static ds_result_t handle_sbrs(dsc_load_state_t *st,
         return r;
     }
     st->series_decls[idx].atom_field   = DS_ATOM_SERIES_BACKEND_RESERVOIR;
-    st->series_decls[idx].module_id    = m->module_id;
     st->series_decls[idx].schema_name =
         DS_STRDUP(m->schema_name);
     st->series_decls[idx].slot_name =
@@ -2420,6 +2413,71 @@ static bool dsc_series_slot_is_int(const dsc_load_state_t *st,
     return false;
 }
 
+/* [RDSC.5a.5.3]: a slot's element type, as the compiler writes it: Float, Int for
+ * every Int-represented type ([RDSC.5.5.8]), String and Bool. No other slot type
+ * holds a series, so its answer matches no backing. *out_found is false when the
+ * artefact's schemas declare no such slot. */
+static ds_series_element_type_t dsc_series_slot_element(const dsc_load_state_t *st,
+                                                        const char *schema_name,
+                                                        const char *slot_name,
+                                                        bool *out_found)
+{
+    *out_found = false;
+    if (schema_name == NULL || slot_name == NULL) return DS_SERIES_ELEMENT_UNSPECIFIED;
+    for (size_t i = 0; i < st->n_schemas; i++) {
+        if (strcmp(st->schemas[i].name, schema_name) != 0) continue;
+        if (!dsc_schema_acc_is_active(st, i)) continue;
+        const dsc_schema_acc_t *a = &st->schemas[i];
+        for (size_t s = 0; s < a->n_slots; s++) {
+            if (strcmp(a->slots[s].slot_name, slot_name) != 0) continue;
+            *out_found = true;
+            switch (a->slots[s].type) {
+            case DS_SLOT_TYPE_FLOAT:    return DS_SERIES_ELEMENT_FLOAT;
+            case DS_SLOT_TYPE_INT:
+            case DS_SLOT_TYPE_TIME:
+            case DS_SLOT_TYPE_DATE:
+            case DS_SLOT_TYPE_DURATION: return DS_SERIES_ELEMENT_INT;
+            case DS_SLOT_TYPE_STRING:   return DS_SERIES_ELEMENT_STRING;
+            case DS_SLOT_TYPE_BOOL:     return DS_SERIES_ELEMENT_BOOL;
+            default:                    return DS_SERIES_ELEMENT_UNSPECIFIED;
+            }
+        }
+        return DS_SERIES_ELEMENT_UNSPECIFIED;
+    }
+    return DS_SERIES_ELEMENT_UNSPECIFIED;
+}
+
+/* [RDSC.5a.5.3]: a backing that carries `element_type` (the ring buffer, the FIFO
+ * deque and the numeric integral) names its slot's element type, never
+ * SERIES_ELEMENT_UNSPECIFIED and never another, so no backing reads its samples as a
+ * type they are not. A slot no schema of this artefact declares is not judged here. */
+static ds_result_t rdsc_5a_5_3_element_types(const dsc_load_state_t *st)
+{
+    for (size_t i = 0; i < st->n_series_decls; i++) {
+        const uint32_t field = st->series_decls[i].atom_field;
+        if (field != DS_ATOM_SERIES_BACKEND_RING_BUFFER
+            && field != DS_ATOM_SERIES_BACKEND_FIFO_DEQUE
+            && field != DS_ATOM_SERIES_BACKEND_NUMERIC_INTEGRAL)
+            continue;
+        const uint32_t declared = st->series_decls[i].element_type;
+        if (declared == (uint32_t) DS_SERIES_ELEMENT_UNSPECIFIED) {
+            return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                            "dsc: a series backing's element_type is "
+                            "SERIES_ELEMENT_UNSPECIFIED (RDSC.5a.5.3)");
+        }
+        bool found = false;
+        const ds_series_element_type_t want = dsc_series_slot_element(
+            st, st->series_decls[i].schema_name, st->series_decls[i].slot_name,
+            &found);
+        if (found && declared != (uint32_t) want) {
+            return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                            "dsc: a series backing's element_type is not the "
+                            "element type of the slot it names (RDSC.5a.5.3)");
+        }
+    }
+    return DS_OK_R;
+}
+
 static bool dsc_rule_acc_is_active(const dsc_load_state_t *st, size_t idx)
 {
     const dsc_rule_acc_t *me = &st->rules[idx];
@@ -2523,6 +2581,8 @@ static ds_result_t dsc_apply(struct ds_engine *engine,
         ds_result_t dr = rdsc_8_7_alpha_schemas(engine, st);
         if (dr.status != DS_OK) return dr;
         dr = rdsc_8_7_rule_groups(engine, st);
+        if (dr.status != DS_OK) return dr;
+        dr = rdsc_5a_5_3_element_types(st);
         if (dr.status != DS_OK) return dr;
     }
 
@@ -2746,8 +2806,6 @@ static ds_result_t dsc_apply(struct ds_engine *engine,
         for (size_t i = 0; i < st->n_series_decls; i++) {
             engine->series_decls[i].atom_field =
                 st->series_decls[i].atom_field;
-            engine->series_decls[i].module_id =
-                st->series_decls[i].module_id;
             engine->series_decls[i].schema_name =
                 st->series_decls[i].schema_name;
             engine->series_decls[i].slot_name =

@@ -66,6 +66,7 @@ table MercuryC
   float_fmt.o               runtime/src/libds/float_fmt.c               ""
   ds_text.o                 runtime/src/libds/ds_text.c                 ""
   core_math_unreachable.o   runtime/src/libds/core_math_unreachable.c   -Iruntime/src/libds
+  core_math_pow.o           runtime/src/libds/core_math_pow.c           -Iruntime/src/libds
 
 table MercuryCxx
   """One C++ unit the Mercury trees link: its object under .build/mercury/foreign/, its source, and the include flags beyond the compile step's own. A separate table from MercuryC because the two take different tools and a different -std, as libds.build's ObjCxx does."""
@@ -103,6 +104,7 @@ table MercuryHeader
   ds_text.o                 runtime/src/libds/ds_text.h
   ds_text.o                 runtime/src/libds/float_fmt.h
   core_math_unreachable.o   runtime/src/libds/core_math.h
+  core_math_pow.o           runtime/src/libds/core_math.h
   # `atomic.h`, the one header of musl's internal tree `fma.c` includes.
   libm_fma.o                runtime/src/libds/mcu_libm/atomic.h
   ds_re2.o                  runtime/src/libds/ds_re2.h
@@ -207,10 +209,14 @@ each glob runtime/mercury/test/*.m m
 #    default fuses `a * b + c` wherever the target has an FMA, aarch64 always
 #    ([LDET.3.6.1]); `test_ds` checks it. `--library`, not
 #    `--ld-libflags`: the latter reaches only a shared-library link, and an
-#    executable then fails on every RE2 and libstdc++ symbol.
+#    executable then fails on every RE2 and libstdc++ symbol. `--jobs
+#    {{jobs}}`: `mmc --make` compiles one module at a time unless told how many
+#    at once, and build-unit says how many the host the step runs on can hold,
+#    out of the key (build-unit's `buildfiles/model.md`, *Argument tokens*). So
+#    every `mmc --make` here takes it.
 step mercury-runtime-test_ds
   cwd   {mercury_runtime_out}
-  run   {mmc} --make --cflags -ffp-contract=off --c-include-directory ../include --link-object ../foreign/mercury_foreign.o --library re2 --library stdc++ test_ds
+  run   {mmc} --make --jobs {{jobs}} --cflags -ffp-contract=off --c-include-directory ../include --link-object ../foreign/mercury_foreign.o --library re2 --library stdc++ test_ds
   reads {mercury_runtime_out}/ds.version.m .build/mercury/foreign/mercury_foreign.o
         .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
         .build/mercury/include/core_math.h
@@ -236,46 +242,37 @@ each glob compiler/mercury/src/*.m m
   extend mercury-compiler-stage-src
     reads {m.name}
     makes {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-dsc_cli
-    reads {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-test_dsc
+  extend mercury-compiler-link
     reads {mercury_compiler_out}/{m.stem}.m
 
 each glob compiler/mercury/test/*.m m
   extend mercury-compiler-stage-test
     reads {m.name}
     makes {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-test_dsc
+  extend mercury-compiler-link
     reads {mercury_compiler_out}/{m.stem}.m
 
 each glob runtime/mercury/src/*.m m
   extend mercury-compiler-stage-runtime
     reads {m.name}
     makes {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-dsc_cli
-    reads {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-test_dsc
+  extend mercury-compiler-link
     reads {mercury_compiler_out}/{m.stem}.m
 
-# Two links, one per program: `dsc_cli` the command line, `test_dsc` the suite.
-# Separate links keep the suite's sources out of the key of `dsc_cli`, which
-# every lane that compiles DS reads; the shared modules compile twice on a
-# cold build. `dsc_cli` reads no test driver.
-step mercury-compiler-dsc_cli
+# One link, both programs: `dsc_cli` the command line and `test_dsc` the
+# suite, by one `mmc --make` in one tree, so the modules the two share (the
+# compiler's and the runtime's, most of either) compile once. Two links, each
+# in a slot of its own, compiled them twice on every cold build, side by side.
+# The suite's sources are in this step's key, so an edit to one relinks
+# `dsc_cli` too; a lane that reads `dsc_cli` is keyed on its bytes, so it does
+# not run again for that unless they moved.
+step mercury-compiler-link
   cwd   {mercury_compiler_out}
-  run   {mmc} --make --cflags -ffp-contract=off --c-include-directory ../mercury/include --link-object ../mercury/foreign/mercury_foreign.o --library re2 --library stdc++ dsc_cli
+  run   {mmc} --make --jobs {{jobs}} --cflags -ffp-contract=off --c-include-directory ../mercury/include --link-object ../mercury/foreign/mercury_foreign.o --library re2 --library stdc++ dsc_cli test_dsc
   reads {mercury_compiler_out}/ds.version.m .build/mercury/foreign/mercury_foreign.o
         .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
         .build/mercury/include/core_math.h
-  makes {mercury_compiler_out}/dsc_cli
-
-step mercury-compiler-test_dsc
-  cwd   {mercury_compiler_out}
-  run   {mmc} --make --cflags -ffp-contract=off --c-include-directory ../mercury/include --link-object ../mercury/foreign/mercury_foreign.o --library re2 --library stdc++ test_dsc
-  reads {mercury_compiler_out}/ds.version.m .build/mercury/foreign/mercury_foreign.o
-        .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
-        .build/mercury/include/core_math.h
-  makes {mercury_compiler_out}/test_dsc
+  makes {mercury_compiler_out}/dsc_cli {mercury_compiler_out}/test_dsc
 
 # ── the bundled library beside the compiler ([LIMP.3.3.1], [RCLI.1.11]).
 #    `dsc` finds its standard library at `../share/ds/stdlib` from its own
@@ -438,7 +435,7 @@ step mercury-wasm32-dsc_cli
   require amd64 linux emscripten3.1.74 py3.12
   tool  sh
   cwd   .build/wasm32/mdsc
-  run   {mmc_wasm32} --make --no-strip --cflags -ffp-contract=off --cflags -DMR_CHECK_FOR_OVERFLOW --c-include-directory ../../mercury/include --link-object ../foreign/mercury_foreign.o --ld-flag -lc++ --ld-flag -lc++abi --ld-flag -sALLOW_MEMORY_GROWTH=1 --ld-flag -sMAXIMUM_MEMORY=4GB --ld-flag -sSTACK_SIZE=67108864 --ld-flag -sINITIAL_MEMORY=134217728 --ld-flag -sEXIT_RUNTIME=1 --ld-flag -sMODULARIZE=1 --ld-flag -sEXPORT_ES6=1 --ld-flag -sEXPORT_NAME=createDsc --ld-flag -sINVOKE_RUN=0 --ld-flag -sENVIRONMENT=web,worker,node --ld-flag -sEXPORTED_RUNTIME_METHODS=callMain,FS --ld-flag --profiling-funcs --ld-flag -Wl,@{wasm32_deps}/re2-link.rsp dsc_cli
+  run   {mmc_wasm32} --make --jobs {{jobs}} --no-strip --cflags -ffp-contract=off --cflags -DMR_CHECK_FOR_OVERFLOW --c-include-directory ../../mercury/include --link-object ../foreign/mercury_foreign.o --ld-flag -lc++ --ld-flag -lc++abi --ld-flag -sALLOW_MEMORY_GROWTH=1 --ld-flag -sMAXIMUM_MEMORY=4GB --ld-flag -sSTACK_SIZE=67108864 --ld-flag -sINITIAL_MEMORY=134217728 --ld-flag -sEXIT_RUNTIME=1 --ld-flag -sMODULARIZE=1 --ld-flag -sEXPORT_ES6=1 --ld-flag -sEXPORT_NAME=createDsc --ld-flag -sINVOKE_RUN=0 --ld-flag -sENVIRONMENT=web,worker,node --ld-flag -sEXPORTED_RUNTIME_METHODS=callMain,FS --ld-flag --profiling-funcs --ld-flag -Wl,@{wasm32_deps}/re2-link.rsp dsc_cli
   reads .build/wasm32/mdsc/ds.version.m .build/wasm32/foreign/mercury_foreign.o
         .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
         .build/mercury/include/core_math.h
@@ -475,7 +472,7 @@ each glob runtime/mercury/src/*.m m
 
 step mercury-lib-install
   cwd   .build/mercury/lib
-  run   {mmc} --make --grade hlc.gc --no-libgrade --libgrade hlc.gc --install-prefix ../prefix --cflags -ffp-contract=off --c-include-directory ../include --link-object ../foreign/mercury_foreign.o --library re2 --library stdc++ libmercury_ds_runtime.install
+  run   {mmc} --make --jobs {{jobs}} --grade hlc.gc --no-libgrade --libgrade hlc.gc --install-prefix ../prefix --cflags -ffp-contract=off --c-include-directory ../include --link-object ../foreign/mercury_foreign.o --library re2 --library stdc++ libmercury_ds_runtime.install
   reads .build/mercury/lib/mercury_ds_runtime.m .build/mercury/lib/ds.version.m
         .build/mercury/foreign/mercury_foreign.o
         .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
@@ -561,7 +558,7 @@ each glob bindings/mercury/src/*.m m
 
 step mercury-ds-lib-install
   cwd   .build/mercury_ds/lib
-  run   {mmc} --make --grade hlc.gc --no-libgrade --libgrade hlc.gc --install-prefix ../prefix --cflags -ffp-contract=off --mld ../../mercury/prefix/lib/mercury --ml mercury_ds_runtime libmercury_ds.install
+  run   {mmc} --make --jobs {{jobs}} --grade hlc.gc --no-libgrade --libgrade hlc.gc --install-prefix ../prefix --cflags -ffp-contract=off --mld ../../mercury/prefix/lib/mercury --ml mercury_ds_runtime libmercury_ds.install
   reads .build/mercury_ds/lib/Mercury.options
         .build/mercury/prefix/lib/mercury/lib/hlc.gc/libmercury_ds_runtime.a
         .build/mercury/prefix/lib/mercury/lib/hlc.gc/libmercury_ds_runtime.so

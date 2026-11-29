@@ -13,11 +13,12 @@
 //   ds -b (PROG.dsc | PROG.ds -L DIR…) FACTS… [--out DIR --format csv|tsv|jsonl] [-q]  batch (§9)
 //      [--calls SOCK | --listen SOCK] [--pumps N] [--call-timeout SECONDS]   calls (§9.1)
 //   ds -b [PROG.dsc | PROG.ds -L DIR…] TRACE [-f] [--from SEQ]    the listing
-//   ds test [-L DIR]… [--program PROG.ds] FILE…                   the .dstest runner
+//   ds test [-L DIR]… [--program PROG.ds|PROG.dsc] FILE…          the .dstest runner
 //   ds --version                                                  this, the libds and the dsc it runs on
 //
 // Exit status: 0 done, help or the version asked for; 1 the input was refused
-// (a fact file, the engine, the compiler), a trace was malformed, or a test
+// (a fact file, the engine, the compiler, or a compile the compiler stopped
+// before it finished), a trace was malformed, or a test
 // case failed; 2 a usage error, or a .ds that does not compile where the shell
 // has no other program; 3 a trace and a program it was not recorded with; 4 a
 // file that cannot be read, a calls socket that cannot be opened, or
@@ -37,7 +38,7 @@ import { writeDoc, writeRows } from "../core/facts-out.js";
 import { MAX_DURATION_NS, durationNs } from "../core/grammar.js";
 import { Decoder } from "../core/trace.js";
 import { callLine, eventLine, logLine, replyLine, waitingLine } from "../text/batch.js";
-import { caseLines, summaryLine } from "../text/dstest.js";
+import { caseLines, moduleFile, summaryLine } from "../text/dstest.js";
 import { recordLines } from "../text/listing.js";
 import { Fence, Fenced } from "./fence.js";
 import { NoBinding, Unreadable, compileFile, loadBinding, openSession, openTarget, read, target } from "./open.js";
@@ -79,7 +80,7 @@ const USAGE = `usage: ds                  a live session on an empty program, to
                                 an MCP server on stdin and stdout
        ds lsp [-L DIR]...       a language server on stdin and stdout, for an editor
        ds dap [-L DIR]...       a debug adapter on stdin and stdout, for an editor
-       ds test [-L DIR]... [--program PROG.ds] FILE...
+       ds test [-L DIR]... [--program PROG.ds|PROG.dsc] FILE...
                                 run the test cases in each .ds, .dstest or .dsc, on libds
        ds --version             this, and the libds and dsc it runs on
        ds serve [--host 127.0.0.1] [--port 7373] [--origin URL]... [--token T] [-L DIR]...
@@ -106,7 +107,7 @@ and pumps once: the run otherwise ends at the last row, before any timer or time
  * @type {Readonly<Record<string, string>>}
  */
 const SUB_USAGE = Object.freeze({
-    test: `usage: ds test [-L DIR]... [--program PROG.ds] FILE...
+    test: `usage: ds test [-L DIR]... [--program PROG.ds|PROG.dsc] FILE...
 Run the test cases in each .ds, .dstest or .dsc, on libds. A .dsc, or a .ds that
 is a program, runs every case it carries; a .ds is compiled with its own
 directory, then each -L DIR, on the import path. A foo.dstest is the tests of
@@ -114,8 +115,12 @@ module foo.ds beside it. A library's tests, and a companion's, run under a
 program that imports the module: the module itself if it is one, else
 --program, else the one program in its directory that imports it. Then only
 that module's cases run.
+With --program PROG.dsc, nothing is compiled: each .ds or .dstest named runs
+its module's cases from PROG.dsc, which must carry that module's source as it
+is on disk.
 Exit status: 0 when every case of every file passed; 1 when a case failed, or a
-file did not compile, had no program to run under, or held no test case.`,
+file did not compile (dsc refused it, or stopped before it finished), had no
+program to run under, or held no test case.`,
     lsp: `usage: ds lsp [-L DIR]...
 A language server on stdin and stdout, for an editor. -L DIR adds a library
 directory to every compile, after the document's own and any the editor gives.`,
@@ -620,7 +625,14 @@ const NOT_A_PROGRAM = /\bDS_VALIDATE_NOT_A_PROGRAM\b/;
  * carries it. Then only that module's cases run. Each program is compiled once,
  * and each case runs once however many files name it.
  *
- * Each case's verdict goes to stdout; a file that cannot be run, does not
+ * A `.dsc` given as `--program` is the program every `.ds` and `.dstest` named
+ * runs under, and nothing is compiled: each runs its module's cases from that
+ * artefact, found by its DsSource, so a program a compiler here cannot build
+ * is still tested one module at a time.
+ *
+ * Each case's verdict goes to stdout, naming the file of the module whose case
+ * it is (its DsSource's name, [RDSC.14.2.3]), so a run of many modules reads
+ * per file; a file that cannot be run, does not
  * compile, or carries no test case goes to stderr, and the files after it
  * still run. 0 when every case passed; 1 when a case failed or a file gave
  * none to run, so a run that tested nothing does not pass.
@@ -639,7 +651,7 @@ async function dstest(argv, io) {
             if (i + 1 >= argv.length) throw new Usage(`test: ${a} needs a directory`);
             search.push(argv[++i]);
         } else if (a === "--program") {
-            if (i + 1 >= argv.length) throw new Usage("test: --program needs a .ds");
+            if (i + 1 >= argv.length) throw new Usage("test: --program needs a .ds or a .dsc");
             program = argv[++i];
         } else if (a === "-h" || a === "--help") throw new Help();
         else if (a.startsWith("-")) throw new Usage(`test: no option ${a}`);
@@ -647,16 +659,30 @@ async function dstest(argv, io) {
     }
     if (!files.length) throw new Usage("test: give a .ds, .dstest or .dsc");
     const blobs = files.map((path) => ({ path, data: new Uint8Array(read(path)) }));
-    if (program !== null) read(program);
+    const programData = program === null ? null : new Uint8Array(read(program));
     const ds = await openTarget(await loadBinding());
+    /** `--program` when it is a `.dsc`: the artefact every module named runs under, compiled by nothing here. */
+    /** @type {Uint8Array | null} */
+    let programDsc = null;
+    if (programData !== null) {
+        const what = sniff(ds, programData);
+        if (what.kind === "dsc") programDsc = programData;
+        else if (what.kind !== "source")
+            throw new Usage(`test: --program ${program} is neither a .ds nor a .dsc `
+                            + `(${what.kind === "trace" ? "a trace" : what.why})`);
+    }
     /** @param {string} line */
     const err = (line) => io.stderr(`ds test: ${line}\n`);
     let refused = false;
     /** @param {string} line */
     const refuse = (line) => { err(line); refused = true; };
 
-    /** Each `.ds` compiled once, by its resolved path: its artefact, or why not. */
-    /** @type {Map<string, { dsc: Uint8Array } | { refusal: Error }>} */
+    /**
+     * Each `.ds` compiled once, by its resolved path: its artefact, or why not.
+     * A compile `dsc` stopped before it finished ([RCLI.3.1]'s exit 3) is the
+     * file's refusal as a compile error is, so the files after it still run.
+     * @type {Map<string, { dsc: Uint8Array } | { refusal: Error }>}
+     */
     const compiled = new Map();
     /** @param {string} path */
     const compileOnce = async (path) => {
@@ -666,7 +692,8 @@ async function dstest(argv, io) {
             try {
                 got = { dsc: await compileFile(ds, path, search) };
             } catch (e) {
-                if (!(e instanceof Error && e.name === "CompileRefused")) throw e;
+                if (!(e instanceof Error && (e.name === "CompileRefused" || e.name === "InternalCompilerError")))
+                    throw e;
                 got = { refusal: e };
             }
             compiled.set(key, got);
@@ -754,6 +781,22 @@ async function dstest(argv, io) {
                    + `and there is no ${basename(source)}`);
             continue;
         }
+        if (programDsc !== null && program !== null) {
+            // The module's cases, from the artefact given; no compile.
+            let id;
+            try {
+                id = moduleOf(programDsc, source);
+            } catch (e) {
+                if (!(e instanceof DstestError)) throw e;
+                refuse(`${path}: ${program}: ${e.message}`);
+                continue;
+            }
+            if (id === null)
+                refuse(`${path}: ${program} carries no ${basename(source)} with the text it has here; `
+                       + "it was compiled from another version of it, or without its sources");
+            else plan(program, programDsc, path, id);
+            continue;
+        }
         const got = await compileOnce(source);
         if ("dsc" in got) {
             // A program: all of it, or for its companion, its own cases.
@@ -771,9 +814,10 @@ async function dstest(argv, io) {
 
     let passed = 0, total = 0;
     for (const r of runs.values()) {
-        let cases;
+        let cases, files;
         try {
             cases = decodeCases(ds, r.dsc).filter((c) => r.all || r.modules.has(c.moduleId));
+            files = new Map(sourceModules(ds, r.dsc).map((m) => [m.moduleId, m.file]));
         } catch (e) {
             if (!(e instanceof DstestError)) throw e;
             refuse(`${r.path}: ${e.message}`);
@@ -786,7 +830,8 @@ async function dstest(argv, io) {
         }
         if (runs.size > 1 || label !== r.path) io.stdout(`${label}\n`);
         const results = cases.map((c) => runCase(ds, r.dsc, c));
-        for (const res of results) io.stdout(caseLines(res).map((l) => `${l}\n`).join(""));
+        for (const res of results)
+            io.stdout(caseLines(res, moduleFile(files, res.moduleId)).map((l) => `${l}\n`).join(""));
         passed += results.filter((res) => res.passed).length;
         total += results.length;
     }
@@ -971,7 +1016,7 @@ export async function main(argv, io) {
             return 4;
         }
         if (err instanceof FactFileError
-            || (err instanceof Error && (err.name === "DsError" || err.name === "CompileRefused"))) {
+            || (err instanceof Error && ["DsError", "CompileRefused", "InternalCompilerError"].includes(err.name))) {
             io.stderr(`ds: ${await statusNamed(err.message)}\n`);
             return 1;
         }

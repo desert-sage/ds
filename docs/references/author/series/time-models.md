@@ -96,11 +96,11 @@ series Reading.level:
 
 ### Accuracy phrases
 
-`exact`, `tolerance`, `confidence`, `delta` and `bound deterministic` parse, and are refused with `DS_VALIDATE_SERIES_NO_EXACT_BACKING`.
+`exact`, `tolerance`, `confidence`, `delta` and `bound deterministic` parse, and a series line that carries any of them is refused with `DS_VALIDATE_SERIES_ACCURACY_PHRASE`.
 
-```ds declaration error=DS_VALIDATE_SERIES_NO_EXACT_BACKING
+```ds declaration error=DS_VALIDATE_SERIES_ACCURACY_PHRASE
 series Reading.level:
     mean sliding 10_min exact
 ```
 
-*(Spec: [LGRA.7.1], [LSER.15.1], Source: compiler/mercury/src/dsc.series.m)*
+*(Spec: [LGRA.7.1], [LSER.15.1])*

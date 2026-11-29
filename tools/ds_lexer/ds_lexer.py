@@ -122,7 +122,6 @@ _CLAUSE = (
     "persist",
     "produces",
     "published",
-    "record_event",
     "recorded",
     "required",
     "response",

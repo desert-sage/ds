@@ -98,6 +98,7 @@ import { JsonText } from "./bind.js";
 import { compile } from "./compile.js";
 import { compileFile } from "./compile.js";
 import { CompileRefused } from "./bind.js";
+import { InternalCompilerError } from "./bind.js";
 import type { FileSink } from "./types.js";
-export { status, DsError, Engine, EngineEvent, STREAM_EVENT_KINDS, Clock, Cache, Fact, JsonText, compile, compileFile, CompileRefused };
+export { status, DsError, Engine, EngineEvent, STREAM_EVENT_KINDS, Clock, Cache, Fact, JsonText, compile, compileFile, CompileRefused, InternalCompilerError };
 export { compileWasm, runDsc } from "./dsc-wasm.js";

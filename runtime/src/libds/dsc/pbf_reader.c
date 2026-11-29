@@ -246,7 +246,7 @@ const ds_atom_reg_entry_t *ds_pbf_lookup(uint32_t field)
 }
 
 /* ------------------------------------------------------------------ */
-/*  Container legality and replay class                                */
+/*  Container legality                                                 */
 /* ------------------------------------------------------------------ */
 
 bool ds_pbf_legal_in(uint32_t field, ds_pbf_container_t container)
@@ -261,10 +261,4 @@ bool ds_pbf_legal_in(uint32_t field, ds_pbf_container_t container)
     case DS_PBF_CONTAINER_UNKNOWN:
     default:                      return false;
     }
-}
-
-ds_atom_class_t ds_pbf_stream_class(uint32_t field)
-{
-    const ds_atom_reg_entry_t *e = ds_pbf_lookup(field);
-    return (e == NULL) ? DS_ATOM_CLASS_NONE : (ds_atom_class_t)e->klass;
 }

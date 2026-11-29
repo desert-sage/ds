@@ -1,0 +1,9 @@
+{
+    "id": "LCAP.2.9_duration_min_compiles",
+    "category": "compiler",
+    "scenario": "[LCAP.2.9]: under `float: false`, a `Duration` slot and a series aggregation that computes no `Float` over it are admitted. `min` selects a sample and returns the slot's type ([LSER.17.2]), and a `Duration` is a value of the `time` dimension, never a `Float` ([LTIM.1.3.5]). Compiles. The control for `LCAP.2.9_duration_mean_disabled`, which differs only in `mean`: a compiler that refused the slot, or every aggregation over it, refuses this too. PATH PINNED: `dsc.dialect.series_sites`, where `lcap_2_9_float_aggregation` fails for `min`, and `field_sites`, where `float_slot` fails for a `Duration`.",
+    "rules_ds": "use default:\n    float: false\n\nschema Wait scope logical:\n    id: String key\n    d: Duration mutable\n\nseries Wait.d:\n    min sliding 10_s\n\nrule r:\n    Wait\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

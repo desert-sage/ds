@@ -1,0 +1,15 @@
+{
+    "id": "LIMP.5.2.4_alias_collides_with_a_bare_import_refused",
+    "category": "compiler",
+    "scenario": "[LIMP.5.2.4]: the file writes `import a as b` and then `import b`, so the qualifier `b` is bound to library `a` and then to library `b`. It is refused at the second import with DS_VALIDATE_IMPORT_NAME_COLLISION. `b.Trig` is `a`'s, so nothing else in the program is refused once the second binding is not taken. Its control is `LIMP.5.2.4_two_aliases_for_one_library_compiles`. PATH PINNED: `dsc.imports`' `limp_7_1_take`, whose `aif_qualified` arm finds `b` already bound to `a` in `im_qualified_origin`.",
+    "rules_ds": "import a as b\nimport b\n\nrule r:\n    b.Trig\n->\n    log info \"x\"\n",
+    "libraries": {
+        "a": "schema Trig scope logical:\n    v: Int key\n",
+        "b": "schema Other scope logical:\n    v: Int key\n"
+    },
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_IMPORT_NAME_COLLISION",
+        "expected_line": 2
+    }
+}

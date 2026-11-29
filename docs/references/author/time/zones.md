@@ -52,9 +52,9 @@ Every other designation, `"UTC+8"`, `"utc"` and `"PST"` included, resolves only 
 
 When no fact answers for the zone at the instant, `.local(tz)` or `.date(tz)` raises a `ComputationError` of kind `DOMAIN`.
 
-The activation is abandoned, the rule does not fire, the fault is a stream event, and the engine continues. This holds for a zone from a literal or from data. A zone operand that is not a `String`, or is `null`, is a type mismatch.
+The activation is abandoned, the rule does not fire, the fault is a stream event, and the engine continues. This holds for a zone from a literal or from data. A zone operand whose type is not `String` or `String?`, a `null` literal among them, is refused with `DS_VALIDATE_TYPE_MISMATCH`. A `null` that reaches the zone when the rule runs is a [`TypeError`](../errors/fault-facts.md#typeerror-fact): the activation is abandoned, and the rule does not fire.
 
-*(Spec: [LTIM.10.5.1], [LTIM.10.5.3], [LTIM.10.5.4])*
+*(Spec: [LTIM.10.5.1], [LTIM.10.5.3], [LTIM.10.5.4], [IRET.9.6])*
 
 ## Daylight saving time
 

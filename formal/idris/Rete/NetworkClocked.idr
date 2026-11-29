@@ -14,21 +14,26 @@
 ||| and each half was `partial` because the two engines were not one. Here
 ||| they are one.
 |||
-||| THE TICK, in [IRET.19.5]'s order: advance the clock (RARC.5.6.3, step 1);
-||| sweep every fact whose deadline is at or before it, one at a time in
-||| [LDTL.6.1]'s order, then the cascade (step 2, `ds_rete_wm_tick`: Ttl's
-||| `rarc_5_6_3__prepare_net`); re-time every timed chain at the new clock
-||| (step 3, the re-evaluation: Tick's `iret_19_5__tick`); then the cascade
-||| again, for the rows of the activations the re-time ended ([LTIM.2.7.2]).
-||| [IRET.19.5] runs these as the PUMP begins; this model runs them as the
-||| tick is consumed, which is the same state once the pump runs
-||| (Rete/TtlSweep.idr's header on the placement).
-||| A data input is Ttl's: it carries no clock in this module (RARC.5.6.3
-||| samples both clocks at every input; the sample a data input takes is
-||| Rete/NetworkTimed.idr's `ltim_2_8_6__input_timed`), so here it re-times
-||| nothing. The run to
-||| quiescence is Ttl's
-||| (`iret_11_4__run_ttl_net`); a pump is the prepare then the run.
+||| THE TICK AND THE PUMP'S ENTRY, in [IRET.19.5]'s order: the clock takes
+||| the sample (RARC.5.6.3, step 1: the input, Ttl's
+||| `rarc_5_6_3__prepare_net`, which retracts nothing); then, as the PUMP
+||| begins and before anything fires, the sweep of every fact whose deadline
+||| is at or before the clock, one at a time in [LDTL.6.1]'s order, then the
+||| cascade (step 2, `ds_rete_wm_tick`: Ttl's `rarc_5_6_3__sweep_net`); the
+||| re-time of every timed chain at the new clock (step 3, the
+||| re-evaluation: Tick's `iret_19_5__tick`); then the cascade again, for
+||| the rows of the activations the re-time ended ([LTIM.2.7.2]). This
+||| module pumps every input ([LFST.9.2.1]'s cadence), so the tick and the
+||| entry of its pump are one function here, `iret_19_5__tick_clocked`, and
+||| no state lies between them; Rete/NetworkTimed.idr has them apart, for
+||| a cadence that issues several inputs before a pump.
+||| A data input is Ttl's, applied to working memory as it stands, expired
+||| facts included (RARC.7.15), and the pump after it sweeps: it carries no
+||| clock in this module (RARC.5.6.3 samples both clocks at every input; the
+||| sample a data input takes is Rete/NetworkTimed.idr's
+||| `ltim_2_8_6__input_timed`), so here its pump re-times nothing. The run
+||| to quiescence is Ttl's (`iret_11_4__run_ttl_net`); a pump after its
+||| input is `rarc_5_6_3__prepare_clocked` then the run.
 |||
 ||| PROVED.
 |||
@@ -127,24 +132,32 @@ iret_19_5__retime_clocked pg ts (MkClockedNet (MkTmsNet eng rows) dl c) =
 --@spec [IRET.19.5]
 --@spec [RARC.5.6.3]
 --@spec [LDTL.6.1]
-||| THE TICK ON THE CLOCKED NETWORK: advance and sweep (Ttl's tick, steps 1
-||| and 2), then the re-time stage.
+||| A TICK AND THE ENTRY OF THE PUMP AFTER IT, on the clocked network: the
+||| clock takes the sample (the input, Ttl's, which retracts nothing); then
+||| what that pump does at its entry and before anything fires -- the sweep
+||| (step 2), then the re-time stage (step 3). One function for the two
+||| because this module pumps every input ([LFST.9.2.1]'s cadence,
+||| `iret_19_5__pump_clocked`), so no state lies between them here;
+||| Rete/NetworkTimed.idr has the tick and the pump's entry apart.
 public export
 iret_19_5__tick_clocked : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List (Maybe Ltim_2_4_1__timed) -> Nat -> Iret_19_3__clocked_net -> Iret_19_3__clocked_net
-iret_19_5__tick_clocked pg ttl ts t cs = iret_19_5__retime_clocked pg ts (rarc_5_6_3__prepare_net pg ttl (Tick t) cs)
+iret_19_5__tick_clocked pg ttl ts t cs = iret_19_5__retime_clocked pg ts (rarc_5_6_3__sweep_net pg (rarc_5_6_3__prepare_net pg ttl (Tick t) cs))
 
 --@spec [RARC.5.6.3]
-||| An input prepared: a tick as above; a data event as Ttl has it, with no
-||| re-time, since it moves no clock here.
+||| AN INPUT AND THE ENTRY OF THE PUMP AFTER IT: a tick as above; a data
+||| event applied as Ttl applies it, retracting nothing, and then that
+||| pump's sweep -- so the event meets every fact whose deadline has passed
+||| and the sweep ends what it joined (RARC.7.15) -- with no re-time, since
+||| a data event moves no clock here.
 public export
 rarc_5_6_3__prepare_clocked : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List (Maybe Ltim_2_4_1__timed) -> Rarc_5_6_2__input -> Iret_19_3__clocked_net -> Iret_19_3__clocked_net
 rarc_5_6_3__prepare_clocked pg ttl ts (Tick t) cs = iret_19_5__tick_clocked pg ttl ts t cs
-rarc_5_6_3__prepare_clocked pg ttl ts (Data ev) cs = rarc_5_6_3__prepare_net pg ttl (Data ev) cs
+rarc_5_6_3__prepare_clocked pg ttl ts (Data ev) cs = rarc_5_6_3__sweep_net pg (rarc_5_6_3__prepare_net pg ttl (Data ev) cs)
 
 --@spec [IRET.19.5]
 --@spec [LTIM.2.4.2]
-||| A PUMP: the input prepared, then Ttl's run to quiescence; with its halt
-||| and its number of firings.
+||| A PUMP AFTER ITS INPUT: the input and the pump's entry, then Ttl's run to
+||| quiescence; with its halt and its number of firings.
 public export
 iret_19_5__pump_clocked : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List (Maybe Ltim_2_4_1__timed) -> Nat -> Rarc_5_6_2__input -> Iret_19_3__clocked_net -> (Iret_19_3__clocked_net, Iret_11_4__halt, Nat)
 iret_19_5__pump_clocked pg ttl ts fuel inp cs = iret_11_4__run_ttl_net pg ttl fuel (rarc_5_6_3__prepare_clocked pg ttl ts inp cs)
@@ -540,7 +553,7 @@ iret_19_5__tick_clocked_view : (pg : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__tt
                                (cs : Iret_19_3__clocked_net) -> Iret_19__view (ncore (nengine cs)) ->
                                Iret_19__view (ncore (nengine (iret_19_5__tick_clocked pg ttl ts t cs)))
 iret_19_5__tick_clocked_view pg ttl ts t (MkClockedNet (MkTmsNet eng rows) dl c) v
-  with (rarc_5_6_3__prepare_net pg ttl (Tick t) (MkClockedNet (MkTmsNet eng rows) dl c)) proof sw
+  with (rarc_5_6_3__sweep_net pg (rarc_5_6_3__prepare_net pg ttl (Tick t) (MkClockedNet (MkTmsNet eng rows) dl c))) proof sw
   iret_19_5__tick_clocked_view pg ttl ts t (MkClockedNet (MkTmsNet eng rows) dl c) v | MkClockedNet (MkTmsNet eng' rows') dl' c' =
     iret_12_2__phase_net_view pg (MkTmsNet (iret_19_5__tick ts c' eng') rows')
       (iret_19_5__tick_view ts c' eng'

@@ -1,0 +1,11 @@
+{
+    "id": "LUNI.8.6_let_int_over_a_negative_const_power_refused",
+    "clauses": ["LEXP.7.3a"],
+    "category": "compiler",
+    "scenario": "[LEXP.7.3a]: when the exponent is a negative integer, `Int ** Int` is `Float`, a `const` that folds to one included. `const E = -2`, so `r.qty ** E` types `Float`, and the `Int` annotation on `let n: Int = r.qty ** E` is refused with DS_VALIDATE_LET_TYPE_MISMATCH ([LUNI.8.6]). A compiler that takes any `const` exponent as `Int` compiles it, and an `Int` read meets a fractional value. PATH PINNED: `dsc.typecheck.lexp_7_3a_pow_leaf`'s `N >= 0` test on the folded `const`, under `dsc.validate.luni_8_6_annotation`. The positive twin is LEXP.7.3a_const_exponent_is_int.",
+    "rules_ds": "const E = -2\n\nschema R scope logical:\n    qty: Int key\n\nrule inverse_square:\n    R r\n->\n    let n: Int = r.qty ** E\n    log info \"n = {n}\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_LET_TYPE_MISMATCH"
+    }
+}

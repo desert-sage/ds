@@ -543,7 +543,14 @@ float_from_bits(Bits) = Value :-
     Sign = ( if (Bits >> 63) /\ 1u64 = 1u64 then -1.0 else 1.0 ),
     Exp = uint64.cast_to_int((Bits >> 52) /\ 0x7FFu64),
     Frac = Bits /\ 0xFFFFFFFFFFFFFu64,
-    FracF = float(uint64.cast_to_int(Frac)) / 4503599627370496.0,  % 2^52
+    % The 52-bit fraction in two 26-bit halves, each of which fits an `int` of
+    % 32 bits, so no bit is lost on a grade whose `int` is that wide. Every
+    % step is exact in a double: each half, the high half times 2^26, their sum
+    % below 2^52, and the division by 2^52.
+    FracHi = uint64.cast_to_int(Frac >> 26),
+    FracLo = uint64.cast_to_int(Frac /\ 0x3FFFFFFu64),
+    FracF = (float(FracHi) * 67108864.0 + float(FracLo))      % 2^26
+        / 4503599627370496.0,                                 % 2^52
     ( if Exp = 0 then
         % Subnormal: no implicit leading 1, and the exponent is 1-1023 rather
         % than 0-1023.

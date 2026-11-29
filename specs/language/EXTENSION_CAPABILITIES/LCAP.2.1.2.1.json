@@ -1,0 +1,25 @@
+{
+  "id": "LCAP.2.1.2.1",
+  "prefix": "LCAP",
+  "doc": "EXTENSION_CAPABILITIES.md",
+  "parent": "LCAP.2.1.2",
+  "seq": 97,
+  "depth": 4,
+  "kind": "normative",
+  "heading": null,
+  "text": "[LCAP.2.1.2.1] **No `String` a rule computes reaches a fact it asserts.**\nUnder `realtime` the intern table is locked once the engine goes live, and\ninterning a string the table does not hold is `DS_ERR_OOM` ([RTCT.12.4]). The\ncompiler must refuse a `String` a rule computes at run time wherever it can\nbecome the value of a slot of a fact the rule asserts. A rule computes a\n`String` at run time with:\n\n- an interpolated string with a site ([LGRA.2.9.6.1]), whatever the site names;\n- a conversion to `String` or `String?` ([LCST.4.5.6]) of a value that is not a\n  compile-time constant ([LEXP.8.8.1]);\n- `cached()` ([LSTO.4.3.1]);\n- a regex capture ([LREG.4.1]);\n- a `Time` or `Date` value's `to_string` ([LTIM.8.1.2]).\n\nSuch a `String` can become a slot's value when it is the slot's expression in\nan `emit`, `logical` or not; when it is an operand of `??` in such an\nexpression; or when it is the value of a `let` binding that such an expression\nreads. The diagnostic names the position of the computed `String`.\n\nThe refusal reaches those positions alone. A `log` line's text, a `call`\nargument, a `publish` slot value, a `cache` key or value and a comparison hold\na computed `String` only while the action or the test runs, and the engine\ninterns no string a rule does not commit to a fact.\n\nThe refusal has no `DS_VALIDATE_*` code, and a compiler emits only registered\ncodes ([RCLI.5.1]), so the edition that admits `realtime` allocates one with it.\n\n",
+  "deferred": true,
+  "refs": [
+    "LCST.4.5.6",
+    "LEXP.8.8.1",
+    "LGRA.2.9.6.1",
+    "LREG.4.1",
+    "LSTO.4.3.1",
+    "LTIM.8.1.2",
+    "RCLI.5.1",
+    "RTCT.12.4"
+  ],
+  "errors": [
+    "DS_ERR_OOM"
+  ]
+}

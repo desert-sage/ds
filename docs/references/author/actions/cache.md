@@ -38,7 +38,7 @@ cache_delete key: "limit"
 
 The `key:` of `cache` or `cache_delete` is a `STRING_LIT` with no interpolation site.
 
-Any other value is refused with `DS_VALIDATE_DYNAMIC_IDENT_KWARG`. `value:` takes any expression the context allows, and `ttl:` a [`Duration`](#key-ttl) one.
+Any other value is refused with `DS_VALIDATE_DYNAMIC_IDENT_KWARG`, and a key with an interpolation site with that code alone. `value:` takes any expression the context allows, and `ttl:` a [`Duration`](#key-ttl) one.
 
 ```ds action error=DS_VALIDATE_DYNAMIC_IDENT_KWARG
 cache key: r.label value: 1

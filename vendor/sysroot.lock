@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+#
+# SYSROOT PINS: the .deb files a cross build's sysroot is made from, taken from
+# a signed apt archive once and kept in the build-inputs store, as the assets
+# of the release `release` names, each under its pool path's last component.
+# scripts/vendor/deb_snapshot.py writes `key_fingerprint`, `release_date` and
+# `files`; never hand-edit them.
+#
+# WHY NOT source.lock. A source pin is a git commit and a file's blob: the
+# commit is the pin. An apt archive has no commit. Its pin is a chain: the
+# archive key, the signed InRelease, the Packages index it lists, and the
+# .deb's sha256 that index lists. deb_snapshot.py walks that chain before it
+# writes a byte, so every digest below came down it.
+#
+# WHY A STORE OF OUR OWN. The archive keeps no snapshot, and its pool drops a
+# superseded build, so a digest that only points at the archive breaks on the
+# day the archive moves. The build-inputs store keeps the files, each held to
+# its digest here wherever it is read from; the archive is named only for
+# where they came from and where their sources are.
+
+# ── Raspberry Pi OS (32-bit) Trixie, armhf ───────────────────────────────────
+#
+# The sysroot the armv6hf row (#5928) cross-compiles and links against, with the
+# pinned validation clang (ds-base's LLVM 22.1.8) targeting
+# armv6kz-linux-gnueabihf. Raspberry Pi OS's armhf packages are Debian rebuilt
+# for ARMv6 with VFP. Debian's own armhf is ARMv7 Thumb-2, and its start files,
+# glibc and libstdc++ would not run on the Pi Zero's ARM1176.
+#
+# THE VINTAGE is ds-base's: its Debian snapshot 20260713T000000Z pins gcc-14
+# 14.2.0-19 and glibc 2.41-12+deb13u3, beside LLVM 22.1.8.
+#   * gcc-14's runtime and dev packages are 14.2.0-19+rpi1, the same build.
+#   * glibc is 2.41-12+rpi1+deb13u2, one Debian security update behind ds-base:
+#     no armhf deb13u3 was built for Raspberry Pi OS, and the pool holds
+#     deb13u2 alone.
+#   * linux-libc-dev and libxcrypt are the versions trixie's index lists.
+#   * libpython3.13 and libpython3.13-dev are the Python the Pi Zero runs
+#     (`ds32`): its headers and its own pyconfig.h, whose sizes are armhf's,
+#     for the row's pyds wheel, a limited-API extension that links no
+#     libpython.
+#
+# THE SOURCES. Each package's source is in the same archive, at the version
+# pinned here (`<archive>/pool/main/<letter>/<source>/`); the archive's
+# `Release` file names it `Origin: Raspbian`.
+#
+# `packages` is what is asked for: one package at one version per line. A
+# package missing from the index at its version stops the capture, and the
+# pin is decided again rather than taken from whatever the archive serves.
+#
+# `key_fingerprint`: no page of the archive publishes its key's fingerprint.
+# The first capture records the one the key file states, which must also be
+# the key whose signature on InRelease gpg reports as VALIDSIG.
+# `corroborated` names who else has seen it.
+[raspberry-pi-os-32bit-trixie-armhf]
+release         = raspberry-pi-os-32bit-trixie-armhf-20261118
+archive         = http://archive.raspbian.org/raspbian
+suite           = trixie
+component       = main
+arch            = armhf
+key_url         = https://archive.raspbian.org/raspbian.public.key
+key_fingerprint = A0DA38D0D76E8B5D638872819165938D90FDDD2E
+release_date    = Wed, 18 Nov 2026 10:22:18 UTC
+corroborated    =
+packages        =
+    libc6               2.41-12+rpi1+deb13u2
+    libc6-dev           2.41-12+rpi1+deb13u2
+    linux-libc-dev      6.12.41-1+rpi1
+    libcrypt1           1:4.4.38-1
+    libcrypt-dev        1:4.4.38-1
+    libgcc-s1           14.2.0-19+rpi1
+    libgcc-14-dev       14.2.0-19+rpi1
+    libatomic1          14.2.0-19+rpi1
+    libstdc++6          14.2.0-19+rpi1
+    libstdc++-14-dev    14.2.0-19+rpi1
+    libpython3.13       3.13.5-2+deb13u5
+    libpython3.13-dev   3.13.5-2+deb13u5
+files           =
+    pool/main/g/glibc/libc6_2.41-12+rpi1+deb13u2_armhf.deb               436b0fb93c80dded5ace51fbbc487b8a0b59a08d7bad9e914038cd7e4ec9a68b
+    pool/main/g/glibc/libc6-dev_2.41-12+rpi1+deb13u2_armhf.deb           592f76e44e983e76489a29ac60b6c7cda9a4ae1e94f9df446efb8a31154293e2
+    pool/main/l/linux/linux-libc-dev_6.12.41-1+rpi1_all.deb              872c0123f0ac793183d98e8f7dc4092c483296eca8a6ae62b580553b8c82c5a2
+    pool/main/libx/libxcrypt/libcrypt1_4.4.38-1_armhf.deb                bdc78ecca075d059a362e02ebe6d509588920a466e7e082263d0f8fe33b57de5
+    pool/main/libx/libxcrypt/libcrypt-dev_4.4.38-1_armhf.deb             59f4c30160e0c9443605129c6b012f2db7d619e8488afeacad1e2e1fc3d7a1ff
+    pool/main/g/gcc-14/libgcc-s1_14.2.0-19+rpi1_armhf.deb                f7526cd48780b10cf71df12b086a38ab542e68f6faa6345480b019bbc6b7c461
+    pool/main/g/gcc-14/libgcc-14-dev_14.2.0-19+rpi1_armhf.deb            02552a49f7c754961de873133d6d2ec40a6ee3cb7205e37b3751019face9af3b
+    pool/main/g/gcc-14/libatomic1_14.2.0-19+rpi1_armhf.deb               c3911e5833e3602c0dc65272408219bc4c17b62191dcae1b9d97a2c7d24b6351
+    pool/main/g/gcc-14/libstdc++6_14.2.0-19+rpi1_armhf.deb               141779d94dc21a0ac8d3d64ac15387e48a58f2dcdba4f55aff7a134982c56ecc
+    pool/main/g/gcc-14/libstdc++-14-dev_14.2.0-19+rpi1_armhf.deb         7e1fb8d78098e0537b4cd6a3ee831d430dad21d281d57e71f54c94bfc17e26eb
+    pool/main/p/python3.13/libpython3.13_3.13.5-2+deb13u5_armhf.deb      de6d23dab7aa2a5aa34d038d4fa0508fb86670bf70f24b7b533d096aed7a85e5
+    pool/main/p/python3.13/libpython3.13-dev_3.13.5-2+deb13u5_armhf.deb  6b5e78e35e9b225d980b1841ef79a610d8251a465edad29188d66ea4b5956ae3

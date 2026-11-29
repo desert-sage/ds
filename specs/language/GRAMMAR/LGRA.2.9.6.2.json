@@ -7,10 +7,15 @@
   "depth": 4,
   "kind": "normative",
   "heading": null,
-  "text": "[LGRA.2.9.6.2] `interp_body`'s leading `NAME` resolves to any\n**in-scope value-binding** — an LHS pattern binding, a `const`, a\nseries companion, or a `let` (pure **or sync-impure**, e.g. a `let`\nbound to `now()` or `cached(\"k\")`) — and interpolation formats that\n**bound value**; the `('.'NAME | '['INT_LIT']')*` tail applies to the\nvalue. A dotted body resolves as a dotted name in expression position does\n([LGRA.22.9]), so `{lib.CONST}` formats the constant `CONST` of an imported\nlibrary `lib`, a `const` like the file's own. A `let`'s RHS purity is irrelevant to interpolability: a\nsync-impure `let` is bound once per activation ([LGRA.9.8.4]), so its\ncaptured value formats deterministically. The body is a **name/path,\nnot an inline expression** — an inline call or operator (`{now()}`,\n`{cached(\"k\")}`, `{c.a + c.b}`) is a compile error ([LGRA.2.9.6.9]). An\nunknown binding is a compile error; a null / absent bound value (e.g. a\n`cached` miss) renders as the **empty string**.\n\n",
+  "text": "[LGRA.2.9.6.2] `interp_body`'s leading `NAME` resolves to any\n**in-scope value-binding** — an LHS pattern binding, a `const`, a\nseries companion, or a `let` (pure **or sync-impure**, e.g. a `let`\nbound to `now()` or `cached(\"k\")`) — and interpolation formats that\n**bound value**; the `('.'NAME | '['INT_LIT']')*` tail applies to the\nvalue. A dotted body resolves as a dotted name in expression position does\n([LGRA.22.9]), so `{lib.CONST}` formats the constant `CONST` of an imported\nlibrary `lib`, a `const` like the file's own. A `let`'s RHS purity is irrelevant to interpolability: a\nsync-impure `let` is bound once per activation ([LGRA.9.8.4]), so its\ncaptured value formats deterministically. The body is a **name/path,\nnot an inline expression** — an inline call or operator (`{now()}`,\n`{cached(\"k\")}`, `{c.a + c.b}`) is a compile error ([LGRA.2.9.6.9]). The\ncompiler must check a body's names as it checks the same path in an expression\n([LGRA.13.8]): a leading `NAME` that is no in-scope value-binding is\n`DS_VALIDATE_UNKNOWN_BINDING`, and a tail `NAME` that reads a slot the schema\nbefore it does not declare is `DS_VALIDATE_UNKNOWN_SLOT`. A null / absent bound\nvalue (e.g. a `cached` miss) renders as the **empty string**.\n\n",
   "refs": [
+    "LGRA.13.8",
     "LGRA.2.9.6.9",
     "LGRA.22.9",
     "LGRA.9.8.4"
+  ],
+  "errors": [
+    "DS_VALIDATE_UNKNOWN_BINDING",
+    "DS_VALIDATE_UNKNOWN_SLOT"
   ]
 }

@@ -81,13 +81,13 @@ A match the new sample refuses ends, and the `logical` facts it justified are re
 
 `t.dwell` is the `Duration` a `logical` fact has been in working memory: the monotonic clock's sample less the fact's entry stamp.
 
-A no-op reassertion leaves it running, and a [meaningful change](lifecycles.md#meaningful-change) resets it. It reads no slot, `ts` included. A condition reading it is time-dependent. On a `ttl` binding it is refused with `DS_VALIDATE_DWELL_TTL_SCHEMA`.
+A no-op reassertion leaves it running, and a [meaningful change](lifecycles.md#meaningful-change) resets it. It reads no slot, `ts` included. A condition reading it is time-dependent. On a `ttl` binding it is refused with `DS_VALIDATE_DWELL_TTL_SCHEMA`, and on an `explicit` or `activation` binding, where it names nothing, with `DS_VALIDATE_UNKNOWN_SLOT`.
 
 ```ds expression
 r.dwell
 ```
 
-*(Spec: [LFAC.1.2.4], [LFAC.2.2], [LFAC.2.7.5], [LFAC.3.5], [LFAC.4.5], [LEXP.9.5.1], [LEXP.9.5.3], [LTIM.2.8.6], Source: compiler/mercury/src/dsc.typecheck.m)*
+*(Spec: [LFAC.1.2.4], [LFAC.1.4.2], [LFAC.2.2], [LFAC.2.7.5], [LFAC.3.5], [LFAC.4.5], [LEXP.9.5.1], [LEXP.9.5.3], [LTIM.2.8.6], Source: compiler/mercury/src/dsc.typecheck.m)*
 
 ## Negation
 

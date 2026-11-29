@@ -17,39 +17,40 @@
  * `checks.ebnf` entry resolves by the path as written, so citing it from a
  * clause works from here; only the orphan sweep is scoped to `specs/registry/`.
  *
- * Cited by [RCLI.1.1]–[RCLI.1.5], [RCLI.1.9], [RCLI.1.10], [RCLI.1.12] and [RCLI.1.14] (the
+ * Cited by [RCLI.1.1]–[RCLI.1.3], [RCLI.1.5], [RCLI.1.9], [RCLI.1.10], [RCLI.1.12] and [RCLI.1.14] (the
  * subcommands and their options), [RCLI.1.13] (`--help`), [RCLI.3.2] (`--diagnostics`),
  * [IAOT.3.2] (the emit flags, not admitted in v1) and [NDLC.4.3] (the dialect flags). Each states the residue this notation
  * cannot carry; see the bottom of this file for the list.
  *)
 
-dsc_invocation   = "dsc" , ( subcommand | version | help | subcommand_help ) ;
+dsc_invocation   = "dsc" , ( subcommand | version | head_help | subcommand_help ) ;
 
 version          = "--version" ;
 
 help             = "--help" | "-h" ;
 
+(* `--help` at the head of an invocation. What follows it is not read. *)
+head_help        = help , unread* ;
+
 (* `--help` directly after a subcommand; the subcommand's arguments do not
-   precede it. *)
-subcommand_help  = subcommand_name , help ;
+   precede it. What follows it is not read. *)
+subcommand_help  = subcommand_name , help , unread* ;
+
+(* An argument after a `--help`: any word at all, read by nothing. *)
+unread           = ? any argument ? ;
 
 subcommand_name  = "compile"
-                 | "compile-project"
                  | "dump-schemas"
                  | "dump-ast"
                  | "check" ;
 
 subcommand       = compile
-                 | compile_project
                  | dump_schemas
                  | dump_ast
                  | check ;
 
 (* One module to one artefact. *)
 compile          = "compile" , compile_input , compile_option* ;
-
-(* A sketch directory: every module under its `rules/`, one artefact each. *)
-compile_project  = "compile-project" , sketch_dir , project_option* ;
 
 (* Proto3 source for the input's schemas, or with `--json` one JSON document
    describing them; stdout unless `-o` names a file. *)
@@ -67,7 +68,7 @@ check            = "check" , compile_input , check_option* ;
    only option and is required, so the grammar states it in either order.
 
    NOT ADMITTED. Neither production is reachable from `subcommand`, and the
-   project option `--strip` that would apply `strip_debug` is not listed: the
+   option `--strip` that would apply `strip_debug` is not listed: the
    clauses stating what a strip does are deferred past v1, and no compiler
    implements them. They stay defined so those drafts can name the shape they will
    admit. *)
@@ -83,10 +84,6 @@ compile_option   = output
                  | input_label
                  | contract_file
                  | diagnostics ;
-
-project_option   = search_path
-                 | dialect_file
-                 | no_header ;
 
 dump_option      = output
                  | search_path
@@ -120,7 +117,6 @@ emit_rete        = "--emit-rete" ;
 
 dialect_file     = ( "-d" | "--dialect-file" ) , dialect_path ;
 
-no_header        = "--no-header" ;
 strip            = "--strip" ;
 
 input_label      = "--filename" , label ;
@@ -139,7 +135,6 @@ contract_path    = path ;
 output_path      = path ;
 dialect_path     = path ;
 dir_path         = path ;
-sketch_dir       = path ;
 dsc_path         = path ;
 
 (* Terminals supplied by the host environment rather than by this grammar.
@@ -195,8 +190,8 @@ arch             = ? target architecture name ? ;
  *    `--dump-ast`'s `tree` is `null`, are [RCLI.1.12]. The document's shape is
  *    `compiler/dsc_check.schema.json`'s.
  *
- * 10. WHAT `--help` DOES. That it reads no input and exits `0`, and what the
- *     usage may not list, are [RCLI.1.13].
+ * 10. WHAT `--help` DOES. That it reads no input and no argument after it,
+ *     exits `0`, and what the usage may not list, are [RCLI.1.13].
  *
  * 11. WHAT `dump-schemas --json` WRITES. The document's shape is
  *     `compiler/dsc_schemas.schema.json`'s; which slots carry a unit, what

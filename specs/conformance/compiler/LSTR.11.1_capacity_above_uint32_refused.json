@@ -1,0 +1,10 @@
+{
+    "id": "LSTR.11.1_capacity_above_uint32_refused",
+    "category": "compiler",
+    "scenario": "[LSTR.11.1]: a `String` slot's `capacity N` is at most 4294967295, and the compiler must refuse a larger `N` with DS_VALIDATE_CAPACITY_TOO_LARGE rather than carry it as no capacity. Pin: `text: String capacity 4294967296 mutable`, one past the limit. PATH PINNED: `dsc.validate.lstr_11_1_capacity`'s `N > 4294967295` arm.",
+    "rules_ds": "use default\n\nschema Line scope logical:\n    k: Int key\n    text: String capacity 4294967296 mutable\n\nrule r:\n    Line l where l.text == \"ok\"\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_CAPACITY_TOO_LARGE"
+    }
+}

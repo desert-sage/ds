@@ -1516,6 +1516,11 @@ commit_schemas(St, H, Result) :-
                 then
                     Result = load_failed(err(lek_dangling, 0, "RDSC.8.7"))
                 else if
+                    rdsc_5a_5_3_element_mismatch(St ^ st_interns, Schemas,
+                        St ^ st_series)
+                then
+                    Result = load_failed(err(lek_semantic, 0, "RDSC.5a.5.3"))
+                else if
                     St ^ st_contract = yes(RtContract),
                     not contract_hash_ok(Network, RtContract)
                 then
@@ -1553,6 +1558,51 @@ commit_schemas(St, H, Result) :-
                 )
             )
         )
+    ).
+
+    % [RDSC.5a.5.3]: a backing that carries `element_type` (the ring buffer,
+    % the FIFO deque and the numeric integral) names its slot's element type,
+    % never `el_unspecified` and never another. A slot no schema of this
+    % artefact declares is not judged here.
+    %
+    %@spec [RDSC.5a.5.3]
+:- pred rdsc_5a_5_3_element_mismatch(intern_table::in, list(schema)::in,
+                                     list(series_decl)::in) is semidet.
+
+rdsc_5a_5_3_element_mismatch(IT, Schemas, Decls) :-
+    list.member(D, Decls),
+    rdsc_5a_5_3_carries_element_type(D ^ sd_backing),
+    (
+        D ^ sd_element = el_unspecified
+    ;
+        interned(IT, D ^ sd_schema, SchemaRef),
+        list.member(S, Schemas),
+        schema_name_ref(S ^ s_name) = SchemaRef,
+        interned(IT, D ^ sd_slot, SlotRef),
+        slot_by_name(S, SlotRef, Slot),
+        rdsc_5a_5_3_slot_element(Slot ^ sc_kind) \= D ^ sd_element
+    ).
+
+    %@spec [RDSC.5a.5.3]
+:- pred rdsc_5a_5_3_carries_element_type(backing::in) is semidet.
+
+rdsc_5a_5_3_carries_element_type(bk_ring_buffer).
+rdsc_5a_5_3_carries_element_type(bk_fifo_deque).
+rdsc_5a_5_3_carries_element_type(bk_numeric_integral).
+
+    % A slot's element type, as the compiler writes it: Float, Int for every
+    % Int-represented type ([RDSC.5.5.8]), String and Bool. No other slot type
+    % holds a series, so its answer matches no backing.
+    %
+    %@spec [RDSC.5a.5.3]
+:- func rdsc_5a_5_3_slot_element(slot_kind) = element_type.
+
+rdsc_5a_5_3_slot_element(Kind) = Element :-
+    ( if Kind = k_float then Element = el_float
+    else if int_represented(Kind) then Element = el_int
+    else if Kind = k_string then Element = el_string
+    else if Kind = k_bool then Element = el_bool
+    else Element = el_unspecified
     ).
 
     %@spec [RDSC.8.7]

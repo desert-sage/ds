@@ -19,8 +19,8 @@
         "name": "iret_19_5__tick_clocked",
         "tag": "spec",
         "role": "definition",
-        "verdict": "partial",
-        "note": "The clock takes the tick's sample (a `Tick` carries the source's monotonic sample, as in Rete/TtlSweep.idr), every fact whose deadline is at or before it is retracted, then the re-time [IRET.19.5] names. Partial for WHERE: this engine does all three as the tick is consumed, where the clause samples at the input and sweeps at the pump's entry, a clock move retracting nothing. The same state once the pump runs after the tick; between the two, an expired fact the clause keeps is gone here."
+        "verdict": "proven",
+        "note": "A TICK AND THE ENTRY OF THE PUMP AFTER IT -- the loop's step 'across an input and the pump that follows it' ([RARC.5.6.1]) -- in the clause's order: the clock takes the tick's sample (a `Tick` carries the source's monotonic sample, as in Rete/TtlSweep.idr) and retracts nothing; then, as that pump begins and before anything fires, every fact whose deadline is at or before the sample is retracted, then the re-time [IRET.19.5] names. One function for the input and the pump's entry because Rete/NetworkClocked.idr pumps every input ([LFST.9.2.1]'s cadence): no state between the two is read in that module, so the clause's 'an expired fact stays in working memory until the next pump' is not this element's to show. Rete/NetworkTimed.idr has the two apart (`ltim_2_8_4__tick_timed`, `ltim_2_4_3__enter_timed`), proves that its tick followed by its pump is this module's pump at the tick (`ltim_2_4_3__tick_then_pump_is_clocked`), and executes that sentence (`rarc_7_15__assert_after_deadline_joins`)."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -44,7 +44,7 @@
         "tag": "derives",
         "role": "lemma",
         "verdict": "proven",
-        "note": "A tick whose sweep finds nothing expired is, with the clock moved, the re-time alone."
+        "note": "A tick whose pump's sweep finds nothing expired is, with the clock moved, that pump's re-time alone."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -59,8 +59,8 @@
         "name": "rarc_5_6_3__prepare_clocked",
         "tag": "spec",
         "role": "definition",
-        "verdict": "partial",
-        "note": "A tick advances and sweeps and re-times; a data event, carrying no clock in this model, is swept for and applied. Partial for the sweep's placement: the clause sweeps at the pump's entry and an input retracts nothing (RARC.7.15), where this model sweeps as the input is consumed -- one state once the pump runs after a tick, a different order inside the boundary after a data event."
+        "verdict": "proven",
+        "note": "AN INPUT AND THE ENTRY OF THE PUMP AFTER IT: a tick as `iret_19_5__tick_clocked` has it; a data event, carrying no clock in this model, applied to working memory as it stands -- retracting nothing, the facts whose deadline has passed still there ([RARC.7.15]) -- and then that pump's sweep, before anything fires. One function for the two, for the cadence that note names."
       },
       {
         "path": "formal/idris/Rete/NetworkClocked.idr",
@@ -71,20 +71,36 @@
         "note": "The clause's retraction of expired facts keeps the view, retracting in [LDTL.6.1]'s order and cascading."
       },
       {
+        "path": "formal/idris/Rete/NetworkCooldown.idr",
+        "name": "lcdb_3_2_1__pump_gated",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "THE GATED PUMP: at its entry and before anything fires, Rete/NetworkTtl.idr's sweep of the expired `ttl` facts, which reads no tracker; then the gated run. The gated engine's inputs (`iret_10_4__prepare_gated`) retract nothing."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "ltim_2_4_3__enter_timed",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "THE PUMP'S ENTRY on the engine the fixture runner drives: the sweep of the facts whose deadline is at or before the held monotonic sample, before the re-time and before anything fires. The tick and the data input of that engine sweep nothing."
+      },
+      {
         "path": "formal/idris/Rete/NetworkTimed.idr",
         "name": "ltim_2_4_3__tick_then_pump_is_clocked",
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "The sweep at the tick, then the re-time and the run: Rete/NetworkClocked.idr's pump at the tick, where the sweep is placed the same way."
+        "note": "The tick's clock move, then the pump -- the sweep at its entry, the re-time, the run: Rete/NetworkClocked.idr's pump at the tick, which is the same composition."
       },
       {
         "path": "formal/idris/Rete/NetworkTimed.idr",
         "name": "ltim_2_8_4__tick_timed",
         "tag": "spec",
         "role": "definition",
-        "verdict": "partial",
-        "note": "The monotonic sample, taken; the sweep at the tick, as Rete/NetworkTtl.idr's prepare has it. LESS than the clause: the clause sweeps at the pump's entry, the model at the tick; the two coincide at every pump boundary the Idris model compares."
+        "verdict": "proven",
+        "note": "The monotonic sample, taken, and nothing retracted: a clock move leaves working memory, the network and the deadline table as they were, so a fact the tick expired stays until the next pump."
       },
       {
         "path": "formal/idris/Rete/NetworkTimed.idr",
@@ -92,7 +108,23 @@
         "tag": "derives",
         "role": "lemma",
         "verdict": "proven",
-        "note": "The sweep is Rete/NetworkTtl.idr's, by projection."
+        "note": "The tick is Rete/NetworkTtl.idr's clock move, by projection."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__assert_after_deadline_joins",
+        "tag": "derives",
+        "role": "witness",
+        "verdict": "proven",
+        "note": "'An assert, a retract or a clock move retracts nothing: an expired fact stays in working memory until the next pump': after a tick past a fact's deadline and an assert, both facts are live. Executed on one schedule."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__pump_retracts_before_firing",
+        "tag": "derives",
+        "role": "witness",
+        "verdict": "proven",
+        "note": "'A pump, at its entry and before anything fires, then retracts the expired `ttl` facts': the pump after that assert fires nothing and leaves the expired fact gone. Executed on one schedule."
       },
       {
         "path": "formal/idris/Rete/NetworkTtl.idr",
@@ -100,7 +132,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "partial",
-        "note": "A TICK THAT EXPIRES NOTHING MOVES ONLY THE CLOCK, on the network: working memory, terminals with their `fired` flags, dependency table and deadline table unchanged, so no activation is created, ended or re-armed by it. That is this clause's 'cycling the tick is not a change to the LHS' for the tests this engine has, which are predicates of facts: the clause's observable is a `now()` gate, which they do not read. On the one engine with both kinds of test, Rete/NetworkClocked.idr's `ldet_5_8__quiet_tick_clocked` is the statement, and Rete/NetworkTick.idr's `ldet_5_8__tick_keeps_activation` and `ldet_5_8__late_fires_once` carry the observable, on the flag reading."
+        "note": "A TICK THAT EXPIRES NOTHING MOVES ONLY THE CLOCK, the sweep of the pump after it included, on the network: the tick itself is the clock's move alone, and when no deadline is at or before the new clock the sweep at the next pump's entry leaves working memory, terminals with their `fired` flags, dependency table and deadline table unchanged, so no activation is created, ended or re-armed by the tick or by that sweep. That is [LDET.5.8]'s 'cycling the tick is not a change to the LHS' for the tests this engine has, which are predicates of facts: that clause's observable is a `now()` gate, which they do not read. On the one engine with both kinds of test, Rete/NetworkClocked.idr's `ldet_5_8__quiet_tick_clocked` is the statement, and Rete/NetworkTick.idr's `ldet_5_8__tick_keeps_activation` and `ldet_5_8__late_fires_once` carry the observable, on the flag reading."
       },
       {
         "path": "formal/idris/Rete/NetworkTtl.idr",
@@ -115,8 +147,8 @@
         "name": "rarc_5_6_3__prepare_net",
         "tag": "spec",
         "role": "definition",
-        "verdict": "partial",
-        "note": "The loop's steps before firing on the network, in Rete/TtlSweep.idr's order: advance and sweep, or sweep and apply. Partial as `rarc_5_6_3__prepare` is: the clause sweeps at the pump's entry, not as an input is consumed. The agreement with FireLoop (`rlow_4_2_1__prepare_agree`) is between two models that place the sweep alike."
+        "verdict": "proven",
+        "note": "AN INPUT, CONSUMED, on the network: a tick moves the clock to its sample, a data event is applied, and neither retracts an expired fact, as Rete/TtlSweep.idr's `rarc_5_6_3__prepare`. The sweep is the pump's (`rarc_5_6_6__pump_ttl_net`)."
       },
       {
         "path": "formal/idris/Rete/NetworkTtl.idr",
@@ -128,11 +160,27 @@
       },
       {
         "path": "formal/idris/Rete/NetworkTtl.idr",
+        "name": "rarc_5_6_6__pump_ttl_net",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "ONE PUMP ON THE NETWORK IN THE CLAUSE'S ORDER: the sweep at its entry and before anything fires, then the firing loop. Every boundary and every canonical replay of the module runs it after an input that retracts nothing."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTtl.idr",
         "name": "rlow_4_2_1__prepare_agree",
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "THE LOOP'S STEPS BEFORE FIRING AGREE: a tick advances both clocks alike and sweeps alike; a data event is swept for and applied alike."
+        "note": "AN INPUT AGREES: a tick moves both clocks alike and touches nothing else; a data event is applied alike. No sweep on either side."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTtl.idr",
+        "name": "rlow_4_2_1__pump_ttl_agree",
+        "tag": "derives",
+        "role": "theorem",
+        "verdict": "proven",
+        "note": "THE PUMP AGREES, its sweep included: from agreeing states the network's sweep at the pump's entry and FireLoop's retract the same facts and cascade alike, and the runs after them agree, under any fuel."
       },
       {
         "path": "formal/idris/Rete/NetworkTwoClocks.idr",
@@ -172,7 +220,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "THE CLOCK NEVER RUNS BACKWARDS: across a boundary -- the input, the sweep, the pump -- it only advances."
+        "note": "THE CLOCK NEVER RUNS BACKWARDS: across a boundary -- the input, then the pump with its sweep -- it only advances."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -187,8 +235,8 @@
         "name": "rarc_5_6_3__prepare",
         "tag": "spec",
         "role": "definition",
-        "verdict": "partial",
-        "note": "The loop's steps before firing, in this model's order: advance the clock if the input is a tick, sweep, apply the data event if any. The clause (RARC.7.15) samples at the input and sweeps at the PUMP'S ENTRY, an assert, a retract or a clock move retracting nothing. On a tick the two reach one state once the pump runs; on a data event the clause applies before it sweeps and this model sweeps before it applies, so a match the clause makes against an expired fact and ends at the pump never exists here. No theorem relates the two orders; the Idris model compares at pump boundaries alone, where they coincide. Partial for the placement."
+        "verdict": "proven",
+        "note": "AN INPUT, CONSUMED: a tick moves the clock to the sample; a data event is applied. Neither retracts an expired fact -- 'an assert, a retract or a clock move retracts nothing' -- so a fact whose deadline has passed stays in working memory until the next pump (`rarc_5_6_6__pump_ttl`), and an event applied meanwhile joins against it ([RARC.7.15])."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -196,7 +244,7 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "The steps before firing keep the invariant and never turn the clock back."
+        "note": "An input keeps the between-pumps invariant -- the engine's, and the deadline table's clock-free parts -- and never turns the clock back. That every live deadline is after the clock is not kept and not claimed: a tick may move the clock past one, and nothing is retracted for it until the pump."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -204,15 +252,7 @@
         "tag": "spec",
         "role": "definition",
         "verdict": "proven",
-        "note": "The clause's sweep: retract every `ttl` fact whose deadline is at or before the monotonic sample, propagate, cascade. What it does is the clause's; where it runs is `rarc_5_6_3__prepare`'s and that tie's `partial`."
-      },
-      {
-        "path": "formal/idris/Rete/TtlSweep.idr",
-        "name": "rarc_5_6_3__sweep_here_inv",
-        "tag": "derives",
-        "role": "lemma",
-        "verdict": "proven",
-        "note": "Sweeping at the current clock keeps the invariant."
+        "note": "The clause's sweep: retract every `ttl` fact whose deadline is at or before the monotonic sample, propagate, cascade. It runs at a pump's entry and nowhere else (`rarc_5_6_6__pump_ttl`)."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
@@ -220,15 +260,31 @@
         "tag": "derives",
         "role": "theorem",
         "verdict": "proven",
-        "note": "The sweep keeps the invariant, and re-establishes that every live deadline is in the future, whatever the clock was set to: this is what lets the clock advance."
+        "note": "The sweep keeps the invariant, and re-establishes that every live deadline is in the future, wherever the clock was moved since the last pump: it asks only the deadline table's clock-free parts of the state it starts from."
       },
       {
         "path": "formal/idris/Rete/TtlSweep.idr",
-        "name": "rarc_5_6_3__tick_inv",
+        "name": "rarc_5_6_3__sweep_wf",
         "tag": "derives",
         "role": "lemma",
         "verdict": "proven",
-        "note": "Advancing then sweeping keeps the invariant: the advance touches only the clock, and the sweep restores the future-deadline part at the new clock."
+        "note": "THE SWEEP FROM BETWEEN PUMPS: from the between-pumps invariant, under which a live fact's deadline may be at or before the clock, the sweep leaves the whole invariant and the clock where it was. It is `rarc_5_6_3__sweep_inv` read from the three clock-free parts."
+      },
+      {
+        "path": "formal/idris/Rete/TtlSweep.idr",
+        "name": "rarc_5_6_6__pump_ttl",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "ONE PUMP IN THE CLAUSE'S ORDER: at its entry and before anything fires, the sweep of the expired `ttl` facts; then the firing loop. Every boundary and every canonical replay of the module runs it after an input that retracts nothing."
+      },
+      {
+        "path": "formal/idris/Rete/TtlSweep.idr",
+        "name": "rarc_5_6_6__pump_ttl_inv",
+        "tag": "derives",
+        "role": "theorem",
+        "verdict": "proven",
+        "note": "A PUMP FROM BETWEEN PUMPS: for a certified positive program, from the between-pumps invariant the pump -- its sweep, then its firings, however it halts -- leaves the whole invariant, so every fact still live has its deadline after the clock and whatever had expired when the pump began is gone at its end; the clock is where it was."
       }
     ]
   }

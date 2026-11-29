@@ -12,7 +12,7 @@ Units in one dB scalar group are interconvertible by a constant offset.
 `= x + c` means `base = declared + c`. In `units.audio`, `dBm`, `dBW`, `dBf` and `dBk` interconvert, as do `dBu` and `dBV`. The [catalogue](library.md#unit-catalogue) gives each unit's group.
 
 ```ds declaration
-unit scalar ratio_db storage float64
+unit scalar ratio_db storage Float
 unit dbr: ratio_db label "dBr"
 unit dbq: ratio_db = x + 30 label "dBq"
 ```

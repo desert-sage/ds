@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.9.8.11_formula_body_calls_an_unknown_name_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.9.8.11]: \"Every call in a formula's body is to a built-in\", and a call to any other name is refused with DS_VALIDATE_UNKNOWN_FUNCTION. `there`'s body calls `wibble`, which names nothing, and no rule calls the formula, so the body is never typed and only the body check can refuse it. Every end is a base unit. Its control is `LGRA.9.8.11_formula_body_calls_a_builtin_compiles`. PATH PINNED: `dsc.validate.lgra_9_8_11_body_calls`.",
+    "rules_ds": "unit dimension da storage Float base ua\nunit ua: da\nunit dimension db storage Float base ub\nunit ub: db\n\nunit formula ab:\n    there(x: ua): ub = wibble(x)\n    back(x: ub): ua = x\n\nschema Trig scope logical:\n    k: Int key\n\nrule r:\n    Trig\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_UNKNOWN_FUNCTION",
+        "expected_line": 7
+    }
+}

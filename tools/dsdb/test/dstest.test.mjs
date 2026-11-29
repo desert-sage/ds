@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { CAP_NAMES, decodeCases, DstestError, ENGINE_FAULTS, equals, jsonOf, matchStub, runAll, runCase, sourceModules,
          TRAP_KINDS } from "../lib/core/dstest.js";
-import { assertionText, caseLines, literalText } from "../lib/text/dstest.js";
+import { assertionText, caseLines, literalText, moduleFile } from "../lib/text/dstest.js";
 import { main } from "../lib/cli/main.js";
 import { NO_COMPILER, TARGET } from "./compiler.mjs";
 
@@ -359,7 +359,7 @@ async function cases(src) {
 }
 
 /** What a failed case says, for an assertion's message. */
-const why = (r) => caseLines(r).join("\n");
+const why = (r) => caseLines(r, "t.ds").join("\n");
 
 /** Every case passed. */
 async function allPass(src) {
@@ -423,8 +423,8 @@ describe(`running cases on the ${TARGET} target`, () => {
                           ["never emitted Shutdown", 0]]);
         const warm = by.get("warm path does not fire");
         assert.ok(!warm.passed);
-        assert.deepEqual(caseLines(warm), ['[FAIL] "warm path does not fire"',
-                                           "    activated cold_detected: want at least one, observed 0"]);
+        assert.deepEqual(caseLines(warm, "cold.ds"), ['[FAIL] cold.ds "warm path does not fire"',
+                                                      "    activated cold_detected: want at least one, observed 0"]);
     });
 
     test("an initial fact is arranged before the timeline and fires the rule ([RTIM.14.4])", { skip: NO_DSC },
@@ -1043,10 +1043,8 @@ test "wm reads the end of the run":
         logged info "hello"
         never logged error
         wm has Sensor zone: "cellar"
-        never wm has Sensor zone: "attic"
         wm count Sensor == 1
         wm has Trig
-        never wm empty
 `);
     });
 
@@ -1433,7 +1431,7 @@ test "the division":
         const [f] = r.faults;
         assert.deepEqual([f.kind, f.atNs, f.rule], ["ComputationError", 5_000_000_000n, "divide"]);
         assert.match(f.cause, /^DIVIDE_BY_ZERO\b/);
-        const lines = caseLines(r);
+        const lines = caseLines(r, "t.ds");
         assert.equal(lines.at(-1), `    ComputationError at T=5.000s in rule divide: ${f.cause}`, why(r));
         const short = lines.indexOf("    emitted Out q: 0.0: want at least one, observed 0");
         assert.ok(short >= 1 && short < lines.length - 1, `the fault follows the assertion that came up short:\n${why(r)}`);
@@ -1451,7 +1449,7 @@ test "only what seen does":
 `);
         assert.equal(r.passed, true, why(r));
         assert.equal(r.faults.length, 1, "the fault was met, and it failed nothing");
-        assert.deepEqual(caseLines(r), ['[PASS] "only what seen does"'], "a passing case shows no fault");
+        assert.deepEqual(caseLines(r, "t.ds"), ['[PASS] t.ds "only what seen does"'], "a passing case shows no fault");
     });
 
     // @spec [RTIM.14.16]
@@ -1486,7 +1484,7 @@ test "two faults":
                          [["TypeError", 1_000_000_000n, "nanned"], ["ComputationError", 2_000_000_000n, "divide"]],
                          why(r));
         assert.match(r.faults[0].cause, /^Nan\.v\b/);
-        const lines = caseLines(r);
+        const lines = caseLines(r, "t.ds");
         assert.deepEqual(lines.slice(-2).map((l) => l.trim().split(" ")[0]), ["TypeError", "ComputationError"]);
     });
 });
@@ -1545,17 +1543,20 @@ describe("ds test", () => {
         }
     }
 
-    test("every case passing is 0, and each case is a line", { skip: NO_DSC }, async () => {
+    // A case's line names its module's file as the compile spelled it: the
+    // program as `ds test` was given it.
+    test("every case passing is 0, and each case is a line naming its file", { skip: NO_DSC }, async () => {
         const src = `use default\n\n${COLD.replace(/\ntest "warm path[^]*$/, "\n")}`;
         const r = await dsTest({ "cold.ds": src });
         assert.equal(r.status, 0, r.err);
-        assert.equal(r.out, '[PASS] "cold path fires and emits"\nds test: 1/1 case passed\n');
+        assert.equal(r.out, '[PASS] DIR/cold.ds "cold path fires and emits"\nds test: 1/1 case passed\n');
     });
 
     test("a failing case is 1, with what it wanted and saw", { skip: NO_DSC }, async () => {
         const r = await dsTest({ "cold.ds": `use default\n\n${COLD}` });
         assert.equal(r.status, 1, r.err);
-        assert.equal(r.out, '[PASS] "cold path fires and emits"\n[FAIL] "warm path does not fire"\n'
+        assert.equal(r.out, '[PASS] DIR/cold.ds "cold path fires and emits"\n'
+                            + '[FAIL] DIR/cold.ds "warm path does not fire"\n'
                             + "    activated cold_detected: want at least one, observed 0\nds test: 1/2 cases passed\n");
     });
 
@@ -1572,13 +1573,93 @@ describe("ds test", () => {
         assert.match(r.err, /^ds test: .*bad\.ds: refused by dsc/m);
     });
 
+    const STOPPED = "Mercury runtime: heap overflow";
+
+    /**
+     * A compiler on this lane's target that stops before it finishes every
+     * compile, exit 3, with `STOPPED` on stderr: a `dsc` for the native runner,
+     * a ds_dsc for the wasm one. Written under `dir`; returns the variable that
+     * names it and its value.
+     * @param {string} dir
+     * @returns {[string, string]}
+     */
+    function stoppingCompiler(dir) {
+        if (TARGET === "wasm") {
+            const mjs = join(dir, "ds_dsc", "ds_dsc.mjs");
+            mkdirSync(dirname(mjs), { recursive: true });
+            writeFileSync(mjs, `export default async (options) => {
+    let toStderr = () => {};
+    const reason = new TextEncoder().encode(${JSON.stringify(`${STOPPED}\n`)});
+    const M = {
+        FS: { init: (i, o, e) => { toStderr = e; }, mkdirTree: () => {}, writeFile: () => {} },
+        callMain: () => { for (const c of reason) toStderr(c); return 3; },
+    };
+    for (const f of options.preRun) f(M);
+    return M;
+};
+`);
+            // The runner compiles the .wasm beside the module before it runs the
+            // factory: the smallest module there is.
+            writeFileSync(join(dirname(mjs), "dsc_cli.wasm"), new Uint8Array([0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0]));
+            return ["DS_JS_DSC", mjs];
+        }
+        const bin = join(dir, "dsc.mjs");
+        writeFileSync(bin, `#!${process.execPath}\nprocess.stderr.write(${JSON.stringify(`${STOPPED}\n`)});\n`
+                           + "process.exit(3);\n", { mode: 0o755 });
+        return ["DS_MERCURY_DSC", bin];
+    }
+
+    // dsc's exit 3 is its stopping before it finished, with the reason on
+    // stderr ([RCLI.3.1]): that file's refusal, not the run's end.
+    test("a file dsc stops compiling is refused, with dsc's reason and no stack trace, and the files after it "
+         + "still run", { skip: NO_DSC }, async () => {
+        const dsc = await ds.compile(`use default\n\n${COLD.replace(/\ntest "warm path[^]*$/, "\n")}`,
+                                     { file: "cold.ds" });
+        const base = process.env.DS_MERCURY_SCRATCH || tmpdir();
+        mkdirSync(base, { recursive: true });
+        const dir = mkdtempSync(join(base, "ds-test-stops-"));
+        const [name, value] = stoppingCompiler(dir);
+        const saved = process.env[name];
+        process.env[name] = value;
+        try {
+            const r = await dsTest({ "big.ds": "use default\n", "cold.dsc": dsc });
+            assert.equal(r.status, 1, r.err);
+            assert.equal(r.err, `ds test: DIR/big.ds: dsc stopped before it finished (exit 3)\n${STOPPED}\n`);
+            assert.equal(r.out, '[PASS] cold.ds "cold path fires and emits"\nds test: 1/1 case passed\n');
+            // A run on fact files has one program, so it ends there: exit 1,
+            // as for a refusal, and the same words.
+            writeFileSync(join(dir, "big.ds"), "use default\n");
+            writeFileSync(join(dir, "Reading.csv"), "@at,id\n");
+            let err = "";
+            const status = await main(["-b", "-q", join(dir, "big.ds"), join(dir, "Reading.csv")],
+                                      { stdout: () => {}, stderr: (s) => { err += s; } });
+            assert.equal(status, 1, err);
+            assert.equal(err.replaceAll(dir, "DIR"),
+                         `ds: DIR/big.ds: dsc stopped before it finished (exit 3)\n${STOPPED}\n`);
+        } finally {
+            if (saved === undefined) delete process.env[name];
+            else process.env[name] = saved;
+            rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     // A compiled artefact runs as it is, and an import resolves from `-L` or from the file's own directory.
     test("a .dsc runs as it is, with no compile", { skip: NO_DSC }, async () => {
         const dsc = await ds.compile(`use default\n\n${COLD.replace(/\ntest "warm path[^]*$/, "\n")}`,
                                      { file: "cold.ds" });
         const r = await dsTest({ "cold.dsc": dsc });
         assert.equal(r.status, 0, r.err);
-        assert.equal(r.out, '[PASS] "cold path fires and emits"\nds test: 1/1 case passed\n');
+        assert.equal(r.out, '[PASS] cold.ds "cold path fires and emits"\nds test: 1/1 case passed\n',
+                     "the file is the one the artefact was compiled from");
+    });
+
+    // An artefact compiled without its sources names a case's module by number.
+    test("a case's file is its module's DsSource name, or `module N` where the artefact carries none", () => {
+        const files = new Map([[0, "lib/alpha.ds"], [2, "main.ds"]]);
+        assert.equal(moduleFile(files, 0), "lib/alpha.ds");
+        assert.equal(moduleFile(files, 2), "main.ds");
+        assert.equal(moduleFile(files, 1), "module 1");
+        assert.equal(moduleFile(new Map(), 0), "module 0");
     });
 
     const IMPORTER = `use default
@@ -1612,7 +1693,7 @@ test "an imported schema":
     // Every dsdb tool that takes a .ds file compiles it with the file's
     // own directory on the search path, then each -L (cli/open.js
     // `compileFile`); `dsc compile` searches its -L directories only
-    // ([RCLI.1.4]). DSDB.md §13 says why they differ. Both are searched, so a
+    // ([RCLI.1.2]). DSDB.md §13 says why they differ. Both are searched, so a
     // library in each is two candidates, which the compiler refuses
     // ([LIMP.3.1.3]): the file's own copy shadows nothing. And -L naming the
     // file's own directory again is one file reached twice, so it compiles.
@@ -1662,34 +1743,38 @@ test "an imported schema":
         "main.ds": `use default\n\nimport alpha\nimport beta\n\n${twoSchemas("Tick", "Tock")}${answering("tock", "Tick", "Tock")}`,
         "main.dstest": answers("main answers", "Tick", "Tock", 3),
     };
-    const only = (header, name) => `${header}\n[PASS] "${name}"\nds test: 1/1 case passed\n`;
+    /** One case's run: the header naming the files, the case's line under its module's file, the summary. */
+    const only = (header, file, name) => `${header}\n[PASS] ${file} "${name}"\nds test: 1/1 case passed\n`;
+    /** The project's three cases, each under its module's file, in test_id order. */
+    const ALL_THREE = '[PASS] DIR/alpha.ds "alpha answers"\n[PASS] DIR/beta.ds "beta answers"\n'
+        + '[PASS] DIR/main.ds "main answers"\nds test: 3/3 cases passed\n';
 
     test("a library's .dstest runs that module's cases alone, under the program in its directory that imports it "
          + "([LTSL.2.4], [LTSL.2.2])", { skip: NO_DSC }, async () => {
         const r = await dsTest(PROJECT, [], ["alpha.dstest"]);
         assert.equal(r.status, 0, r.err);
-        assert.equal(r.out, only("DIR/alpha.dstest, under DIR/main.ds", "alpha answers"));
+        assert.equal(r.out, only("DIR/alpha.dstest, under DIR/main.ds", "DIR/alpha.ds", "alpha answers"));
         const lib = await dsTest(PROJECT, [], ["beta.ds"]);
         assert.equal(lib.status, 0, lib.err);
-        assert.equal(lib.out, only("DIR/beta.ds, under DIR/main.ds", "beta answers"), "a library .ds is its module too");
+        assert.equal(lib.out, only("DIR/beta.ds, under DIR/main.ds", "DIR/beta.ds", "beta answers"),
+                     "a library .ds is its module too");
     });
 
-    test("a program runs every module's cases in test_id order, and its own .dstest only its own",
-         { skip: NO_DSC }, async () => {
+    // A whole program's run names each case's module, so it reads per file.
+    test("a program runs every module's cases in test_id order, each naming its module's file, and its own "
+         + ".dstest only its own", { skip: NO_DSC }, async () => {
         const all = await dsTest(PROJECT, [], ["main.ds"]);
         assert.equal(all.status, 0, all.err);
-        assert.equal(all.out, '[PASS] "alpha answers"\n[PASS] "beta answers"\n[PASS] "main answers"\n'
-                              + "ds test: 3/3 cases passed\n");
+        assert.equal(all.out, ALL_THREE);
         const own = await dsTest(PROJECT, [], ["main.dstest"]);
         assert.equal(own.status, 0, own.err);
-        assert.equal(own.out, only("DIR/main.dstest, under DIR/main.ds", "main answers"));
+        assert.equal(own.out, only("DIR/main.dstest, under DIR/main.ds", "DIR/main.ds", "main answers"));
     });
 
     test("files that name one program compile it once and run each case once", { skip: NO_DSC }, async () => {
         const r = await dsTest(PROJECT, [], ["alpha.dstest", "main.ds"]);
         assert.equal(r.status, 0, r.err);
-        assert.equal(r.out, 'DIR/alpha.dstest, DIR/main.ds\n[PASS] "alpha answers"\n[PASS] "beta answers"\n'
-                            + '[PASS] "main answers"\nds test: 3/3 cases passed\n');
+        assert.equal(r.out, `DIR/alpha.dstest, DIR/main.ds\n${ALL_THREE}`);
     });
 
     test("a .dstest with no module of its name beside it is refused, and runs nothing", { skip: NO_DSC },
@@ -1708,7 +1793,7 @@ test "an imported schema":
         assert.match(both.err, /DIR\/alpha\.ds: a library runs under the program that imports it \(\[LTSL\.2\.2\]\), and 2 programs import it: main\.ds, other\.ds; name one with --program/);
         const picked = await dsTest(files, ["--program", "DIR/other.ds"], ["alpha.dstest"]);
         assert.equal(picked.status, 0, picked.err);
-        assert.equal(picked.out, only("DIR/alpha.dstest, under DIR/other.ds", "alpha answers"));
+        assert.equal(picked.out, only("DIR/alpha.dstest, under DIR/other.ds", "DIR/alpha.ds", "alpha answers"));
     });
 
     test("a library no program imports is refused, and so is a --program that does not import it",
@@ -1721,5 +1806,78 @@ test "an imported schema":
                                    ["alpha.dstest"]);
         assert.equal(wrong.status, 1);
         assert.match(wrong.err, /DIR\/alpha\.ds: DIR\/other\.ds does not import it/);
+    });
+
+    /**
+     * PROJECT in a scratch directory, with main.ds compiled to main.dsc there
+     * beside it; then `ds test` run with `args`, every compiler this lane could
+     * reach named where none is, so a compile it attempted would throw.
+     * @param {string[]} args  `DIR` is the scratch directory
+     * @param {(dir: string) => void} [edit]  changes made after the compile
+     */
+    async function fromPrebuilt(args, edit = () => {}) {
+        const base = process.env.DS_MERCURY_SCRATCH || tmpdir();
+        mkdirSync(base, { recursive: true });
+        const dir = mkdtempSync(join(base, "ds-test-prebuilt-"));
+        const saved = { DS_MERCURY_DSC: process.env.DS_MERCURY_DSC, DS_JS_DSC: process.env.DS_JS_DSC };
+        try {
+            for (const [name, text] of Object.entries(PROJECT)) writeFileSync(join(dir, name), text);
+            writeFileSync(join(dir, "main.dsc"), await ds.compileFile(join(dir, "main.ds"), { searchPath: [dir] }));
+            edit(dir);
+            process.env.DS_MERCURY_DSC = join(dir, "no-such-dsc");
+            process.env.DS_JS_DSC = join(dir, "no-such-ds_dsc.mjs");
+            let out = "", err = "";
+            const status = await main(["test", ...args.map((a) => a.replaceAll("DIR", dir))],
+                                      { stdout: (s) => { out += s; }, stderr: (s) => { err += s; } });
+            return { status, out: out.replaceAll(dir, "DIR"), err: err.replaceAll(dir, "DIR") };
+        } finally {
+            for (const [k, v] of Object.entries(saved)) {
+                if (v === undefined) delete process.env[k];
+                else process.env[k] = v;
+            }
+            rmSync(dir, { recursive: true, force: true });
+        }
+    }
+
+    test("--program PROG.dsc runs each named module's cases from the artefact, and compiles nothing",
+         { skip: NO_DSC }, async () => {
+        const one = await fromPrebuilt(["--program", "DIR/main.dsc", "DIR/alpha.dstest"]);
+        assert.equal(one.status, 0, one.err);
+        assert.equal(one.out, only("DIR/alpha.dstest, under DIR/main.dsc", "DIR/alpha.ds", "alpha answers"));
+        const lib = await fromPrebuilt(["--program", "DIR/main.dsc", "DIR/beta.ds"]);
+        assert.equal(lib.status, 0, lib.err);
+        assert.equal(lib.out, only("DIR/beta.ds, under DIR/main.dsc", "DIR/beta.ds", "beta answers"));
+        // The program's own module is one module among them: its cases alone.
+        const own = await fromPrebuilt(["--program", "DIR/main.dsc", "DIR/main.dstest"]);
+        assert.equal(own.status, 0, own.err);
+        assert.equal(own.out, only("DIR/main.dstest, under DIR/main.dsc", "DIR/main.ds", "main answers"));
+        const both = await fromPrebuilt(["--program", "DIR/main.dsc", "DIR/alpha.dstest", "DIR/beta.dstest"]);
+        assert.equal(both.status, 0, both.err);
+        assert.equal(both.out, "DIR/alpha.dstest, DIR/beta.dstest, under DIR/main.dsc\n"
+                               + '[PASS] DIR/alpha.ds "alpha answers"\n[PASS] DIR/beta.ds "beta answers"\n'
+                               + "ds test: 2/2 cases passed\n");
+        // The whole artefact, named as a file: every case, each under its module's file.
+        const all = await fromPrebuilt(["DIR/main.dsc"]);
+        assert.equal(all.status, 0, all.err);
+        assert.equal(all.out, ALL_THREE);
+    });
+
+    test("--program PROG.dsc refuses a module whose text is not the one it carries, and the files after it run",
+         { skip: NO_DSC }, async () => {
+        const r = await fromPrebuilt(["--program", "DIR/main.dsc", "DIR/alpha.dstest", "DIR/beta.dstest"],
+                                     (dir) => writeFileSync(join(dir, "alpha.ds"), `${PROJECT["alpha.ds"]}\n`));
+        assert.equal(r.status, 1);
+        assert.equal(r.err, "ds test: DIR/alpha.dstest: DIR/main.dsc carries no alpha.ds with the text it has here; "
+                            + "it was compiled from another version of it, or without its sources\n");
+        assert.equal(r.out, only("DIR/beta.dstest, under DIR/main.dsc", "DIR/beta.ds", "beta answers"));
+    });
+
+    test("--program given a file that is neither a .ds nor a .dsc is a usage error", { skip: NO_DSC }, async () => {
+        const garbage = new Uint8Array([0xff, 0, 0xff]);
+        const r = await fromPrebuilt(["--program", "DIR/alpha.dstest", "DIR/beta.dstest"],
+                                     (dir) => writeFileSync(join(dir, "alpha.dstest"), garbage));
+        assert.equal(r.status, 2);
+        assert.match(r.err, /^ds: test: --program DIR\/alpha\.dstest is neither a \.ds nor a \.dsc /);
+        assert.equal(r.out, "");
     });
 });

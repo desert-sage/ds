@@ -11,5 +11,105 @@
   "refs": [
     "RARC.5.2.4",
     "RARC.5.6.3"
-  ]
+  ],
+  "checks": {
+    "idris": [
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__assert_after_deadline_joins",
+        "tag": "derives",
+        "role": "witness",
+        "verdict": "proven",
+        "note": "'An input does not: an assert made after a fact's deadline joins against that fact': a fact asserted at 0 under a TTL of 1, a tick to 5, an assert of a second kind. With no pump yet both facts are in working memory and the rule that joins the two kinds holds one match. Executed, on one rule and one schedule."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__life",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "THE LIFECYCLES OF THE EXPIRY SHAPE: every kind explicit, as a `ttl` schema is ([LFAC.1.3.5]). A fixture."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__matches",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "How many matches a chain holds, fired or not: what the witnesses read to see a join made and a match ended. A fixture's reader."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__matches_after",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "The matches each rule holds after a schedule from the loaded network. A fixture's reader."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__pair_rule",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "One rule that joins a fact of kind 0 with a fact of kind 1, any pair, with no action. A fixture."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__pump_retracts_before_firing",
+        "tag": "derives",
+        "role": "witness",
+        "verdict": "proven",
+        "note": "'A pump retracts the expired `ttl` facts at its entry, before anything fires ... until the next pump retracts it': the pump after that assert fires nothing, the expired fact is gone, the second fact alone is live and no match stands. Executed, on one rule and one schedule."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__ttl",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "proven",
+        "note": "Kind 0 carries a TTL of 1; kind 1 carries none. A fixture."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTimed.idr",
+        "name": "rarc_7_15__unexpired_match_fires",
+        "tag": "derives",
+        "role": "witness",
+        "verdict": "proven",
+        "note": "The control for the two witnesses beside it: with no clock move, the two asserts and the pump fire the rule once. The silence after the tick is the sweep's doing and not the rule's. Executed."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTtl.idr",
+        "name": "rarc_5_6_3__prepare_net",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "partial",
+        "note": "'An input does not': on the network a tick moves the clock and a data event is applied through alpha dispatch, and neither retracts an expired fact, so the event's fact reaches every memory the expired fact is still in. LESS than the clause: that an assert after a deadline then joins against the fact is the network's propagation, stated for every program by no theorem here and executed by Rete/NetworkTimed.idr's `rarc_7_15__assert_after_deadline_joins`."
+      },
+      {
+        "path": "formal/idris/Rete/NetworkTtl.idr",
+        "name": "rarc_5_6_6__pump_ttl_net",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "partial",
+        "note": "'A pump retracts the expired `ttl` facts at its entry, before anything fires': the sweep, one fact at a time through alpha dispatch in [LDTL.6.1]'s order, then the cascade through truth maintenance, then the firing loop. LESS than the clause: the model has no stream, so 'each retraction is its own event with its own `seq`' is not modelled; the retractions are one at a time and in order, and that is all."
+      },
+      {
+        "path": "formal/idris/Rete/TtlSweep.idr",
+        "name": "rarc_5_6_3__prepare",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "partial",
+        "note": "'An input does not': a tick moves the clock and a data event is applied, and neither retracts an expired fact. LESS than the clause: that an assert after a deadline joins against the fact is the engine's re-propagation over a working memory that still holds it, stated for every program by no theorem here and executed on the network by Rete/NetworkTimed.idr's `rarc_7_15__assert_after_deadline_joins`."
+      },
+      {
+        "path": "formal/idris/Rete/TtlSweep.idr",
+        "name": "rarc_5_6_6__pump_ttl",
+        "tag": "spec",
+        "role": "definition",
+        "verdict": "partial",
+        "note": "'A pump retracts the expired `ttl` facts at its entry, before anything fires': the sweep, its propagation and the cascade through truth maintenance, then the firing loop. LESS than the clause: this engine retracts the expired facts in one batch and has no stream, so 'each retraction is its own event with its own `seq`' is not modelled; Rete/NetworkTtl.idr retracts them one at a time."
+      }
+    ]
+  }
 }

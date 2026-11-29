@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.9.8.11_lowercase_int_is_an_unknown_function",
+    "category": "compiler",
+    "scenario": "[LGRA.9.8.11]: \"every callable name in an expression is a built-in of this section. The compiler must reject a call to any other name with `DS_VALIDATE_UNKNOWN_FUNCTION`\". `int` is no built-in, and [LCST.4.6.1]'s removed coercion forms are `Json(x)`, `Float(x)`, `Int(x)` and `<unit>(x)`, which do not include it, so `int(t.v)` is a call to an unknown name. A compiler that reads `int` as a removed coercion form answers DS_VALIDATE_COERCION_FORM_REMOVED instead. PATH PINNED: `dsc.typecheck.lgra_9_8_11_builtin_call`, reached because `lcst_4_6_1_coercion_head` does not match `int`.",
+    "rules_ds": "schema T scope logical:\n    v: Float key\n\nrule r:\n    T t where int(t.v) > 0\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_UNKNOWN_FUNCTION",
+        "expected_line": 5
+    }
+}

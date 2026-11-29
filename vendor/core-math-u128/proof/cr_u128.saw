@@ -1,0 +1,155 @@
+// SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+// SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+//
+// cr_u128.saw -- every cr_u128 operation but multiplication, proved equal to
+// Cryptol's [128] arithmetic for EVERY operand (every shift amount the C
+// defines). Multiplication is cr_u128_mul.saw, apart because its solver cost
+// is of a different order.
+//
+// THE REFERENCE is Cryptol's own: a cr_u128 is the 128-bit word hi # lo, and
+// + - & | ^ ~ unary-, << >>, the comparisons and the conversions are
+// Cryptol's on [128], which are arithmetic mod 2^128 on unsigned integers --
+// exactly what cr_u128.hpp's header says each operation must be. No reading
+// of any clause is involved; see formal/FORMAL_METHODS_ARCHITECTURE.md §12.3.
+//
+// THE HARNESS is cr_u128_saw.cpp: one extern "C" function per operation,
+// calling the real header's operator on operands passed as 64-bit halves.
+//
+// TEETH. dev/probes/cr_u128_saw_run.py builds one negative fixture per entry
+// of cr_u128_ops_run.py's BREAKS, a copy of the header with that entry
+// applied, and requires a proof to fail on each: a dropped carry or borrow, a
+// shift's complementary amount off by
+// one, a comparison tie broken the wrong way, a missing sign extension, a
+// truth test reading half the value.
+//
+// BOUNDS. None on operands. Shift amounts are held to [0, 128), the only
+// amounts C defines; the class's behaviour outside that range is undefined,
+// as C's is, and is not claimed.
+
+m <- llvm_load_module "cr_u128_saw.bc";
+
+let bin_spec f = do {
+    alo <- llvm_fresh_var "alo" (llvm_int 64);
+    ahi <- llvm_fresh_var "ahi" (llvm_int 64);
+    blo <- llvm_fresh_var "blo" (llvm_int 64);
+    bhi <- llvm_fresh_var "bhi" (llvm_int 64);
+    rlo <- llvm_alloc (llvm_int 64);
+    rhi <- llvm_alloc (llvm_int 64);
+    llvm_execute_func [llvm_term alo, llvm_term ahi, llvm_term blo, llvm_term bhi, rlo, rhi];
+    let r = {{ f (ahi # alo) (bhi # blo) : [128] }};
+    llvm_points_to rlo (llvm_term {{ drop`{64} r }});
+    llvm_points_to rhi (llvm_term {{ take`{64} r }});
+};
+
+let cmp_spec f = do {
+    alo <- llvm_fresh_var "alo" (llvm_int 64);
+    ahi <- llvm_fresh_var "ahi" (llvm_int 64);
+    blo <- llvm_fresh_var "blo" (llvm_int 64);
+    bhi <- llvm_fresh_var "bhi" (llvm_int 64);
+    llvm_execute_func [llvm_term alo, llvm_term ahi, llvm_term blo, llvm_term bhi];
+    llvm_return (llvm_term {{ (if f (ahi # alo) (bhi # blo) then 1 else 0) : [32] }});
+};
+
+let un_spec f = do {
+    alo <- llvm_fresh_var "alo" (llvm_int 64);
+    ahi <- llvm_fresh_var "ahi" (llvm_int 64);
+    rlo <- llvm_alloc (llvm_int 64);
+    rhi <- llvm_alloc (llvm_int 64);
+    llvm_execute_func [llvm_term alo, llvm_term ahi, rlo, rhi];
+    let r = {{ f (ahi # alo) : [128] }};
+    llvm_points_to rlo (llvm_term {{ drop`{64} r }});
+    llvm_points_to rhi (llvm_term {{ take`{64} r }});
+};
+
+// w: the width of the shift amount's type
+let shift_spec w f = do {
+    alo <- llvm_fresh_var "alo" (llvm_int 64);
+    ahi <- llvm_fresh_var "ahi" (llvm_int 64);
+    n <- llvm_fresh_var "n" (llvm_int w);
+    llvm_precond {{ n < 128 }};
+    rlo <- llvm_alloc (llvm_int 64);
+    rhi <- llvm_alloc (llvm_int 64);
+    llvm_execute_func [llvm_term alo, llvm_term ahi, llvm_term n, rlo, rhi];
+    let r = {{ f (ahi # alo) n : [128] }};
+    llvm_points_to rlo (llvm_term {{ drop`{64} r }});
+    llvm_points_to rhi (llvm_term {{ take`{64} r }});
+};
+
+// w: the width of the source integer type
+let from_spec w f = do {
+    v <- llvm_fresh_var "v" (llvm_int w);
+    rlo <- llvm_alloc (llvm_int 64);
+    rhi <- llvm_alloc (llvm_int 64);
+    llvm_execute_func [llvm_term v, rlo, rhi];
+    let r = {{ f v : [128] }};
+    llvm_points_to rlo (llvm_term {{ drop`{64} r }});
+    llvm_points_to rhi (llvm_term {{ take`{64} r }});
+};
+
+let proved name = print (str_concat name ": PROVED for every operand");
+
+llvm_verify m "cr_add" [] false (bin_spec {{ \(x : [128]) (y : [128]) -> x + y }}) z3;
+proved "+";
+llvm_verify m "cr_sub" [] false (bin_spec {{ \(x : [128]) (y : [128]) -> x - y }}) z3;
+proved "-";
+llvm_verify m "cr_and" [] false (bin_spec {{ \(x : [128]) (y : [128]) -> x && y }}) z3;
+proved "&";
+llvm_verify m "cr_or" [] false (bin_spec {{ \(x : [128]) (y : [128]) -> x || y }}) z3;
+proved "|";
+llvm_verify m "cr_xor" [] false (bin_spec {{ \(x : [128]) (y : [128]) -> x ^ y }}) z3;
+proved "^";
+
+llvm_verify m "cr_lt" [] false (cmp_spec {{ \(x : [128]) (y : [128]) -> x < y }}) z3;
+proved "<";
+llvm_verify m "cr_gt" [] false (cmp_spec {{ \(x : [128]) (y : [128]) -> x > y }}) z3;
+proved ">";
+llvm_verify m "cr_le" [] false (cmp_spec {{ \(x : [128]) (y : [128]) -> x <= y }}) z3;
+proved "<=";
+llvm_verify m "cr_ge" [] false (cmp_spec {{ \(x : [128]) (y : [128]) -> x >= y }}) z3;
+proved ">=";
+llvm_verify m "cr_eq" [] false (cmp_spec {{ \(x : [128]) (y : [128]) -> x == y }}) z3;
+proved "==";
+llvm_verify m "cr_ne" [] false (cmp_spec {{ \(x : [128]) (y : [128]) -> x != y }}) z3;
+proved "!=";
+
+llvm_verify m "cr_neg" [] false (un_spec {{ \(x : [128]) -> 0 - x }}) z3;
+proved "unary -";
+llvm_verify m "cr_not" [] false (un_spec {{ \(x : [128]) -> ~ x }}) z3;
+proved "~";
+
+llvm_verify m "cr_bool" [] false (do {
+    alo <- llvm_fresh_var "alo" (llvm_int 64);
+    ahi <- llvm_fresh_var "ahi" (llvm_int 64);
+    llvm_execute_func [llvm_term alo, llvm_term ahi];
+    llvm_return (llvm_term {{ (if (ahi # alo) != 0 then 1 else 0) : [32] }});
+}) z3;
+proved "bool";
+llvm_verify m "cr_to_u64" [] false (do {
+    alo <- llvm_fresh_var "alo" (llvm_int 64);
+    ahi <- llvm_fresh_var "ahi" (llvm_int 64);
+    llvm_execute_func [llvm_term alo, llvm_term ahi];
+    llvm_return (llvm_term {{ drop`{64} (ahi # alo) }});
+}) z3;
+proved "to uint64_t";
+
+llvm_verify m "cr_shl_int" [] false (shift_spec 32 {{ \(x : [128]) (k : [32]) -> x << k }}) z3;
+proved "<< int";
+llvm_verify m "cr_shr_int" [] false (shift_spec 32 {{ \(x : [128]) (k : [32]) -> x >> k }}) z3;
+proved ">> int";
+llvm_verify m "cr_shl_ull" [] false (shift_spec 64 {{ \(x : [128]) (k : [64]) -> x << k }}) z3;
+proved "<< unsigned long long";
+llvm_verify m "cr_shr_ull" [] false (shift_spec 64 {{ \(x : [128]) (k : [64]) -> x >> k }}) z3;
+proved ">> unsigned long long";
+
+llvm_verify m "cr_from_int" [] false (from_spec 32 {{ \(v : [32]) -> sext v : [128] }}) z3;
+proved "from int";
+llvm_verify m "cr_from_long" [] false (from_spec 64 {{ \(v : [64]) -> sext v : [128] }}) z3;
+proved "from long";
+llvm_verify m "cr_from_llong" [] false (from_spec 64 {{ \(v : [64]) -> sext v : [128] }}) z3;
+proved "from long long";
+llvm_verify m "cr_from_unsigned" [] false (from_spec 32 {{ \(v : [32]) -> zext v : [128] }}) z3;
+proved "from unsigned";
+llvm_verify m "cr_from_ulong" [] false (from_spec 64 {{ \(v : [64]) -> zext v : [128] }}) z3;
+proved "from unsigned long";
+llvm_verify m "cr_from_ullong" [] false (from_spec 64 {{ \(v : [64]) -> zext v : [128] }}) z3;
+proved "from unsigned long long";

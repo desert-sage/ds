@@ -10,9 +10,8 @@
 // documentation is (`initializationOptions.docs`: the site a release's docs
 // tarball unpacks to, or its URL), and its id alone when it does not: the
 // release publishes the documentation as that tarball, at no address of its
-// own.
-
-import { pathToFileURL } from "node:url";
+// own. Nothing here imports from Node: a path becomes a URL through the
+// host's own naming (session.js `LspHost`).
 
 import { wordAt } from "./analysis.js";
 import { imported } from "./complete.js";
@@ -59,13 +58,14 @@ export function builtinAt(mod, text, col) {
 
 /**
  * Where the client says the rendered documentation is, as a base URL: a URL
- * as given, a path as a `file:` URL; null for none.
+ * as given, a path as the host names it (a `file:` URL); null for none.
  * @param {unknown} given
+ * @param {(path: string) => string} pathUri  the host's URL for a path
  * @returns {string | null}
  */
-export function docsBase(given) {
+export function docsBase(given, pathUri) {
     if (typeof given !== "string" || given === "") return null;
-    const base = /^[a-z][a-z0-9+.-]*:/i.test(given) ? given : pathToFileURL(given).href;
+    const base = /^[a-z][a-z0-9+.-]*:/i.test(given) ? given : pathUri(given);
     return base.endsWith("/") ? base : base + "/";
 }
 

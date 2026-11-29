@@ -7,26 +7,25 @@
 |||
 ||| NORMATIVE COMPANION, on the same mechanisms as Rete/FireLoopTms.idr.
 |||
-||| ⚠ WHERE THE SWEEP RUNS, AND WHERE THE CLAUSE PUTS IT.
-||| RARC.5.6.3 (with RARC.7.15 and RARC.5.2.4): a PUMP, at its entry and before
-||| anything fires, retracts the expired `ttl` facts; an assert, a retract
-||| or a clock move retracts nothing, and an expired fact stays in working
-||| memory until the next pump. This module sweeps as each INPUT is consumed
-||| (`rarc_5_6_3__prepare`: a tick advances the clock and sweeps; a data
-||| event is swept for, then applied) and its pump (`iret_11_4__run_ttl`)
-||| sweeps nothing; every engine built on it (Rete/NetworkTtl.idr,
-||| Rete/NetworkClocked.idr and their frames) inherits the placement. On a
-||| tick followed by a pump the two agree:
-||| advance, sweep, run is the clause's advance, then the pump's sweep and
-||| run. On a data event they differ inside the boundary: the clause applies
-||| the event to a working memory still holding the expired fact, which it
-||| joins until the pump's sweep ends the match (RARC.7.15); here the sweep
-||| runs first and no such match exists. No theorem relates the two orders.
-||| The ties that place the sweep are `partial` for it; the sweep's own
-||| mechanics -- what expires, the retraction, the cascade, the invariant it
-||| re-establishes -- are the clause's and stay `proven`. The Idris model
-||| compares the runtimes with this model at pump boundaries alone and by
-||| content, where the two coincide.
+||| WHERE THE SWEEP RUNS. RARC.5.6.3 (with RARC.7.15 and RARC.5.2.4): a PUMP,
+||| at its entry and before anything fires, retracts the expired `ttl`
+||| facts; an assert, a retract or a clock move retracts nothing, and an
+||| expired fact stays in working memory until the next pump. So here an
+||| INPUT (`rarc_5_6_3__prepare`) is the clock's move or the data event and
+||| nothing else, and a PUMP (`rarc_5_6_6__pump_ttl`) is the sweep and then
+||| the run. Between a clock move and the next pump a live fact's deadline
+||| may have passed, and a data event applied there joins against it until
+||| that pump's sweep ends the match (RARC.7.15). Every engine built on this
+||| one (Rete/NetworkTtl.idr and what stands on it) places the sweep the
+||| same way.
+|||
+||| TWO INVARIANTS, for that reason. Between pumps the deadline table keeps
+||| its three clock-free parts (`Iret_4_3__deadlines_wf`, in
+||| `Iret_19_3__inv_wf`): an input keeps them and can keep no more. That
+||| every live deadline is after the clock (`Iret_4_3__deadlines_ok`'s fourth
+||| part, in `Iret_19_3__inv`) is what a pump's sweep establishes and its
+||| firings keep (`rarc_5_6_6__pump_ttl_inv`): it holds at the end of every
+||| pump, and until the clock next moves.
 |||
 ||| WHAT IS MODELLED. Beside the engine sits the deadline table
 ||| (`Iret_4_3__deadlines`: fact id to `deadline_ns`) and the clock. A
@@ -38,27 +37,37 @@
 ||| id. A tick carries the monotonic sample the clock source gave when the
 ||| input was consumed (RARC.5.6.3, [LTIM.2.8.4]) and the clock takes it;
 ||| a sample is never below the clock ([LTIM.2.8.2]), which the advance
-||| guards structurally; the sweep then retracts every live fact whose deadline
-||| is at or before the clock, propagates, and cascades [IRET.19.3]; the
-||| input is applied RARC.5.6.4 and the pump fires RARC.5.6.6. The
+||| guards structurally. A data event is applied RARC.5.6.4. A pump's sweep
+||| retracts every live fact whose deadline is at or before the clock,
+||| propagates, and cascades [IRET.19.3]; then the pump fires RARC.5.6.6. The
 ||| firing loop is Rete/FireLoopTms.idr's with the table threaded through
 ||| (`iret_11_4__step_ttl`, `iret_11_4__run_ttl`), and it agrees with it on
 ||| the engine (`iret_11_4__step_ttl_engine`, `rarc_5_6_6__pump_ttl_engine`),
 ||| so everything proved of the engine holds here.
 |||
-||| WHAT IS PROVED. The deadline table is well-formed throughout
-||| (`Iret_4_3__deadlines_ok`): one row per id, every live TTL fact has
-||| its row, no other live fact has one, and every live fact's deadline
-||| is in the future -- which the sweep re-establishes after a clock
-||| advance. [IRET.22.6]'s three properties: a TTL fact is not retracted
-||| before its deadline (`iret_22_6__not_before_deadline`: the sweep skips
-||| it and the cascade never removes an explicit fact); it is retracted at
-||| or after its deadline on the next tick (`iret_22_6__at_or_after_deadline`);
+||| WHAT IS PROVED. The deadline table is well-formed throughout: one row
+||| per id, every live TTL fact has its row, no other live fact has one
+||| (`rarc_5_6_3__prepare_inv`, `rarc_5_6_4__apply_ttl_inv`); and at the end
+||| of every pump every live fact's deadline is in the future, which the
+||| pump's sweep re-establishes whatever the clock was moved to
+||| (`rarc_5_6_3__sweep_inv`, `lfst_9_2_1__boundary_ttl_inv`). [IRET.22.6]'s
+||| three properties: a TTL fact is not retracted before its deadline
+||| (`iret_22_6__not_before_deadline`: the sweep skips it and the cascade
+||| never removes an explicit fact); it is retracted at or after its
+||| deadline by the next pump's sweep (`iret_22_6__at_or_after_deadline`);
 ||| and the retraction propagates and cascades (`iret_22_6__cascade`, by
 ||| construction). The clock never runs backwards
 ||| (`rarc_5_6_3__clock_monotone`). Every input sequence with ticks has a
 ||| canonical replay for a certified positive program
 ||| (`lfst_9_2_1__canonical_ttl_exists`, `lfst_9_2_1__canonical_ttl_from_input`).
+|||
+||| NOT PROVED, AND NOT TRUE. That sweeping before a data event is applied,
+||| instead of at the pump's entry, would leave the same state at the pump
+||| boundary. A mint takes the smallest id no live fact holds (this model's
+||| [LFAC.2.5.3]), so an assert made after a deadline and before the pump is
+||| given an id the expired fact does not hold, where a sweep before the
+||| event would have freed that id: the two orders agree by content and not
+||| by id.
 |||
 ||| SCOPE. Positive programs and [LCYC.3.1.1]'s certificate, as before. TTL
 ||| schemas are explicit-lifecycle (`Lfac_1_3_5__ttl_explicit`). The
@@ -261,29 +270,39 @@ rarc_5_6_4__apply_ttl p ttl (Assert k key pay) (MkClocked (MkTms (MkState wm tab
 rarc_5_6_4__apply_ttl p ttl (Retract i) (MkClocked s dl c) = MkClocked (rarc_5_6_4__apply p (Retract i) s) dl c
 
 --@spec [RARC.5.6.3]
-||| The loop's steps before firing, as this model orders them: advance the
-||| clock if the input is a tick, sweep, apply the data event if any. The
-||| clause sweeps at the pump's entry and not as the input is consumed
-||| (the header's ⚠): on a tick the two agree once the pump
-||| runs, on a data event the clause applies before it sweeps and this
-||| model sweeps before it applies.
+--@spec [RARC.7.15]
+||| AN INPUT, CONSUMED: a tick moves the clock to its sample; a data event
+||| is applied. Neither retracts an expired fact: an assert, a retract or a
+||| clock move retracts nothing, and a fact whose deadline has passed stays
+||| in working memory until the next pump (`rarc_5_6_6__pump_ttl`), an
+||| event applied meanwhile joining against it (RARC.7.15).
 public export
 rarc_5_6_3__prepare : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Rarc_5_6_2__input -> Iret_19_3__clocked -> Iret_19_3__clocked
-rarc_5_6_3__prepare p ttl (Tick t) cs = rarc_5_6_3__sweep p (rarc_5_6_3__advance t cs)
-rarc_5_6_3__prepare p ttl (Data ev) cs = rarc_5_6_4__apply_ttl p ttl ev (rarc_5_6_3__sweep p cs)
+rarc_5_6_3__prepare p ttl (Tick t) cs = rarc_5_6_3__advance t cs
+rarc_5_6_3__prepare p ttl (Data ev) cs = rarc_5_6_4__apply_ttl p ttl ev cs
+
+--@spec [RARC.5.6.6]
+--@spec [RARC.5.6.3]
+--@spec [RARC.7.15]
+||| ONE PUMP, AS THE CLAUSES ORDER IT: at its entry and before anything
+||| fires, the sweep of the expired `ttl` facts (RARC.5.6.3, RARC.7.15);
+||| then the firing loop, to quiescence or to the fuel's end (RARC.5.6.6).
+public export
+rarc_5_6_6__pump_ttl : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Nat -> Iret_19_3__clocked -> (Iret_19_3__clocked, Iret_11_4__halt, Nat)
+rarc_5_6_6__pump_ttl p ttl fuel cs = iret_11_4__run_ttl p ttl fuel (rarc_5_6_3__sweep p cs)
 
 --@spec [LFST.9.2.1]
 ||| The canonical cadence with ticks: one input, then a pump.
 public export
 lfst_9_2_1__boundary_ttl : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Nat -> Rarc_5_6_2__input -> Iret_19_3__clocked -> Iret_19_3__clocked
-lfst_9_2_1__boundary_ttl p ttl fuel inp cs = fst (iret_11_4__run_ttl p ttl fuel (rarc_5_6_3__prepare p ttl inp cs))
+lfst_9_2_1__boundary_ttl p ttl fuel inp cs = fst (rarc_5_6_6__pump_ttl p ttl fuel (rarc_5_6_3__prepare p ttl inp cs))
 
 --@spec [LFST.9.2.1]
 ||| A canonical replay with ticks: each input pumped to quiescence.
 public export
 data Lfst_9_2_1__canonical_ttl : Lcyc_3_2_1__program -> Iret_4_2__ttl -> Iret_19_3__clocked -> List Rarc_5_6_2__input -> Iret_19_3__clocked -> Type where
   CanonTtlNil  : Lfst_9_2_1__canonical_ttl p ttl cs [] cs
-  CanonTtlStep : (fuel : Nat) -> fst (snd (iret_11_4__run_ttl p ttl fuel (rarc_5_6_3__prepare p ttl inp cs))) = Quiescent ->
+  CanonTtlStep : (fuel : Nat) -> fst (snd (rarc_5_6_6__pump_ttl p ttl fuel (rarc_5_6_3__prepare p ttl inp cs))) = Quiescent ->
                  Lfst_9_2_1__canonical_ttl p ttl (lfst_9_2_1__boundary_ttl p ttl fuel inp cs) inps cs' ->
                  Lfst_9_2_1__canonical_ttl p ttl cs (inp :: inps) cs'
 
@@ -382,6 +401,28 @@ record Iret_4_3__deadlines_ok (ttl : Iret_4_2__ttl) (wm : Rarc_5_6_4__wm) (dl : 
   dlPlain   : (f : Lfac_1_7_1__fact) -> Elem f wm -> ttl (fkind f) = 0 -> (t : Nat) -> Not (Elem (fid f, t) dl)
   dlFuture  : (f : Lfac_1_7_1__fact) -> (t : Nat) -> Elem f wm -> Elem (fid f, t) dl -> LT clock t
 
+--@derives [IRET.4.3]
+||| The part of the deadline table's invariant that reads no clock: one row
+||| per id; every live TTL fact has its row; no other live fact has one. It
+||| is what holds BETWEEN PUMPS. That every live deadline is after the clock,
+||| `Iret_4_3__deadlines_ok`'s fourth field, holds from a pump's sweep until
+||| the clock next moves and no longer: a clock move retracts nothing
+||| (RARC.5.6.3), so a fact whose deadline has passed stays live until the
+||| next pump.
+public export
+record Iret_4_3__deadlines_wf (ttl : Iret_4_2__ttl) (wm : Rarc_5_6_4__wm) (dl : Iret_4_3__deadlines) where
+  constructor MkDeadlinesWf
+  wfUnique  : (i, t, t' : Nat) -> Elem (i, t) dl -> Elem (i, t') dl -> t = t'
+  wfStamped : (f : Lfac_1_7_1__fact) -> Elem f wm -> Not (ttl (fkind f) = 0) -> (t : Nat ** Elem (fid f, t) dl)
+  wfPlain   : (f : Lfac_1_7_1__fact) -> Elem f wm -> ttl (fkind f) = 0 -> (t : Nat) -> Not (Elem (fid f, t) dl)
+
+--@derives [IRET.4.3]
+||| The whole invariant with the clock forgotten.
+export
+iret_4_3__ok_wf : (ttl : Iret_4_2__ttl) -> (wm : Rarc_5_6_4__wm) -> (dl : Iret_4_3__deadlines) -> (c : Nat) ->
+                  Iret_4_3__deadlines_ok ttl wm dl c -> Iret_4_3__deadlines_wf ttl wm dl
+iret_4_3__ok_wf ttl wm dl c dok = MkDeadlinesWf (dlUnique dok) (dlStamped dok) (dlPlain dok)
+
 --@derives [IRET.19.3]
 ||| The clocked state's invariant: the engine's run invariant and target
 ||| kinds, and the deadline table's.
@@ -389,6 +430,23 @@ public export
 Iret_19_3__inv : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List (Nat, Nat) -> Iret_19_3__clocked -> Type
 Iret_19_3__inv p ttl dom cs =
   (Iret_12__run_inv_s p dom (engine cs), Iret_12_4__run_kind_s p (engine cs), Iret_4_3__deadlines_ok ttl (core (engine cs)).wm (deadlines cs) (clock cs))
+
+--@derives [IRET.19.3]
+||| The clocked state's invariant BETWEEN PUMPS: the engine's, and the
+||| deadline table's clock-free part. It is what an input can keep, a clock
+||| move retracting nothing (RARC.5.6.3); the sweep at a pump's entry makes
+||| it `Iret_19_3__inv` again (`rarc_5_6_3__sweep_wf`).
+public export
+Iret_19_3__inv_wf : Lcyc_3_2_1__program -> Iret_4_2__ttl -> List (Nat, Nat) -> Iret_19_3__clocked -> Type
+Iret_19_3__inv_wf p ttl dom cs =
+  (Iret_12__run_inv_s p dom (engine cs), Iret_12_4__run_kind_s p (engine cs), Iret_4_3__deadlines_wf ttl (core (engine cs)).wm (deadlines cs))
+
+--@derives [IRET.19.3]
+||| The invariant a pump leaves is the between-pumps one, the clock forgotten.
+export
+iret_19_3__inv_forgets : (p : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) -> (cs : Iret_19_3__clocked) ->
+                         Iret_19_3__inv p ttl dom cs -> Iret_19_3__inv_wf p ttl dom cs
+iret_19_3__inv_forgets p ttl dom cs (rinv, rk, dok) = (rinv, rk, iret_4_3__ok_wf ttl (core (engine cs)).wm (deadlines cs) (clock cs) dok)
 
 --@derives [IRET.4.3]
 ||| Fewer facts, same table: still well-formed.
@@ -398,35 +456,53 @@ iret_4_3__deadlines_sub ttl wm wm' sub dl c dok =
   MkDeadlinesOk (dlUnique dok) (\f, e, nz => dlStamped dok f (sub f e) nz) (\f, e, z, t, ne => dlPlain dok f (sub f e) z t ne) (\f, t, e, et => dlFuture dok f t (sub f e) et)
 
 --@derives [IRET.4.3]
-||| A mint keeps the table well-formed: the fresh id was not live, so its
-||| old rows belonged to no live fact; the new fact's row, if any, is in
-||| the future.
+||| Fewer facts, same table: its clock-free parts still hold.
+iret_4_3__wf_sub : (ttl : Iret_4_2__ttl) -> (wm, wm' : Rarc_5_6_4__wm) -> ((f : Lfac_1_7_1__fact) -> Elem f wm' -> Elem f wm) ->
+                   (dl : Iret_4_3__deadlines) -> Iret_4_3__deadlines_wf ttl wm dl -> Iret_4_3__deadlines_wf ttl wm' dl
+iret_4_3__wf_sub ttl wm wm' sub dl dwf =
+  MkDeadlinesWf (wfUnique dwf) (\f, e, nz => wfStamped dwf f (sub f e) nz) (\f, e, z, t, ne => wfPlain dwf f (sub f e) z t ne)
+
+--@derives [IRET.4.3]
+||| A mint keeps the table's clock-free parts, at whatever instant it
+||| stamps: the fresh id was not live, so its old rows belonged to no live
+||| fact, and the new fact has its row exactly when its kind has a TTL.
+iret_4_3__wf_mint : (ttl : Iret_4_2__ttl) -> (c, i0, k : Nat) -> (w, w1 : Rarc_5_6_4__wm) -> (dl : Iret_4_3__deadlines) ->
+                    rarc_5_6_4__is_live i0 w = False ->
+                    ((g : Lfac_1_7_1__fact) -> Elem g w1 -> Either (Elem g w) (fid g = i0, fkind g = k)) ->
+                    Iret_4_3__deadlines_wf ttl w dl -> Iret_4_3__deadlines_wf ttl w1 (iret_4_3__stamp ttl c i0 k dl)
+iret_4_3__wf_mint ttl c i0 k w w1 dl fresh mint dwf =
+  MkDeadlinesWf
+    (iret_4_3__stamp_unique ttl c i0 k dl (wfUnique dwf))
+    (\f, ef, nz => case mint f ef of
+       Left efw => let (t ** e) = wfStamped dwf f efw nz in (t ** iret_4_3__stamp_keeps ttl c i0 k dl (fid f) t (notFresh f efw) e)
+       Right (fi, fk) => (c + ttl k ** replace {p = \x => Elem (x, c + ttl k) (iret_4_3__stamp ttl c i0 k dl)} (sym fi)
+                                          (iret_4_3__stamp_new ttl c i0 k dl (\z => nz (trans (cong ttl fk) z)))))
+    (\f, ef, z, t, e => case iret_4_3__stamp_elem ttl c i0 k dl (fid f) t e of
+       Left (e', ne) => case mint f ef of
+         Left efw => wfPlain dwf f efw z t e'
+         Right (fi, _) => ne fi
+       Right (fi, _, nz) => case mint f ef of
+         Left efw => notFresh f efw fi
+         Right (_, fk) => nz (trans (sym (cong ttl fk)) z))
+  where
+    notFresh : (f : Lfac_1_7_1__fact) -> Elem f w -> Not (fid f = i0)
+    notFresh f efw eq = lcyc_1_1__bool_not_both _ (replace {p = \j => rarc_5_6_4__is_live j w = True} eq (rarc_5_6_4__is_live_of f w efw)) fresh
+
+--@derives [IRET.4.3]
+||| A mint at the clock keeps the whole invariant: the clock-free parts by
+||| `iret_4_3__wf_mint`, and the new fact's row, if any, is in the future.
 iret_4_3__deadlines_mint : (ttl : Iret_4_2__ttl) -> (c, i0, k : Nat) -> (w, w1 : Rarc_5_6_4__wm) -> (dl : Iret_4_3__deadlines) ->
                            rarc_5_6_4__is_live i0 w = False ->
                            ((g : Lfac_1_7_1__fact) -> Elem g w1 -> Either (Elem g w) (fid g = i0, fkind g = k)) ->
                            Iret_4_3__deadlines_ok ttl w dl c -> Iret_4_3__deadlines_ok ttl w1 (iret_4_3__stamp ttl c i0 k dl) c
 iret_4_3__deadlines_mint ttl c i0 k w w1 dl fresh mint dok =
-  MkDeadlinesOk
-    (iret_4_3__stamp_unique ttl c i0 k dl (dlUnique dok))
-    (\f, ef, nz => case mint f ef of
-       Left efw => let (t ** e) = dlStamped dok f efw nz in (t ** iret_4_3__stamp_keeps ttl c i0 k dl (fid f) t (notFresh f efw) e)
-       Right (fi, fk) => (c + ttl k ** replace {p = \x => Elem (x, c + ttl k) (iret_4_3__stamp ttl c i0 k dl)} (sym fi)
-                                          (iret_4_3__stamp_new ttl c i0 k dl (\z => nz (trans (cong ttl fk) z)))))
-    (\f, ef, z, t, e => case iret_4_3__stamp_elem ttl c i0 k dl (fid f) t e of
-       Left (e', ne) => case mint f ef of
-         Left efw => dlPlain dok f efw z t e'
-         Right (fi, _) => ne fi
-       Right (fi, _, nz) => case mint f ef of
-         Left efw => notFresh f efw fi
-         Right (_, fk) => nz (trans (sym (cong ttl fk)) z))
-    (\f, t, ef, e => case iret_4_3__stamp_elem ttl c i0 k dl (fid f) t e of
-       Left (e', ne) => case mint f ef of
-         Left efw => dlFuture dok f t efw e'
-         Right (fi, _) => void (ne fi)
-       Right (_, te, nz) => replace {p = \x => LT c x} (sym te) (iret_4_3__lt_ttl c (ttl k) nz))
-  where
-    notFresh : (f : Lfac_1_7_1__fact) -> Elem f w -> Not (fid f = i0)
-    notFresh f efw eq = lcyc_1_1__bool_not_both _ (replace {p = \j => rarc_5_6_4__is_live j w = True} eq (rarc_5_6_4__is_live_of f w efw)) fresh
+  let dwf1 = iret_4_3__wf_mint ttl c i0 k w w1 dl fresh mint (iret_4_3__ok_wf ttl w dl c dok)
+  in MkDeadlinesOk (wfUnique dwf1) (wfStamped dwf1) (wfPlain dwf1)
+       (\f, t, ef, e => case iret_4_3__stamp_elem ttl c i0 k dl (fid f) t e of
+          Left (e', ne) => case mint f ef of
+            Left efw => dlFuture dok f t efw e'
+            Right (fi, _) => void (ne fi)
+          Right (_, te, nz) => replace {p = \x => LT c x} (sym te) (iret_4_3__lt_ttl c (ttl k) nz))
 
 --@derives [IRET.4.3]
 ||| What a row of the input's table says of its fact.
@@ -775,24 +851,26 @@ iret_22_6__not_expired dl c uq i t e late = iret_12__bool_false_of _ (\inExp =>
 ||| FACT NOT RETRACTED BEFORE ITS DEADLINE. A live TTL fact whose deadline
 ||| is after the clock is live after the sweep: the sweep skips it, since
 ||| its deadline row is unique and later, and the cascade retracts only
-||| `logical` facts, which a TTL fact is not.
+||| `logical` facts, which a TTL fact is not. From the between-pumps
+||| invariant, where the sweep runs: other facts' deadlines may have
+||| passed, and theirs is the retraction.
 iret_22_6__not_before_deadline : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ttl : Iret_4_2__ttl) -> Lfac_1_3_5__ttl_explicit p ttl -> (dom : List (Nat, Nat)) ->
                                  (wm : Rarc_5_6_4__wm) -> (tables : List (List Iret_11__tok)) -> (rows : Iret_12_4__table) -> (dl : Iret_4_3__deadlines) -> (c : Nat) ->
-                                 Iret_12__run_inv p dom wm tables rows -> Iret_12_4__run_kind p wm rows -> Iret_4_3__deadlines_ok ttl wm dl c ->
+                                 Iret_12__run_inv p dom wm tables rows -> Iret_12_4__run_kind p wm rows -> Iret_4_3__deadlines_wf ttl wm dl ->
                                  (f : Lfac_1_7_1__fact) -> (t : Nat) -> Elem f wm -> Not (ttl (fkind f) = 0) -> Elem (fid f, t) dl -> LT c t ->
                                  Elem f (core (engine (rarc_5_6_3__sweep p (MkClocked (MkTms (MkState wm tables) rows) dl c)))).wm
-iret_22_6__not_before_deadline p pos ttl tex dom wm tables rows dl c rinv rk dok f t ef nz e late =
+iret_22_6__not_before_deadline p pos ttl tex dom wm tables rows dl c rinv rk dwf f t ef nz e late =
   case iret_19_3__sweep_cascade p pos dom wm tables rows rinv rk (iret_19_3__expired c dl) of
     (wmF ** (tablesF ** (rowsF ** (eq, _, _, _, kept)))) =>
       let survives : Elem f (iret_12_2__retract_ids (iret_19_3__expired c dl) wm)
           survives = lcyc_1_1__elem_filter_fwd (\g => not (rarc_5_6_5__elem (fid g) (iret_19_3__expired c dl))) wm ef
-                       (iret_12__not_false _ (iret_22_6__not_expired dl c (dlUnique dok) (fid f) t e (iret_12__lt_lte_b_false t c late)))
+                       (iret_12__not_false _ (iret_22_6__not_expired dl c (wfUnique dwf) (fid f) t e (iret_12__lt_lte_b_false t c late)))
       in replace {p = \x => Elem f (core x).wm} (sym eq) (kept f survives (tex (fkind f) nz))
 
 --@derives [IRET.22.6]
-||| FACT RETRACTED AT OR AFTER ITS DEADLINE ON THE NEXT TICK. After the
-||| sweep at clock c, every live fact's deadline is after c: whatever had
-||| expired is gone, in one batch.
+||| FACT RETRACTED AT OR AFTER ITS DEADLINE, BY THE NEXT PUMP'S SWEEP. After
+||| the sweep at clock c, every live fact's deadline is after c: whatever
+||| had expired is gone, in one batch.
 iret_22_6__at_or_after_deadline : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (dom : List (Nat, Nat)) ->
                                   (wm : Rarc_5_6_4__wm) -> (tables : List (List Iret_11__tok)) -> (rows : Iret_12_4__table) -> (dl : Iret_4_3__deadlines) -> (c : Nat) ->
                                   Iret_12__run_inv p dom wm tables rows -> Iret_12_4__run_kind p wm rows ->
@@ -848,40 +926,59 @@ rarc_5_6_3__advance_lte t (MkClocked s dl c) with (iret_12__lte_b c t) proof le
   rarc_5_6_3__advance_lte t (MkClocked s dl c) | False = reflexive {x = c}
 
 --@derives [RARC.5.6.3]
-||| Advancing then sweeping keeps the invariant: the advance touches only
-||| the clock, the sweep restores the future-deadline part.
-rarc_5_6_3__tick_inv : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
-                       (t : Nat) -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv p ttl dom cs ->
-                       Iret_19_3__inv p ttl dom (rarc_5_6_3__sweep p (rarc_5_6_3__advance t cs))
-rarc_5_6_3__tick_inv p pos ttl dom t (MkClocked (MkTms (MkState wm tables) rows) dl c) (rinv, rk, dok) with (iret_12__lte_b c t)
-  rarc_5_6_3__tick_inv p pos ttl dom t (MkClocked (MkTms (MkState wm tables) rows) dl c) (rinv, rk, dok) | True =
-    fst (rarc_5_6_3__sweep_inv p pos ttl dom wm tables rows dl t rinv rk (dlUnique dok) (dlStamped dok) (dlPlain dok))
-  rarc_5_6_3__tick_inv p pos ttl dom t (MkClocked (MkTms (MkState wm tables) rows) dl c) (rinv, rk, dok) | False =
-    fst (rarc_5_6_3__sweep_inv p pos ttl dom wm tables rows dl c rinv rk (dlUnique dok) (dlStamped dok) (dlPlain dok))
+||| THE SWEEP FROM BETWEEN PUMPS. From the between-pumps invariant, under
+||| which a live fact's deadline may be at or before the clock, the sweep
+||| leaves the invariant whole -- every live deadline after the clock -- and
+||| the clock where it was.
+rarc_5_6_3__sweep_wf : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
+                       (cs : Iret_19_3__clocked) -> Iret_19_3__inv_wf p ttl dom cs ->
+                       (Iret_19_3__inv p ttl dom (rarc_5_6_3__sweep p cs), clock (rarc_5_6_3__sweep p cs) = clock cs)
+rarc_5_6_3__sweep_wf p pos ttl dom (MkClocked (MkTms (MkState wm tables) rows) dl c) (rinv, rk, dwf) =
+  rarc_5_6_3__sweep_inv p pos ttl dom wm tables rows dl c rinv rk (wfUnique dwf) (wfStamped dwf) (wfPlain dwf)
 
+--@derives [RARC.5.6.6]
+||| The pump moves no clock: neither its sweep nor its firings.
+rarc_5_6_6__pump_ttl_keeps_clock : (p : Lcyc_3_2_1__program) -> (ttl : Iret_4_2__ttl) -> (fuel : Nat) -> (cs : Iret_19_3__clocked) ->
+                                   clock (fst (rarc_5_6_6__pump_ttl p ttl fuel cs)) = clock cs
+rarc_5_6_6__pump_ttl_keeps_clock p ttl fuel (MkClocked (MkTms (MkState wm tables) rows) dl c) =
+  iret_11_4__pump_ttl_clock p ttl fuel (rarc_5_6_3__sweep p (MkClocked (MkTms (MkState wm tables) rows) dl c))
+
+--@derives [RARC.5.6.6]
 --@derives [RARC.5.6.3]
-||| Sweeping at the current clock keeps the invariant.
-rarc_5_6_3__sweep_here_inv : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
-                             (cs : Iret_19_3__clocked) -> Iret_19_3__inv p ttl dom cs -> (Iret_19_3__inv p ttl dom (rarc_5_6_3__sweep p cs), clock (rarc_5_6_3__sweep p cs) = clock cs)
-rarc_5_6_3__sweep_here_inv p pos ttl dom (MkClocked (MkTms (MkState wm tables) rows) dl c) (rinv, rk, dok) =
-  rarc_5_6_3__sweep_inv p pos ttl dom wm tables rows dl c rinv rk (dlUnique dok) (dlStamped dok) (dlPlain dok)
+||| A PUMP FROM BETWEEN PUMPS. From the between-pumps invariant the pump --
+||| its sweep, then its firings, however it halts -- leaves the invariant
+||| whole: every fact still live has its deadline after the clock, so
+||| whatever had expired when the pump began is gone at its end. The clock
+||| is where it was.
+rarc_5_6_6__pump_ttl_inv : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ct : Lcyc_3_1_1__certified_tms p) -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
+                           ((x : (Nat, Nat)) -> Elem x (tmsLits ct) -> Elem x dom) ->
+                           (fuel : Nat) -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv_wf p ttl dom cs ->
+                           (Iret_19_3__inv p ttl dom (fst (rarc_5_6_6__pump_ttl p ttl fuel cs)), clock (fst (rarc_5_6_6__pump_ttl p ttl fuel cs)) = clock cs)
+rarc_5_6_6__pump_ttl_inv p pos ct ttl dom litsIn fuel cs inv =
+  let (inv1, ce1) = rarc_5_6_3__sweep_wf p pos ttl dom cs inv
+  in let (inv2, ce2) = iret_11_4__run_ttl_inv p pos ct ttl dom litsIn fuel (rarc_5_6_3__sweep p cs) inv1
+  in (inv2, trans ce2 ce1)
 
 -- ---------------------------------------------------------------------
 -- Data events with the deadline table
 -- ---------------------------------------------------------------------
 
 --@derives [RARC.5.6.4]
-||| Applying a data event keeps the invariant and the clock: an adapter
-||| assert mints the fresh id and stamps it; a retraction only removes.
+||| Applying a data event keeps the between-pumps invariant and the clock,
+||| wherever the clock stands against the live deadlines: an adapter assert
+||| mints the fresh id and stamps it; a retraction only removes. The event
+||| is applied to a working memory that may hold facts whose deadline has
+||| passed (RARC.7.15), which is why the invariant it keeps is the
+||| clock-free one.
 rarc_5_6_4__apply_ttl_inv : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
                             (ev : Rarc_5_6_1__event) -> Rarc_5_6_1__event_in_dom dom ev ->
-                            (cs : Iret_19_3__clocked) -> Iret_19_3__inv p ttl dom cs ->
-                            (Iret_19_3__inv p ttl dom (rarc_5_6_4__apply_ttl p ttl ev cs), clock (rarc_5_6_4__apply_ttl p ttl ev cs) = clock cs)
-rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dok)
+                            (cs : Iret_19_3__clocked) -> Iret_19_3__inv_wf p ttl dom cs ->
+                            (Iret_19_3__inv_wf p ttl dom (rarc_5_6_4__apply_ttl p ttl ev cs), clock (rarc_5_6_4__apply_ttl p ttl ev cs) = clock cs)
+rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dwf)
   with (iret_19_1__assert_fact (life p k) [] k key pay w) proof af
-  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dok) | Nothing =
-    ((rinv, rk, iret_4_3__deadlines_mint ttl c (lfac_2_5_3__fresh_id [] w) k w w dl (fst (lfac_2_5_3__fresh_id_free [] w)) (\g, eg => Left eg) dok), Refl)
-  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dok) | (Just wm1) =
+  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dwf) | Nothing =
+    ((rinv, rk, iret_4_3__wf_mint ttl c (lfac_2_5_3__fresh_id [] w) k w w dl (fst (lfac_2_5_3__fresh_id_free [] w)) (\g, eg => Left eg) dwf), Refl)
+  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dwf) | (Just wm1) =
     let (fresh, _) = lfac_2_5_3__fresh_id_free [] w
     in case iret_19_1__emit_shape (life p k) [] k key pay w wm1 af of
          Left eq =>
@@ -898,8 +995,8 @@ rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkT
                    mint g eg = case lcyc_1_1__elem_append_inv w (replace {p = \x => Elem g x} eq eg) of
                      Left e => Left e
                      Right e1 => Right (cong fid (iret_12__elem_singleton e1), cong fkind (iret_12__elem_singleton e1))
-               in ( replace {p = \x => Iret_19_3__inv p ttl dom (MkClocked x (iret_4_3__stamp ttl c (lfac_2_5_3__fresh_id [] w) k dl) c)} (sym eq')
-                      (rinvF, rkF, iret_4_3__deadlines_sub ttl wm1 wmF sub _ c (iret_4_3__deadlines_mint ttl c (lfac_2_5_3__fresh_id [] w) k w wm1 dl fresh mint dok))
+               in ( replace {p = \x => Iret_19_3__inv_wf p ttl dom (MkClocked x (iret_4_3__stamp ttl c (lfac_2_5_3__fresh_id [] w) k dl) c)} (sym eq')
+                      (rinvF, rkF, iret_4_3__wf_sub ttl wm1 wmF sub _ (iret_4_3__wf_mint ttl c (lfac_2_5_3__fresh_id [] w) k w wm1 dl fresh mint dwf))
                   , Refl )
          Right (old ** (_, eq)) =>
            case iret_12_2__external_cascade p pos dom w tables rows rinv rk wm1
@@ -916,21 +1013,21 @@ rarc_5_6_4__apply_ttl_inv p pos ttl dom (Assert k key pay) inDom (MkClocked (MkT
                    mint g eg = case lcyc_1_1__elem_append_inv (rarc_5_6_4__remove_exact old w) (replace {p = \x => Elem g x} eq eg) of
                      Left e => Left (fst (lcyc_1_1__elem_filter_inv (\h => not (lfac_2_5_4__same_fact h old)) w e))
                      Right e1 => Right (cong fid (iret_12__elem_singleton e1), cong fkind (iret_12__elem_singleton e1))
-               in ( replace {p = \x => Iret_19_3__inv p ttl dom (MkClocked x (iret_4_3__stamp ttl c (lfac_2_5_3__fresh_id [] w) k dl) c)} (sym eq')
-                      (rinvF, rkF, iret_4_3__deadlines_sub ttl wm1 wmF sub _ c (iret_4_3__deadlines_mint ttl c (lfac_2_5_3__fresh_id [] w) k w wm1 dl fresh mint dok))
+               in ( replace {p = \x => Iret_19_3__inv_wf p ttl dom (MkClocked x (iret_4_3__stamp ttl c (lfac_2_5_3__fresh_id [] w) k dl) c)} (sym eq')
+                      (rinvF, rkF, iret_4_3__wf_sub ttl wm1 wmF sub _ (iret_4_3__wf_mint ttl c (lfac_2_5_3__fresh_id [] w) k w wm1 dl fresh mint dwf))
                   , Refl )
-rarc_5_6_4__apply_ttl_inv p pos ttl dom (Retract i) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dok)
+rarc_5_6_4__apply_ttl_inv p pos ttl dom (Retract i) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dwf)
   with (rarc_5_6_4__lookup_fact i w) proof lk
-  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Retract i) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dok) | Nothing = ((rinv, rk, dok), Refl)
-  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Retract i) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dok) | (Just f) =
+  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Retract i) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dwf) | Nothing = ((rinv, rk, dwf), Refl)
+  rarc_5_6_4__apply_ttl_inv p pos ttl dom (Retract i) inDom (MkClocked (MkTms (MkState w tables) rows) dl c) (rinv, rk, dwf) | (Just f) =
     case iret_12_2__external_cascade p pos dom w tables rows rinv rk (rarc_5_6_4__remove_exact f w)
            (lcyc_1_1__all_filter (\g => not (lfac_2_5_4__same_fact g f)) w (wmDom (runCore rinv)))
            (iret_4_4__keeps_filter w (runUniq rinv) (\g => not (lfac_2_5_4__same_fact g f)))
            (\g, eg => Left (fst (lcyc_1_1__elem_filter_inv (\h => not (lfac_2_5_4__same_fact h f)) w eg)))
            (iret_4_4__unique_filter w (runUniq rinv) (\g => not (lfac_2_5_4__same_fact g f))) of
       (wmF ** (tablesF ** (rowsF ** (eq', rinvF, rkF, sub, _)))) =>
-        ( replace {p = \x => Iret_19_3__inv p ttl dom (MkClocked x dl c)} (sym eq')
-            (rinvF, rkF, iret_4_3__deadlines_sub ttl w wmF (\g, eg => fst (lcyc_1_1__elem_filter_inv (\h => not (lfac_2_5_4__same_fact h f)) w (sub g eg))) dl c dok)
+        ( replace {p = \x => Iret_19_3__inv_wf p ttl dom (MkClocked x dl c)} (sym eq')
+            (rinvF, rkF, iret_4_3__wf_sub ttl w wmF (\g, eg => fst (lcyc_1_1__elem_filter_inv (\h => not (lfac_2_5_4__same_fact h f)) w (sub g eg))) dl dwf)
         , Refl )
 
 -- ---------------------------------------------------------------------
@@ -938,38 +1035,40 @@ rarc_5_6_4__apply_ttl_inv p pos ttl dom (Retract i) inDom (MkClocked (MkTms (MkS
 -- ---------------------------------------------------------------------
 
 --@derives [RARC.5.6.3]
-||| The loop's steps before firing keep the invariant, and never turn the
-||| clock back.
+||| AN INPUT KEEPS THE BETWEEN-PUMPS INVARIANT and never turns the clock
+||| back. A tick moves the clock alone, and the invariant reads no clock; a
+||| data event is `rarc_5_6_4__apply_ttl_inv`. That every live deadline is
+||| after the clock is not kept, and is not claimed: the tick may have moved
+||| the clock past one.
 rarc_5_6_3__prepare_inv : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
-                          (inp : Rarc_5_6_2__input) -> Rarc_5_6_2__input_in_dom dom inp -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv p ttl dom cs ->
-                          (Iret_19_3__inv p ttl dom (rarc_5_6_3__prepare p ttl inp cs), LTE (clock cs) (clock (rarc_5_6_3__prepare p ttl inp cs)))
-rarc_5_6_3__prepare_inv p pos ttl dom (Tick t) _ cs inv =
-  ( rarc_5_6_3__tick_inv p pos ttl dom t cs inv
-  , replace {p = \x => LTE (clock cs) x} (sym (sweepClock (rarc_5_6_3__advance t cs))) (rarc_5_6_3__advance_lte t cs) )
-  where
-    sweepClock : (s : Iret_19_3__clocked) -> clock (rarc_5_6_3__sweep p s) = clock s
-    sweepClock (MkClocked (MkTms (MkState wm tables) rows) dl c) = Refl
+                          (inp : Rarc_5_6_2__input) -> Rarc_5_6_2__input_in_dom dom inp -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv_wf p ttl dom cs ->
+                          (Iret_19_3__inv_wf p ttl dom (rarc_5_6_3__prepare p ttl inp cs), LTE (clock cs) (clock (rarc_5_6_3__prepare p ttl inp cs)))
+rarc_5_6_3__prepare_inv p pos ttl dom (Tick t) _ (MkClocked s dl c) inv = (inv, rarc_5_6_3__advance_lte t (MkClocked s dl c))
 rarc_5_6_3__prepare_inv p pos ttl dom (Data ev) evd cs inv =
-  let (inv1, ce1) = rarc_5_6_3__sweep_here_inv p pos ttl dom cs inv
-  in let (inv2, ce2) = rarc_5_6_4__apply_ttl_inv p pos ttl dom ev evd (rarc_5_6_3__sweep p cs) inv1
-  in (inv2, replace {p = \x => LTE (clock cs) x} (sym (trans ce2 ce1)) (reflexive {x = clock cs}))
+  let (inv1, ce1) = rarc_5_6_4__apply_ttl_inv p pos ttl dom ev evd cs inv
+  in (inv1, replace {p = \x => LTE (clock cs) x} (sym ce1) (reflexive {x = clock cs}))
 
 --@derives [RARC.5.6.3]
-||| THE CLOCK NEVER RUNS BACKWARDS: across a boundary it only advances.
+||| THE CLOCK NEVER RUNS BACKWARDS: across a boundary -- the input, then the
+||| pump with its sweep -- it only advances.
 rarc_5_6_3__clock_monotone : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
-                             (fuel : Nat) -> (inp : Rarc_5_6_2__input) -> Rarc_5_6_2__input_in_dom dom inp -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv p ttl dom cs ->
+                             (fuel : Nat) -> (inp : Rarc_5_6_2__input) -> Rarc_5_6_2__input_in_dom dom inp -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv_wf p ttl dom cs ->
                              LTE (clock cs) (clock (lfst_9_2_1__boundary_ttl p ttl fuel inp cs))
 rarc_5_6_3__clock_monotone p pos ttl dom fuel inp inpd cs inv =
-  replace {p = \x => LTE (clock cs) x} (sym (iret_11_4__pump_ttl_clock p ttl fuel (rarc_5_6_3__prepare p ttl inp cs))) (snd (rarc_5_6_3__prepare_inv p pos ttl dom inp inpd cs inv))
+  replace {p = \x => LTE (clock cs) x} (sym (rarc_5_6_6__pump_ttl_keeps_clock p ttl fuel (rarc_5_6_3__prepare p ttl inp cs))) (snd (rarc_5_6_3__prepare_inv p pos ttl dom inp inpd cs inv))
 
 --@derives [LFST.9.2.1]
-||| One boundary with ticks keeps the invariant.
+--@derives [IRET.22.6]
+||| ONE BOUNDARY WITH TICKS LEAVES THE WHOLE INVARIANT, from the
+||| between-pumps one: the input keeps the clock-free parts, and the pump's
+||| sweep and firings leave every live deadline after the clock. Whatever
+||| the input's tick expired is gone at the boundary.
 lfst_9_2_1__boundary_ttl_inv : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ct : Lcyc_3_1_1__certified_tms p) -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
                                ((x : (Nat, Nat)) -> Elem x (tmsLits ct) -> Elem x dom) ->
-                               (fuel : Nat) -> (inp : Rarc_5_6_2__input) -> Rarc_5_6_2__input_in_dom dom inp -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv p ttl dom cs ->
+                               (fuel : Nat) -> (inp : Rarc_5_6_2__input) -> Rarc_5_6_2__input_in_dom dom inp -> (cs : Iret_19_3__clocked) -> Iret_19_3__inv_wf p ttl dom cs ->
                                Iret_19_3__inv p ttl dom (lfst_9_2_1__boundary_ttl p ttl fuel inp cs)
 lfst_9_2_1__boundary_ttl_inv p pos ct ttl dom litsIn fuel inp inpd cs inv =
-  fst (iret_11_4__run_ttl_inv p pos ct ttl dom litsIn fuel (rarc_5_6_3__prepare p ttl inp cs) (fst (rarc_5_6_3__prepare_inv p pos ttl dom inp inpd cs inv)))
+  fst (rarc_5_6_6__pump_ttl_inv p pos ct ttl dom litsIn fuel (rarc_5_6_3__prepare p ttl inp cs) (fst (rarc_5_6_3__prepare_inv p pos ttl dom inp inpd cs inv)))
 
 --@derives [LFST.9.2.1]
 ||| A canonical replay with ticks keeps the invariant to its end.
@@ -981,10 +1080,12 @@ lfst_9_2_1__canonical_ttl_inv : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive 
 lfst_9_2_1__canonical_ttl_inv p pos ct ttl dom litsIn cs [] cs CanonTtlNil [] inv = inv
 lfst_9_2_1__canonical_ttl_inv p pos ct ttl dom litsIn cs (inp :: inps) cs' (CanonTtlStep fuel _ rest) (inpd :: inpds) inv =
   lfst_9_2_1__canonical_ttl_inv p pos ct ttl dom litsIn (lfst_9_2_1__boundary_ttl p ttl fuel inp cs) inps cs' rest inpds
-    (lfst_9_2_1__boundary_ttl_inv p pos ct ttl dom litsIn fuel inp inpd cs inv)
+    (lfst_9_2_1__boundary_ttl_inv p pos ct ttl dom litsIn fuel inp inpd cs (iret_19_3__inv_forgets p ttl dom cs inv))
 
 --@derives [RARC.5.6.6]
-||| The pump with the deadline table quiesces for a certified positive program.
+||| The firing loop with the deadline table quiesces for a certified
+||| positive program, from the whole invariant: what
+||| `rarc_5_6_6__pump_ttl_empties` applies after the pump's sweep.
 rarc_5_6_6__pump_ttl_quiesces : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ct : Lcyc_3_1_1__certified_tms p) -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
                                 ((x : (Nat, Nat)) -> Elem x (tmsLits ct) -> Elem x dom) ->
                                 (cs : Iret_19_3__clocked) -> Iret_19_3__inv p ttl dom cs ->
@@ -992,6 +1093,18 @@ rarc_5_6_6__pump_ttl_quiesces : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive 
 rarc_5_6_6__pump_ttl_quiesces p pos ct ttl dom litsIn cs (rinv, rk, dok) =
   let (n ** (quiet, _, _)) = rarc_5_6_6__pump_quiesces p pos ct dom litsIn (engine cs) rinv rk
   in (n ** (trans (snd (rarc_5_6_6__pump_ttl_engine p ttl n cs)) quiet, fst (iret_11_4__run_ttl_inv p pos ct ttl dom litsIn n cs (rinv, rk, dok))))
+
+--@derives [RARC.5.6.6]
+||| THE PUMP EMPTIES THE AGENDA FROM BETWEEN PUMPS: for a certified positive
+||| program, from the between-pumps invariant some fuel halts the pump --
+||| the sweep at its entry, then the firings -- on an empty agenda, with the
+||| invariant whole there.
+rarc_5_6_6__pump_ttl_empties : (p : Lcyc_3_2_1__program) -> Iret_7_9__positive p -> (ct : Lcyc_3_1_1__certified_tms p) -> (ttl : Iret_4_2__ttl) -> (dom : List (Nat, Nat)) ->
+                               ((x : (Nat, Nat)) -> Elem x (tmsLits ct) -> Elem x dom) ->
+                               (cs : Iret_19_3__clocked) -> Iret_19_3__inv_wf p ttl dom cs ->
+                               (fuel : Nat ** (fst (snd (rarc_5_6_6__pump_ttl p ttl fuel cs)) = Quiescent, Iret_19_3__inv p ttl dom (fst (rarc_5_6_6__pump_ttl p ttl fuel cs))))
+rarc_5_6_6__pump_ttl_empties p pos ct ttl dom litsIn cs inv =
+  rarc_5_6_6__pump_ttl_quiesces p pos ct ttl dom litsIn (rarc_5_6_3__sweep p cs) (fst (rarc_5_6_3__sweep_wf p pos ttl dom cs inv))
 
 --@derives [LFST.9.2.1]
 ||| THE CANONICAL REPLAY WITH TICKS EXISTS.
@@ -1001,8 +1114,8 @@ lfst_9_2_1__canonical_ttl_exists : (p : Lcyc_3_2_1__program) -> Iret_7_9__positi
                                    (cs' ** (Lfst_9_2_1__canonical_ttl p ttl cs inps cs', Iret_19_3__inv p ttl dom cs'))
 lfst_9_2_1__canonical_ttl_exists p pos ct ttl dom litsIn cs inv [] [] = (cs ** (CanonTtlNil, inv))
 lfst_9_2_1__canonical_ttl_exists p pos ct ttl dom litsIn cs inv (inp :: inps) (inpd :: inpds) =
-  let inv1 = fst (rarc_5_6_3__prepare_inv p pos ttl dom inp inpd cs inv)
-  in let (fuel ** (quiet, inv2)) = rarc_5_6_6__pump_ttl_quiesces p pos ct ttl dom litsIn (rarc_5_6_3__prepare p ttl inp cs) inv1
+  let inv1 = fst (rarc_5_6_3__prepare_inv p pos ttl dom inp inpd cs (iret_19_3__inv_forgets p ttl dom cs inv))
+  in let (fuel ** (quiet, inv2)) = rarc_5_6_6__pump_ttl_empties p pos ct ttl dom litsIn (rarc_5_6_3__prepare p ttl inp cs) inv1
   in let (cs' ** (rest, inv')) = lfst_9_2_1__canonical_ttl_exists p pos ct ttl dom litsIn (lfst_9_2_1__boundary_ttl p ttl fuel inp cs) inv2 inps inpds
   in (cs' ** (CanonTtlStep fuel quiet rest, inv'))
 

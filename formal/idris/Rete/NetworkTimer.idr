@@ -78,8 +78,8 @@
 ||| timer's payload (the snapshot's hypothesis), run as every code is. The
 ||| `as` key and its supersedure ([LTAC.2.2.1]), a nested clause
 ||| ([LTAC.6.2.2]), a `call` in a body, the capture fact as its own fact
-||| ([LTAC.3.5]'s mechanism), `every`, [LTAC.4.4]'s persistence and the
-||| sweep's placement are outside.
+||| ([LTAC.3.5]'s mechanism), `every` and [LTAC.4.4]'s persistence are
+||| outside.
 module Rete.NetworkTimer
 
 -- The imports are Rete/NetworkWall.idr's whole: the executed point below

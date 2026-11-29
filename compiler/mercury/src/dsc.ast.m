@@ -209,7 +209,12 @@
                 afl_param_type :: ident,
                 afl_return     :: ident,
                 afl_body       :: lgra_9_3_1_expr,
-                afl_pos        :: pos
+                afl_pos        :: pos,
+                afl_units      :: assoc_list(string, decl_ref)
+                    % The declaration its parameter type, its return type and
+                    % each unit suffix of its body mean in a library, from
+                    % `dsc.imports.limp_1_5_unit`. Empty for the program's own
+                    % file and for a `units.core` unit, which every file has.
             ).
 %-----------------------------------------------------------------------------%
 % Imports
@@ -546,7 +551,6 @@
     ;       aah_publish(ast_type_ref)
     ;       aah_cache
     ;       aah_cache_delete
-    ;       aah_record_event(ast_type_ref)
     ;       aah_withdraw(ident).
             % A binding, not a schema.
     %@helper

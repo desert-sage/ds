@@ -118,7 +118,7 @@ What a replay did.
 
 **`applyExternalAssert(body: Uint8Array): ExternalAssertApplied;`**
 
-Applies one recorded [`ExternalAssert`](inv:internals:std:doc#artefacts/fact-stream) as the replayer does: one input, the recorded `ttl_ns` on the received fact, and no pump.
+Applies one recorded [`ExternalAssert`](inv:internals:std:doc#artefacts/fact-stream) as replay does: one input, the recorded `ttl_ns` on the received fact, and no pump.
 
 `body` is the atom's body as framed, which [`Atom`](#atom)'s `bodyOffset` and `bodyLength` locate.
 

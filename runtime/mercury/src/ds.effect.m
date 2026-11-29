@@ -88,7 +88,8 @@
 % The replay gate
 %-----------------------------------------------------------------------------%
 
-    % Whether an event may be delivered to the engine on replay [RFCS.3.4].
+    % Whether replay delivers an event to the engine: one that records a host call
+    % or a clock sample ([LFST.9.2]).
     %
 :- pred deliverable(stream_event::in) is semidet.
 

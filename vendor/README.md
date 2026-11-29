@@ -24,6 +24,7 @@ third dependency before anyone noticed.
 | `dragonbox/`  | Dragonbox    | `Float` → shortest text ([LDET.3.2.7]); `to_chars_n` with the compact cache |
 | `fast_float/` | fast_float   | text → `Float`, correctly rounded ([LDET.3.2.8]) |
 | `core-math/`  | CORE-MATH    | the correctly rounded transcendentals and `**` ([LEXP.3.9.1], [LEXP.7.3a]); the 22 files libds compiles, at the pin in `source.lock` |
+| `core-math-u128/` | CORE-MATH, adapted | the seven CORE-MATH functions libds compiles that compute in 128 bits, compiled as C++ over `cr_u128`, a two-`uint64_t` class, for a compiler with no 128-bit integer type; the copies, the class, its prelude and its proofs. No libds row compiles it |
 | `musl/`       | musl libm    | `fma` and the `scalbn` it calls, libds's own on every row ([IARC.7.14]), renamed `ds_libm_*` at compile time; `fmin`, `fmax`, `round`, kept for the post-v1 microcontroller rows; the 6 files at the pin in `source.lock` |
 | `softfloat/`  | Berkeley SoftFloat | the IEEE reference [NDET.1.4]'s double-backend check compares a row's doubles against; f64, f32 and the integer conversions, the files at the pin in `source.lock`; compiled into the check, never into `libds.a` |
 | `testfloat/`  | Berkeley TestFloat | that check's case generator and verifier, `testfloat_gen` and `testfloat_ver`, with DS's own subject between them; the files at the pin in `source.lock`; compiled into the check, never into `libds.a` |
@@ -70,8 +71,22 @@ third dependency before anyone noticed.
   taken once and checked against the lock's digests. A refresh is the same: move the pin in `source.lock`, take the
   snapshot, rewrite `DIGESTS`, in one commit.
 
-  Built with clang or gcc on the hosted rows. The eligibility probe's 128-bit
-  portable layer was its Xtensa track, and DS ships no Xtensa row.
+  Built with clang or gcc on the hosted rows, each of which has a 128-bit
+  integer type. A compiler without one builds the seven functions that need it
+  from `core-math-u128/` instead (below).
+- **`core-math-u128/`**, CORE-MATH's `log`, `log10`, `sin`, `cos`, `tan`,
+  `atan2` and `pow` at the same commit,
+  `6b84457310ad90b644b3335af2faa8c7301e1c47`, under the same **MIT** licence
+  (`core-math-u128/LICENSE.core-math`), with the DS-authored `cr_u128.hpp`,
+  `cr_u128_prelude.h` and `proof/`. **This is the one tree here that carries
+  changes.** Each modified file has a DS modification notice after its
+  licence, and every change beyond the `u128` typedef gate is named in that
+  notice and marked `DS:` at the line; `core-math-u128/README.md`'s table lists
+  them, and `git log -p` on the directory is the whole modification. The two
+  unmodified copies, `log.c` and `log10.c`, have the git blob ids of
+  `core-math/`'s (`source.lock`, `corroborated`). Not in `DIGESTS`: its files
+  are not upstream's bytes, so a digest would restate the tree rather than
+  hold it to a source. The probes under `dev/probes` build and validate it.
 - **`DIGESTS`** holds the sha256 of every file under `dragonbox/`,
   `fast_float/`, `core-math/`, `musl/`, `softfloat/` and `testfloat/`, and the
   `vendor-digests` check runs `sha256sum -c` on it, so an edit to a snapshot
@@ -121,6 +136,37 @@ third dependency before anyone noticed.
   digests, and the pin tests hold the three together. A refresh moves the
   pins, re-derives the set with `ci/testfloat_files.py`, takes the snapshot
   with `ci/vendor_snapshot.py`, and rewrites `DIGESTS`, in one commit.
+- **Raspberry Pi OS (32-bit) Trixie, armhf**, the sysroot of the armv6hf
+  row, which cross-compiles libds with ds-base's pinned validation clang (LLVM
+  22.1.8) for `armv6kz-linux-gnueabihf`. Raspberry Pi OS's armhf packages are
+  Debian rebuilt for ARMv6 with VFP. Debian's own armhf start files, glibc and
+  libstdc++ are ARMv7 Thumb-2 and do not run on an ARM1176. Ten `.deb` files,
+  as the archive served them: glibc, the kernel headers, libxcrypt, and
+  gcc-14's runtime and development libraries. **None is in this tree**: they
+  are the assets of the build-inputs release `sysroot.lock`'s `release`
+  names, each under its pool path's last component, and `ds-armv6hf` takes
+  them from there.
+  - **Their pin is `sysroot.lock`.** That is a chain, not a commit: the archive
+    key's fingerprint, the signed `InRelease` and its date, and each file's
+    sha256 from the `Packages` index `InRelease` lists.
+    `scripts/vendor/deb_snapshot.py` walks the chain before it writes a byte,
+    and holds each file to its digest wherever it is read from.
+  - **Why a store of our own.** The archive keeps no snapshot and drops a
+    superseded build from its pool.
+  - **The vintage** is ds-base's Debian snapshot: gcc-14 `14.2.0-19+rpi1` is
+    ds-base's build. glibc `2.41-12+rpi1+deb13u2` is one security update
+    behind ds-base's `deb13u3`, which was never built for Raspberry Pi OS's
+    armhf.
+  - **A refresh** moves `packages` in the lock and takes the set again in the
+    ds-test image (`python3 scripts/vendor/deb_snapshot.py
+    raspberry-pi-os-32bit-trixie-armhf out`), publishes it as a new
+    build-inputs release, and commits the lock naming that release.
+  - **Sources and licences.** Each package's source is in the same archive at
+    the version the lock pins (`archive.raspbian.org`, the archive's own
+    name). Each package's `copyright` file is inside its `.deb`. glibc and
+    libxcrypt are LGPL, libstdc++ and libgcc are GPL with the GCC Runtime
+    Library Exception, and the kernel headers are GPL-2.0 with the syscall
+    note.
 - The `t-digest-c/` snapshot was removed in PROBRM1q when the approximate
   sketch backends were dropped from the v1 exact-only series model.
 - The `libobserve/` snapshot was removed as dead scaffolding — it had no live
@@ -130,6 +176,8 @@ third dependency before anyone noticed.
 ## Rules
 
 - These trees are **vendor snapshots**, not an active fork. We do not hack on
-  them in-tree.
+  them in-tree. `core-math-u128/` is the exception, and only on its own
+  terms: a change is one the compiler demands to build the code as C++, named
+  in the file's notice and marked `DS:`, and inert without the prelude.
 - Refresh is a deliberate bump commit: copy a newer snapshot in, record the new
   source SHA here, note any local patch we had to carry.

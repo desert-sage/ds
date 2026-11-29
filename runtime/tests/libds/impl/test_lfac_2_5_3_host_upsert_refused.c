@@ -294,7 +294,7 @@ static const ds_schema_t *register_holder(ds_engine_t *e)
    the call returns DS_ERR_OOM, the earlier copy stays live, and the engine runs
    on. PATH: fx_deliver's second phase, the Holder's ds_engine_assert, refused
    at ds_rete_wm_assert_ex's fact allocation after the Keyed copy is asserted.
-   libds only: the Mercury runtime has no such failure (MERCURY.md 17.3). */
+   libds only: the Mercury runtime has no such failure. */
 static void test_ncbk_10_4__a_failed_allocation_leaves_the_facts_asserted(void)
 {
     ds_engine_config_t cfg = {0};

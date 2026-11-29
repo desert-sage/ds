@@ -111,8 +111,12 @@ def _compile_outcome(dsc, source, scratch):
     DS_VALIDATE_NOT_A_PROGRAM and agree while saying nothing about the
     program. The conformance harness compiles such a test input as though
     it began with `use default`, and registers the harness
-    dialects, as `runner._compile_mercury` does."""
-    if not _USE_LINE.search(source):
+    dialects, as `runner._compile_mercury` does.
+
+    A leading byte-order mark is looked past ([LLEX.1.2]): a source that
+    begins with one and a `use` line has a `use` line, and prepending one
+    would leave its BOM no longer leading, which `dsc` refuses."""
+    if not _USE_LINE.search(source.removeprefix("﻿")):
         source = "use default\n" + source
     path = scratch / "program.ds"
     path.write_text(source, encoding="utf-8")
@@ -241,7 +245,7 @@ def test_a_built_program_unparses_and_parses(dsc):
 
 
 def test_a_qualified_schema_head_round_trips(dsc):
-    """LGRA.10.1 / LTSL.4.4: `emit`, `publish` and `record_event`, and
+    """LGRA.10.1 / LTSL.4.4: `emit` and `publish`, and
     a test's facts and `produces` heads, name a schema as a pattern does --
     `lib.Name` included -- and the qualifier survives a write and a
     read."""
@@ -251,8 +255,7 @@ def test_a_qualified_schema_head_round_trips(dsc):
         "    ha.Trig t\n"
         "->\n"
         "    emit ha.Alert logical v: t.v\n"
-        "    publish ha.Alert v: t.v\n"
-        "    record_event ha.Seen v: t.v\n\n"
+        "    publish ha.Alert v: t.v\n\n"
         "test \"qualified\":\n"
         "    inputs:\n"
         "        at 0_s:\n"
@@ -264,9 +267,9 @@ def test_a_qualified_schema_head_round_trips(dsc):
     mod = ds_ast.parse(source, dsc=dsc)
     rule = mod.body[1]
     assert [type(a.schema).__name__ for a in rule.actions] == \
-        ["QualifiedType"] * 3
+        ["QualifiedType"] * 2
     assert [(a.schema.library, a.schema.name) for a in rule.actions] == \
-        [(["ha"], "Alert"), (["ha"], "Alert"), (["ha"], "Seen")]
+        [(["ha"], "Alert"), (["ha"], "Alert")]
     text = ds_ast.unparse(mod)
     assert "emit ha.Alert logical" in text and "wm count ha.Alert == 1" in text
     assert _difference(mod, ds_ast.parse(text, dsc=dsc)) is None, text

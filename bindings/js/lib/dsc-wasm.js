@@ -29,7 +29,7 @@
 // caller sets up nothing; a `dsc` that finds no library there refuses every
 // compile, exit 2. A caller's own `files` are written after, and win.
 
-import { CompileRefused } from "./bind.js";
+import { CompileRefused, InternalCompilerError } from "./bind.js";
 
 /** @import { ModuleSource, WasmCompileOptions } from "./types.js" */
 
@@ -218,6 +218,7 @@ export async function compileWasm(compiler, source, { file = "<input>", searchPa
                            { stdin: new TextEncoder().encode(source), files, wasmBinary, wasmModule, program });
     const stderr = r.stderr.trim();
     if (r.status === 1) throw new CompileRefused(file, stderr);
+    if (r.status === 3) throw new InternalCompilerError(file, stderr);
     if (r.status !== 0) throw new Error(`dsc exited ${r.status} on ${file}:\n${stderr}`);
     return r.stdout;
 }

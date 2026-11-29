@@ -21,7 +21,8 @@
 
 :- import_module bool.
 
-    % The line of a `unit formula` in `rf_units` whose function is `Name`.
+    % The line of a `unit formula` this file may call whose function is
+    % `Name`: one the file declares or an import names (`rf_formulas`).
     %
     %@spec [LGRA.9.8.11]
 :- pred lgra_9_8_11_formula_function(resolved_file::in, string::in,
@@ -114,7 +115,7 @@
 :- pred rcli_1_14_baked_line(resolved_file::in, decl_ref::in, float::out,
                              float::out) is semidet.
 
-    % Whether `Dimension` declares `storage int64` or `int32`.
+    % Whether `Dimension` declares `storage Int`.
     %
     %@helper
 :- pred whole_number_dimension(resolved_file::in, decl_ref::in) is semidet.
@@ -167,7 +168,7 @@
             % `cv_int(P, Q, R)`, with the unit's exact constants `a = P/Q` and
             % `b = R/Q` over their least common denominator.
     ;       cv_from_base(lgra_9_3_1_expr)
-            % A tier-2 unit's `from_base` body, on `float64` storage.
+            % A tier-2 unit's `from_base` body, on `Float` storage.
     ;       cv_int_from_base(lgra_9_3_1_expr).
             % A tier-2 unit's `from_base` body on integer storage: over the
             % base value as `Float`, then [LUNI.7.2]'s cast.
@@ -185,7 +186,7 @@
     ;       asn_affine(float, float)
             % `Slope * x + Offset`, with the baked constants ([LUNI.2.7.1]).
     ;       asn_tier2(lgra_9_3_1_expr)
-            % A tier-2 unit's `to_base` body, on `float64` storage.
+            % A tier-2 unit's `to_base` body, on `Float` storage.
     ;       asn_int(int64, int64, int64, bool)
             % Integer storage, tier-1, as `asn_int(P, R, Q, Time)`:
             % `FN_INT_DIV_EXACT(FN_INT_MUL_ADD_CHECKED(x, P, R), Q)`, or the
@@ -207,7 +208,7 @@
 
     % Which of a tier-1 unit's constants on `Dimension` does not fit the
     % runtime value the compiler emits it as: in integer storage `P`, `Q`, `R`
-    % or `-R` past the 64-bit signed range; in `float64` storage `a` or `b` past
+    % or `-R` past the 64-bit signed range; in `Float` storage `a` or `b` past
     % the largest finite `Float`, or an `a` that is not zero and rounds to
     % zero. Fails where every constant fits, for a body that is not a line, and
     % for a zero slope, which [LUNI.4.3] refuses.
@@ -255,7 +256,7 @@ lgra_9_8_11_formula_function(RF, Name, Line) :-
             list.find_first_match(
                 ( pred(L::in) is semidet :- L ^ afl_name ^ id_name = Name ),
                 Lines, _)
-        ), RF ^ rf_units, Formula),
+        ), RF ^ rf_formulas, Formula),
     Formula = au_formula(_, _, FormulaLines, _),
     list.find_first_match(
         ( pred(L::in) is semidet :- L ^ afl_name ^ id_name = Name ),

@@ -17,8 +17,8 @@
 % `run` never returns 3: `rcli_3_1_run`, what `main` calls, is where that
 % becomes the status.
 %
-% `check` is `compile` writing no artefact, with `compile`'s exit codes. It is
-% this compiler's own subcommand, outside the surface ([RCLI.1.3]).
+% `check` is `compile` writing no artefact, with `compile`'s exit codes
+% ([RCLI.1.12]).
 %
 % A source on standard input has no directory, so its imports come from `-L`
 % and the bundled standard library alone.
@@ -59,7 +59,7 @@
                     % Standard input: `-` as an input.
                 cs_out  :: io.text_output_stream,
                     % Standard output, for text: `--version`, `--help`, the
-                    % dumps, `compile-project`'s progress lines.
+                    % dumps.
                 cs_bin  :: io.binary_output_stream,
                     % Standard output, for bytes: `compile -o -`.
                 cs_err  :: io.text_output_stream
@@ -94,6 +94,7 @@
 
 :- import_module dsc.astjson.
 :- import_module dsc.diag.
+:- import_module dsc.parse_codes.
 :- import_module dsc.validate_codes.
 :- import_module dsc.dialect.
 :- import_module dsc.driver.
@@ -107,12 +108,12 @@
 :- import_module ds.version.
 
 :- import_module bool.
-:- import_module char.
 :- import_module dir.
 :- import_module exception.
 :- import_module int.
 :- import_module map.
 :- import_module maybe.
+:- import_module require.
 :- import_module set.
 :- import_module string.
 :- import_module uint8.
@@ -154,12 +155,6 @@
                     % `-d` files, in the order they register.
                 iv_search   :: list(search_dir)
                     % `-L` directories, in the order given, then the bundle.
-            )
-    ;       inv_project(
-                ip_dir       :: string,
-                ip_no_header :: bool,
-                ip_dialects  :: list(string),
-                ip_search    :: list(search_dir)
             )
     ;       inv_dump(
                 id_input    :: string,
@@ -384,7 +379,6 @@ static void *dsc_rcli_3_1_out_of_memory(size_t bytes)
 :- pred rcli_1_11_resolves(invocation::in) is semidet.
 
 rcli_1_11_resolves(inv_compile(_, _, _, _, _, _, _)).
-rcli_1_11_resolves(inv_project(_, _, _, _)).
 rcli_1_11_resolves(inv_dump(_, _, _, _, _)).
 rcli_1_11_resolves(inv_check(_, _, _, _, _, _)).
 
@@ -421,9 +415,6 @@ run_invocation(S, Inv, ExitStatus, !IO) :-
                 Search),
             run_compile(S, Format, In, Out, Label, DsrtPath, Dialects, Search,
                 !Status, !IO)
-        ;
-            Inv = inv_project(Dir, NoHeader, Dialects, Search),
-            run_project(S, Dir, NoHeader, Dialects, Search, !Status, !IO)
         ;
             Inv = inv_dump(In, Out, Dialects, Search, Json),
             run_dump(S, In, Out, Dialects, Search, Json, !Status, !IO)
@@ -550,9 +541,6 @@ limp_3_3_1_bundle(bundle_at(Dir), Inv0) = Inv :-
         Inv = inv_compile(In, Out, Format, Label, Dsrt, Dialects,
             Search ++ [Bundle])
     ;
-        Inv0 = inv_project(Sketch, NoHeader, Dialects, Search),
-        Inv = inv_project(Sketch, NoHeader, Dialects, Search ++ [Bundle])
-    ;
         Inv0 = inv_dump(In, Out, Dialects, Search, Json),
         Inv = inv_dump(In, Out, Dialects, Search ++ [Bundle], Json)
     ;
@@ -570,16 +558,24 @@ limp_3_3_1_bundle(bundle_at(Dir), Inv0) = Inv :-
     %@helper
 :- pred parse_args(list(string)::in, invocation::out) is det.
 
-parse_args([], inv_usage("")).
+parse_args([], inv_usage(rcli_1_13_no_arguments)).
 parse_args([A | As], Inv) :-
     ( if A = "--version" then
-        Inv = inv_version
-    else if ( A = "--help" ; A = "-h" ) then
+        ( if As = [] then
+            Inv = inv_version
+        else
+            Inv = inv_usage("`--version` takes no other argument")
+        )
+    else if rcli_1_13_help(A) then
+        Inv = inv_usage("")
+    else if
+        subcommand(A),
+        As = [Next | _],
+        rcli_1_13_help(Next)
+    then
         Inv = inv_usage("")
     else if A = "compile" then
         parse_compile(As, compile_args(no, no, df_text, no, no, [], []), Inv)
-    else if A = "compile-project" then
-        parse_project(As, no, no, [], [], Inv)
     else if A = "dump-schemas" then
         parse_dump(As, no, no, [], [], no, Inv)
     else if A = "dump-ast" then
@@ -589,6 +585,32 @@ parse_args([A | As], Inv) :-
     else
         Inv = inv_usage("unknown subcommand `" ++ A ++ "`")
     ).
+
+    % `--help` or `-h`: at the head of an invocation, or directly after a
+    % subcommand, the usage on standard output and exit 0, whatever follows.
+    % Anywhere later it is an unknown option.
+    %
+    %@spec [RCLI.1.13]
+:- pred rcli_1_13_help(string::in) is semidet.
+
+rcli_1_13_help("--help").
+rcli_1_13_help("-h").
+
+    % An invocation with no arguments parses against nothing: a usage error
+    % ([RCLI.3.1]), exit 2.
+    %
+    %@spec [RCLI.1.13]
+:- func rcli_1_13_no_arguments = string.
+
+rcli_1_13_no_arguments = "no subcommand given; `dsc --help` writes the usage".
+
+    %@helper
+:- pred subcommand(string::in) is semidet.
+
+subcommand("compile").
+subcommand("dump-schemas").
+subcommand("dump-ast").
+subcommand("check").
 
     %@helper
 :- type compile_args
@@ -709,52 +731,6 @@ rcli_3_2_parse_diagnostics(A, As, Parsed) :-
             Parsed = error("`" ++ A ++ "` takes `text` or `json`, not `"
                 ++ Value ++ "`")
         )
-    ).
-
-    %@helper
-:- pred parse_project(list(string)::in, maybe(string)::in, bool::in,
-                      list(string)::in, list(string)::in, invocation::out)
-    is det.
-
-parse_project([], Dir, NoHeader, RevDialects, RevSearch, Inv) :-
-    (
-        Dir = yes(D),
-        Inv = inv_project(D, NoHeader, list.reverse(RevDialects),
-            l_entries(RevSearch))
-    ;
-        Dir = no,
-        Inv = inv_usage("`compile-project` needs a sketch directory")
-    ).
-parse_project([A | As], Dir, NoHeader, RevDialects, RevSearch, Inv) :-
-    ( if ( A = "-L" ; A = "--search-path" ) then
-        (
-            As = [Value | Rest],
-            parse_project(Rest, Dir, NoHeader, RevDialects,
-                [Value | RevSearch], Inv)
-        ;
-            As = [],
-            Inv = inv_usage("`" ++ A ++ "` needs a directory")
-        )
-    else if ( A = "-d" ; A = "--dialect-file" ) then
-        (
-            As = [Value | Rest],
-            parse_project(Rest, Dir, NoHeader, [Value | RevDialects],
-                RevSearch, Inv)
-        ;
-            As = [],
-            Inv = inv_usage("`" ++ A ++ "` needs a file")
-        )
-    else if A = "--no-header" then
-        parse_project(As, Dir, yes, RevDialects, RevSearch, Inv)
-    else if A = "--strip" then
-        Inv = inv_usage("`" ++ A ++ "` is not implemented in this compiler "
-            ++ "yet, and is refused rather than ignored")
-    else if string.prefix(A, "-") then
-        Inv = inv_usage("unknown option `" ++ A ++ "`")
-    else if Dir = no then
-        parse_project(As, yes(A), NoHeader, RevDialects, RevSearch, Inv)
-    else
-        Inv = inv_usage("more than one sketch directory")
     ).
 
     %@helper
@@ -923,19 +899,21 @@ parse_check([A | As], CK, Inv) :-
         Inv = inv_usage("more than one input path")
     ).
 
+    % It lists no option this edition refuses: `--dsrt` parses, so the
+    % compiler can name it in its refusal ([RCLI.1.9]), and is not listed
+    % ([RCLI.1.13]).
+    %
     %@helper
 :- func usage = string.
 
 usage =
     "usage: dsc compile <input.ds | -> -o <output.dsc | ->\n" ++
-    "                   [--filename <name>] [--dsrt <contract.dsrt>]\n" ++
+    "                   [--filename <name>]\n" ++
     "                   [-d <dialect.yaml>]... [-L <dir>]...\n" ++
     "                   [--diagnostics text|json]\n" ++
     "       dsc check <input.ds | -> [--filename <name>] [--dump-ast]\n" ++
     "                 [-d <dialect.yaml>]... [-L <dir>]...\n" ++
     "                 [--diagnostics text|json]\n" ++
-    "       dsc compile-project <sketch-dir> [--no-header] " ++
-    "[-d <dialect.yaml>]... [-L <dir>]...\n" ++
     "       dsc dump-schemas <input.ds> [-o <output>] [--json] " ++
     "[-d <dialect.yaml>]... [-L <dir>]...\n" ++
     "       dsc dump-ast <input.ds | -> [--filename <name>] " ++
@@ -1091,7 +1069,7 @@ input_name(In, Label) = Name :-
 :- func lcap_2_1_5_dsrt_refused = diagnostic.
 
 lcap_2_1_5_dsrt_refused =
-    with_hint(error_at(dv_realtime_deferred, pos(1, 1),
+    with_hint(error_at(dv_realtime_deferred, pos(1, 0),
         "`--dsrt` is refused: the `realtime` contract is not part of this "
             ++ "edition of DS ([LCAP.2.1.5])"),
         "compile without `--dsrt`").
@@ -1139,7 +1117,7 @@ read_contract(In, DsrtPath, Res, !IO) :-
     % - `diagnostics` under `text` is a string, "" when there is none; under
     %   `json` the [RCLI.3.2] document, `null` when there is none.
     %
-    % `astjson_refused` writes no object: a `null` would read as "did not parse".
+    % `astjson_refused` is a compiler fault (`rcli_3_1_unwritable_tree`).
     %
     %@helper
 :- pred run_check(cli_streams::in, diag_format::in, string::in,
@@ -1192,56 +1170,61 @@ check_object(S, Format, Name, Source, Result, !Status, !IO) :-
     parse_front(Source, Front),
     (
         Front = front_stopped(_, _, _, _),
-        Tree = yes("null")
+        TreeJson = "null"
     ;
         Front = front_ok(Cst, Tokens, Trivia),
         astjson_file(Source, Cst, Tokens, Trivia, Dumped),
         (
-            Dumped = astjson_ok(Json),
-            Tree = yes(Json)
+            Dumped = astjson_ok(TreeJson)
         ;
             % A bad escape, which the front end meets only inside a literal:
             % the input does not parse, and the compile reports it.
             Dumped = astjson_stopped(_, _),
-            Tree = yes("null")
+            TreeJson = "null"
         ;
-            Dumped = astjson_refused(pos(Line, Col), Why),
-            Tree = no,
-            fail_with(S, 1, Name ++ ":" ++ string.from_int(Line) ++ ":"
-                ++ string.from_int(Col + 1)
-                ++ ": cannot write the tree: " ++ Why, !Status, !IO)
+            Dumped = astjson_refused(Pos, Why),
+            unexpected($pred, rcli_3_1_unwritable_tree(Name, Pos, Why))
         )
     ),
+    Diags = result_diagnostics(Result),
     (
-        Tree = no
-    ;
-        Tree = yes(TreeJson),
-        Diags = result_diagnostics(Result),
+        Diags = [],
         (
-            Diags = [],
-            (
-                Format = df_text,
-                DiagJson = json_quote("")
-            ;
-                Format = df_json,
-                DiagJson = "null"
-            )
+            Format = df_text,
+            DiagJson = json_quote("")
         ;
-            Diags = [_ | _],
-            Text = diagnostics_text(Format, Name, Source, Diags),
-            (
-                Format = df_text,
-                % As standard error would carry it, its newline included.
-                DiagJson = json_quote(Text ++ "\n")
-            ;
-                Format = df_json,
-                DiagJson = Text
-            )
-        ),
-        io.write_string(S ^ cs_out, "{\"tree\":" ++ TreeJson
-            ++ ",\"diagnostics\":" ++ DiagJson ++ "}\n", !IO),
-        !:Status = result_status(Result)
-    ).
+            Format = df_json,
+            DiagJson = "null"
+        )
+    ;
+        Diags = [_ | _],
+        Text = diagnostics_text(Format, Name, Source, Diags),
+        (
+            Format = df_text,
+            % As standard error would carry it, its newline included.
+            DiagJson = json_quote(Text ++ "\n")
+        ;
+            Format = df_json,
+            DiagJson = Text
+        )
+    ),
+    io.write_string(S ^ cs_out, "{\"tree\":" ++ TreeJson
+        ++ ",\"diagnostics\":" ++ DiagJson ++ "}\n", !IO),
+    !:Status = result_status(Result).
+
+    % The parser admits every span `dsc.astjson` reads only in a shape its
+    % expression reader takes: a `time_expr` for a `cooldown`, a `within` and a
+    % `ttl` ([LGRA.6.1], [LGRA.2.8.1]), one literal token for a `tolerance` and a
+    % `capacity`. A span it refuses is this compiler failing to finish an
+    % invocation it accepted, never the program's defect, so it is an internal
+    % compiler error, exit 3, with this reason ([RCLI.3.1]).
+    %
+    %@spec [RCLI.3.1]
+:- func rcli_3_1_unwritable_tree(string, pos, string) = string.
+
+rcli_3_1_unwritable_tree(Name, pos(Line, Col), Why) =
+    Name ++ ":" ++ string.from_int(Line) ++ ":" ++ string.from_int(Col + 1)
+        ++ ": cannot write the tree: " ++ Why.
 
 %-----------------------------------------------------------------------------%
 % dump-ast -- the syntax tree `ds_ast` reads (tools/ds_ast/DESIGN.md)
@@ -1249,7 +1232,7 @@ check_object(S, Format, Name, Source, Result, !Status, !IO) :-
 
     % Syntax only: nothing is resolved or validated.
     %
-    % `astjson_refused` has no registered code, so it stays a `dsc:` line.
+    % `astjson_refused` is a compiler fault (`rcli_3_1_unwritable_tree`).
     %
     %@spec [RCLI.1.10]
 :- pred rcli_1_10_dump_ast(cli_streams::in, diag_format::in, string::in,
@@ -1274,10 +1257,8 @@ rcli_1_10_dump_ast(S, Format, In, Label, Out, !Status, !IO) :-
             Front = front_ok(Cst, Tokens, Trivia),
             astjson_file(Source, Cst, Tokens, Trivia, Dumped),
             (
-                Dumped = astjson_refused(pos(Line, Col), Why),
-                fail_with(S, 1, Name ++ ":" ++ string.from_int(Line) ++ ":"
-                    ++ string.from_int(Col + 1)
-                    ++ ": cannot write the tree: " ++ Why, !Status, !IO)
+                Dumped = astjson_refused(Pos, Why),
+                unexpected($pred, rcli_3_1_unwritable_tree(Name, Pos, Why))
             ;
                 % A bad escape, which the front end meets only inside a
                 % literal: rendered as `compile` renders it, with its code.
@@ -1735,218 +1716,6 @@ write_artefact_file(S, Out, Bytes, !Status, !IO) :-
 
 fail_with(S, Code, Message, _, Code, !IO) :-
     io.format(S ^ cs_err, "dsc: %s\n", [s(Message)], !IO).
-
-%-----------------------------------------------------------------------------%
-% compile-project -- [NGST.4.3], [RCLI.1.4]
-%-----------------------------------------------------------------------------%
-
-    % Every `.ds` under `<Dir>/rules/`, beside each a `.dsc` and a `_dsc.h`. One
-    % file failing does not stop the others: the run exits 1 at the end.
-    %
-    %@helper
-:- pred run_project(cli_streams::in, string::in, bool::in, list(string)::in,
-                    list(search_dir)::in, int::in, int::out,
-                    io::di, io::uo) is det.
-
-run_project(S, Dir, NoHeader, DialectFiles, Search, !Status, !IO) :-
-    RulesDir = Dir ++ "/rules",
-    io.file_type(yes, Dir, DirType, !IO),
-    io.file_type(yes, RulesDir, RulesType, !IO),
-    ( if DirType = ok(directory) then
-        ( if RulesType = ok(directory) then
-            load_dialects(DialectFiles, builtin_registry, Loaded, !IO),
-            (
-                Loaded = dialects_error(Why),
-                fail_with(S, 2, Why, !Status, !IO)
-            ;
-                Loaded = dialects_ok(Env),
-                read_libraries(Search, LibRes, !IO),
-                (
-                    LibRes = error(Why),
-                    fail_with(S, 2, Why, !Status, !IO)
-                ;
-                    LibRes = ok(Libraries, LibraryPaths, Ambiguous,
-                        LibraryCompanions),
-                    project_files(S, Env, RulesDir, NoHeader, Libraries,
-                        LibraryPaths, Ambiguous, LibraryCompanions, !Status,
-                        !IO)
-                )
-            )
-        else
-            fail_with(S, 2, "no rules/ directory under " ++ Dir, !Status, !IO)
-        )
-    else
-        fail_with(S, 2, "sketch directory not found: " ++ Dir, !Status, !IO)
-    ).
-
-    % Sorted by path, so the order does not depend on the filesystem's.
-    %
-    %@helper
-:- pred project_files(cli_streams::in, registry::in, string::in, bool::in,
-                      library_sources::in, map(string, string)::in,
-                      map(string, list(string))::in, map(string, string)::in,
-                      int::in, int::out, io::di, io::uo) is det.
-
-project_files(S, Env, RulesDir, NoHeader, Libraries, LibraryPaths, Ambiguous,
-        LibraryCompanions, !Status, !IO) :-
-    dir.recursive_foldl2(collect_ds, RulesDir, no, [], Walked, !IO),
-    (
-        Walked = error(_, Error),
-        fail_with(S, 2, "cannot read " ++ RulesDir ++ ": "
-            ++ io.error_message(Error), !Status, !IO)
-    ;
-        Walked = ok(Found),
-        list.sort(Found, Paths),
-        (
-            Paths = [],
-            fail_with(S, 2, "no .ds files found under " ++ RulesDir,
-                !Status, !IO)
-        ;
-            Paths = [_ | _],
-            list.foldl3(
-                project_file(S, Env, RulesDir, NoHeader, Libraries,
-                    LibraryPaths, Ambiguous, LibraryCompanions),
-                Paths, 0, Failed, !Status, !IO),
-            ( if Failed > 0 then
-                fail_with(S, 1, "compile-project: " ++ string.from_int(Failed)
-                    ++ " file(s) failed", !Status, !IO)
-            else
-                true
-            )
-        )
-    ).
-
-    %@helper
-:- pred collect_ds(string::in, string::in, io.file_type::in, bool::out,
-                   list(string)::in, list(string)::out, io::di, io::uo)
-    is det.
-
-collect_ds(DirName, BaseName, FileType, yes, !Paths, !IO) :-
-    ( if FileType = regular_file, string.suffix(BaseName, ".ds") then
-        !:Paths = [DirName ++ "/" ++ BaseName | !.Paths]
-    else
-        true
-    ).
-
-    %@helper
-:- pred project_file(cli_streams::in, registry::in, string::in, bool::in,
-                     library_sources::in, map(string, string)::in,
-                     map(string, list(string))::in, map(string, string)::in,
-                     string::in, int::in, int::out, int::in, int::out,
-                     io::di, io::uo) is det.
-
-project_file(S, Env, RulesDir, NoHeader, Libraries, LibraryPaths, Ambiguous,
-        LibraryCompanions, Path, !Failed, !Status, !IO) :-
-    io.read_named_file_as_string(Path, SourceRes, !IO),
-    (
-        SourceRes = error(Error),
-        io.format(S ^ cs_err, "dsc: cannot read %s: %s\n",
-            [s(Path), s(io.error_message(Error))], !IO),
-        !:Failed = !.Failed + 1
-    ;
-        SourceRes = ok(Source),
-        read_program_companion(Path, CompanionRes, !IO),
-        (
-            CompanionRes = error(Why),
-            io.format(S ^ cs_err, "dsc: %s\n", [s(Why)], !IO),
-            !:Failed = !.Failed + 1
-        ;
-            CompanionRes = ok(Companion),
-            project_compile(S, Env, RulesDir, NoHeader, Libraries,
-                source_labels(Path, LibraryPaths, Ambiguous,
-                    companions(Companion, LibraryCompanions)),
-                Source, !Failed, !Status, !IO)
-        )
-    ).
-
-    %@helper
-:- pred project_compile(cli_streams::in, registry::in, string::in, bool::in,
-                        library_sources::in, source_labels::in, string::in,
-                        int::in, int::out, int::in, int::out,
-                        io::di, io::uo) is det.
-
-project_compile(S, Env, RulesDir, NoHeader, Libraries, Labels, Source,
-        !Failed, !Status, !IO) :-
-    Path = Labels ^ sl_file,
-    ( if string.remove_prefix(RulesDir ++ "/", Path, Rel0) then
-        Rel = Rel0
-    else
-        Rel = Path
-    ),
-    (
-        % [LCAP.2.1.5]: no `.dsrt` is read.
-        Dsrt = dsrt_absent,
-        compile_labelled_in(Env, as_written, yes(Libraries), Dsrt, Labels,
-            Source, Result),
-        (
-            Result = compiled(Bytes, Warnings, _),
-            report_warnings(S, df_text, Path, Source, Warnings, !IO),
-            Stem = source_stem(Path),
-            DscPath = Stem ++ ".dsc",
-            write_artefact(S, DscPath, Bytes, !Status, !IO),
-            io.format(S ^ cs_out, "  %s → %s (%d bytes)\n",
-                [s(Rel), s(base_name(DscPath)), i(list.length(Bytes))], !IO),
-            (
-                NoHeader = yes
-            ;
-                NoHeader = no,
-                Symbol = embed_symbol(base_name(Stem)),
-                HeaderPath = Stem ++ "_dsc.h",
-                write_embed_header(S, HeaderPath, Bytes, Symbol, !Status, !IO),
-                io.format(S ^ cs_out, "  %s → %s (%s_DSC, %s_DSC_LEN)\n",
-                    [s(Rel), s(base_name(HeaderPath)), s(Symbol), s(Symbol)],
-                    !IO)
-            )
-        ;
-            Result = compile_rejected(_),
-            report(S, df_text, Path, "", Source, Result, !Status, !IO),
-            !:Failed = !.Failed + 1
-        ;
-            Result = compile_stopped(_, _, _, _),
-            report(S, df_text, Path, "", Source, Result, !Status, !IO),
-            !:Failed = !.Failed + 1
-        )
-    ).
-
-    %@helper
-:- func source_stem(string) = string.
-
-source_stem(Path) =
-    ( if string.remove_suffix(Path, ".ds", Stem) then Stem else Path ).
-
-    %@helper
-:- func base_name(string) = string.
-
-base_name(Path) =
-    ( if dir.basename(Path, Base) then Base else Path ).
-
-    % The C identifier stem: upper-cased, every character outside `[A-Z0-9]`
-    % replaced by `_`.
-    %
-    %@helper
-:- func embed_symbol(string) = string.
-
-embed_symbol(Stem) =
-    string.from_char_list(list.map(
-        ( func(C) = ( if ( char.is_upper(C) ; char.is_digit(C) ) then C
-                      else '_' ) ),
-        string.to_char_list(string.to_upper(Stem)))).
-
-    %@helper
-:- pred write_embed_header(cli_streams::in, string::in, list(uint8)::in,
-                           string::in, int::in, int::out,
-                           io::di, io::uo) is det.
-
-write_embed_header(S, Path, Bytes, Symbol, !Status, !IO) :-
-    Hex = string.join_list(", ",
-        list.map((func(B) = string.format("0x%02x", [i(uint8.to_int(B))])),
-            Bytes)),
-    Text = "/* Generated by dsc compile-project — do not edit */\n"
-        ++ "static const uint8_t " ++ Symbol ++ "_DSC[] = { " ++ Hex
-        ++ " };\n"
-        ++ "static const size_t  " ++ Symbol ++ "_DSC_LEN = "
-        ++ string.from_int(list.length(Bytes)) ++ "u;\n",
-    write_text(S, Path, Text, !Status, !IO).
 
     %@helper
 :- pred write_text(cli_streams::in, string::in, string::in, int::in, int::out,

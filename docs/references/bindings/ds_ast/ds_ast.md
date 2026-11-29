@@ -95,7 +95,7 @@ Returns the `.dsc` artefact for `node`, by running `dsc compile` on the text `un
 | `dialect_files` | dialect definitions registered first, in order |
 | `dsc` | the compiler, as [Which `dsc` runs](#which-dsc-runs) states |
 
-Each diagnostic is reported at a node: the deepest node with a `lineno` written on the diagnostic's line of the text, at that node's `lineno` and `col_offset`, under `filename`. Where no node on the line has a `lineno`, the location is `None`. Each warning of a program `dsc` accepts is issued through `warnings` as a [`DSSyntaxWarning`](#dssyntaxwarning).
+A diagnostic whose `dsc` span names `filename` is reported at a node: the deepest node with a `lineno` written on the diagnostic's line of the text, at that node's `lineno` and `col_offset`, under `filename`. Where no node on the line has a `lineno`, the location is `None`. A diagnostic in any other file the compile reads keeps the file, line and column [`dsc`](inv:author:std:doc#tools/dsc) named, and has no node. Each warning of a program `dsc` accepts is issued through `warnings` as a [`DSSyntaxWarning`](#dssyntaxwarning), at the file and line it is reported at.
 
 | Raises | Condition |
 |---|---|
@@ -105,7 +105,7 @@ Each diagnostic is reported at a node: the deepest node with a `lineno` written 
 | `RuntimeError` | `dsc` exits with a status other than `0` or `1`, writes no diagnostics document, or refuses the program and reports no error |
 | `FileNotFoundError` | no `dsc` is found |
 
-*(Source: tools/ds_ast/ds_ast/_parse.py, Spec: [RCLI.3.2])*
+*(Source: tools/ds_ast/ds_ast/_parse.py, Spec: [RCLI.1.9], [RCLI.3.2])*
 
 ## Errors
 
@@ -115,7 +115,7 @@ Each diagnostic is reported at a node: the deepest node with a `lineno` written 
 
 A program `dsc` refused, shaped like `SyntaxError`.
 
-`lineno` is 1-based, and `offset` is the 1-based column. `code` is the compiler's diagnostic code. From `compile` it also carries `node`, the node the diagnostic is reported at, or `None`; `generated`, the line and column `dsc` named in the text `unparse` wrote; and `diagnostics`, every diagnostic of the refusal in `dsc`'s order, this one first.
+`lineno` is 1-based, and `offset` is the 1-based column. `code` is the compiler's diagnostic code. From `compile` it also carries `node`, the node the diagnostic is reported at, or `None`; `generated`, the line and column `dsc` named in the text `unparse` wrote; and `diagnostics`, every diagnostic of the refusal in `dsc`'s order, this one first. For a diagnostic in another file the compile reads, `node` and `generated` are `None`, and `filename`, `lineno` and `offset` are `dsc`'s.
 
 *(Source: tools/ds_ast/ds_ast/_parse.py)*
 
@@ -125,7 +125,7 @@ A program `dsc` refused, shaped like `SyntaxError`.
 
 A warning `dsc` gave about a program it accepted, issued by `compile`.
 
-It carries `msg`, `filename`, `lineno`, `offset`, `code`, `node` and `generated`, as `DSSyntaxError` does.
+It carries `msg`, `filename`, `lineno`, `offset`, `code`, `node` and `generated`, as `DSSyntaxError` does. `generated` is a `tuple[int, int]` or `None`.
 
 *(Source: tools/ds_ast/ds_ast/_parse.py)*
 

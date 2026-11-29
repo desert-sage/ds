@@ -4,8 +4,8 @@
 % test_cli -- the `dsc` command line, run in-process.
 %
 % The command line's contract: its exit codes, `-L` both ways, `-d`, standard
-% input and output, the refused flags, and what `dump-ast`, `compile-project`,
-% `dump-schemas` and `check` write. Each case calls `dsc.cli.run` -- the body
+% input and output, the refused flags, and what `dump-ast`, `dump-schemas` and
+% `check` write. Each case calls `dsc.cli.run` -- the body
 % `dsc_cli.main` runs -- with an argument list and four streams over files, and
 % reads back the exit status and what was written. Only `main`'s own three
 % lines are outside it.
@@ -266,15 +266,18 @@ run(Pass, Fail, !IO) :-
             Program = "use default\n\n" ++ Library,
             write_file("smoke_prog.ds", Program, !IO),
             cases_compile(!T, !IO),
+            cases_help(!T, !IO),
+            cases_wording(!T, !IO),
             cases_import(!T, !IO),
+            cases_qualified_names(!T, !IO),
             cases_bundle(!T, !IO),
             test_rdsc_14_2_3_bundled_name_is_install_independent(!T, !IO),
             test_rcli_1_11_no_bundled_library_refuses(!T, !IO),
-            cases_project(!T, !IO),
             cases_dump_schemas(!T, !IO),
             cases_dump_schemas_json(!T, !IO),
             cases_dialect(!T, !IO),
             cases_dump_ast(!T, !IO),
+            cases_cooldown_span(!T, !IO),
             cases_check(Program, Library, !T, !IO),
             cases_stdin(Program, !T, !IO),
             cases_refused(!T, !IO),
@@ -282,12 +285,280 @@ run(Pass, Fail, !IO) :-
             cases_large(!T, !IO),
             cases_byte_indexes(!T, !IO),
             cases_scaling(!T, !IO),
-            cases_internal_error(!T, !IO),
-            test_rcli_1_4_project_ends_at_exit_3(!T, !IO)
+            cases_internal_error(!T, !IO)
         ),
         Pass = !.T ^ t_pass,
         Fail = !.T ^ t_fail
     ).
+
+    % A `cooldown` duration is a `time_expr` ([LGRA.6.1], [LGRA.2.8.1]), so
+    % `cooldown 5_s +` does not parse ([RCLI.5.4]). `dump-ast` reports it as
+    % `compile` does, exit 1 with DS_PARSE_GENERIC, and writes no tree
+    % ([RCLI.1.10]). The control is `cooldown -5_min`: the parser admits that
+    % sign so the validator can refuse it with its own code ([LCDB.5.5]), and
+    % `dump-ast`, which validates nothing, writes its tree.
+    %
+:- pred cases_cooldown_span(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_cooldown_span(!T, !IO) :-
+    Bad = "schema Trig scope logical:\n    v: Int key\n\n"
+        ++ "rule r cooldown 5_s +:\n    Trig\n->\n    log info \"x\"\n",
+    invoke(["dump-ast", "-"], Bad, D, !IO),
+    invoke(["compile", "-", "-o", "cli_cooldown.dsc"], Bad, C, !IO),
+    remove("cli_cooldown.dsc", !IO),
+    % @spec [RCLI.1.10]
+    check("[RCLI.1.10] `dump-ast` on `cooldown 5_s +`: exit 1 with the "
+            ++ "DS_PARSE_GENERIC diagnostic `compile` reports, and no tree",
+        ( if
+            D ^ o_status = 1,
+            D ^ o_out = "",
+            string.sub_string_search(D ^ o_err, "DS_PARSE_GENERIC", _),
+            C ^ o_status = 1,
+            string.sub_string_search(C ^ o_err, "DS_PARSE_GENERIC", _)
+        then yes else no ), !T, !IO),
+    Signed = "schema Trig scope logical:\n    v: Int key\n\n"
+        ++ "rule r cooldown -5_min:\n    Trig\n->\n    log info \"x\"\n",
+    invoke(["dump-ast", "-"], Signed, S, !IO),
+    % @spec [RCLI.1.10]
+    check("[RCLI.1.10] the control: `dump-ast` on `cooldown -5_min` writes "
+            ++ "its tree, exit 0",
+        ( if
+            S ^ o_status = 0,
+            string.prefix(S ^ o_out, "{\"_type\":\"Module\""),
+            S ^ o_err = ""
+        then yes else no ), !T, !IO).
+
+    % `--help` and `-h` ([RCLI.1.13]). At the head, and directly after each
+    % subcommand, each writes the usage to standard output, nothing to standard
+    % error, and exits 0. The usage the head gives is the reference, and its
+    % first line is pinned, so a run that wrote nothing cannot match itself.
+    % Directly after a subcommand the compiler reads no input, so a missing
+    % file after `--help` is not looked for. Later in the arguments `--help` is
+    % an unknown option, exit 2. A bare `dsc` is a usage error, exit 2, with
+    % the usage on standard error. The usage lists no option this edition
+    % refuses, and `--dsrt` is still refused ([RCLI.1.9]).
+    %
+:- pred cases_help(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_help(!T, !IO) :-
+    invoke(["--help"], "", Head, !IO),
+    Usage = Head ^ o_out,
+    % @spec [RCLI.1.13]
+    check("[RCLI.1.13] `dsc --help` writes the usage to standard output, "
+            ++ "nothing to standard error, and exits 0",
+        ( if
+            Head ^ o_status = 0,
+            string.prefix(Usage, "usage: dsc "),
+            Head ^ o_err = ""
+        then yes else no ), !T, !IO),
+    Subcommands = ["compile", "dump-schemas", "dump-ast", "check"],
+    HelpArgs = [["-h"]] ++ list.condense(list.map(
+        ( func(Sub) = [[Sub, "--help"], [Sub, "-h"]] ), Subcommands)),
+    list.foldl2(help_writes_usage(Usage), HelpArgs, !T, !IO),
+    invoke(["check", "--help", "cli_help_nowhere.ds"], "", NoInput, !IO),
+    % @spec [RCLI.1.13]
+    check("[RCLI.1.13] `dsc check --help <missing file>` reads no input: "
+            ++ "the usage, exit 0",
+        ( if
+            NoInput ^ o_status = 0,
+            NoInput ^ o_out = Usage,
+            NoInput ^ o_err = ""
+        then yes else no ), !T, !IO),
+    remove("cli_help.dsc", !IO),
+    invoke(["compile", "smoke_prog.ds", "--help", "-o", "cli_help.dsc"], "",
+        Late, !IO),
+    absent("cli_help.dsc", LateNone, !IO),
+    % @spec [RCLI.1.13]
+    check("[RCLI.1.13] `--help` after a subcommand's input is an unknown "
+            ++ "option: exit 2, nothing on standard output, nothing written",
+        ( if
+            Late ^ o_status = 2,
+            Late ^ o_out = "",
+            string.sub_string_search(Late ^ o_err, "unknown option `--help`",
+                _),
+            LateNone = yes
+        then yes else no ), !T, !IO),
+    invoke([], "", Bare, !IO),
+    % @spec [RCLI.1.13]
+    check("[RCLI.1.13] a bare `dsc` is a usage error: exit 2, the usage on "
+            ++ "standard error, nothing on standard output",
+        ( if
+            Bare ^ o_status = 2,
+            Bare ^ o_out = "",
+            string.sub_string_search(Bare ^ o_err, "usage: dsc ", _)
+        then yes else no ), !T, !IO),
+    % @spec [RCLI.1.13]
+    check("[RCLI.1.13] the usage does not list `--dsrt`, which this edition "
+            ++ "refuses",
+        ( if
+            string.prefix(Usage, "usage: dsc "),
+            not string.sub_string_search(Usage, "--dsrt", _)
+        then yes else no ), !T, !IO),
+    read_text("smoke_prog.ds", Program, !IO),
+    remove("cli_help.dsc", !IO),
+    invoke(["compile", "-", "--dsrt", "cli_help.dsrt", "-o", "cli_help.dsc"],
+        Program, Dsrt, !IO),
+    absent("cli_help.dsc", DsrtNone, !IO),
+    % @spec [RCLI.1.13]
+    check("[RCLI.1.13] `compile --dsrt`, unlisted, is still refused as "
+            ++ "deferred: exit 1, nothing written",
+        ( if
+            Dsrt ^ o_status = 1,
+            string.sub_string_search(Dsrt ^ o_err,
+                "DS_VALIDATE_REALTIME_DEFERRED", _),
+            DsrtNone = yes
+        then yes else no ), !T, !IO).
+
+:- pred help_writes_usage(string::in, list(string)::in, tally::in, tally::out,
+                          io::di, io::uo) is det.
+
+help_writes_usage(Usage, Args, !T, !IO) :-
+    invoke(Args, "", H, !IO),
+    % @spec [RCLI.1.13]
+    check("[RCLI.1.13] `dsc " ++ string.join_list(" ", Args) ++ "` writes "
+            ++ "the usage to standard output, nothing to standard error, and "
+            ++ "exits 0",
+        ( if
+            H ^ o_status = 0,
+            string.prefix(Usage, "usage: dsc "),
+            H ^ o_out = Usage,
+            H ^ o_err = ""
+        then yes else no ), !T, !IO).
+
+    % What a refusal says, where wordings are free and the codes stay
+    % ([RCLI.5.1]), and where a clause fixes the wording or the behaviour:
+    %
+    % - a rule with `:` and no pattern block, and one with `->` and no action,
+    %   say so rather than "expected `:` ... found `:`";
+    % - a tab is "tab character at line N, column M" ([LLEX.3.2]);
+    % - a byte-order mark past the first position is named, and a leading one
+    %   is stripped silently ([LLEX.1.2]);
+    % - `DS_VALIDATE_NOT_A_PROGRAM` and the `--dsrt` refusal, which have no
+    %   source position of their own, point at line 1, column 1;
+    % - `--version` takes no other argument: a usage error, exit 2.
+    %
+:- pred cases_wording(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_wording(!T, !IO) :-
+    Schema = "use default\n\nschema T scope logical:\n    k: Int key\n\n",
+    invoke(["compile", "-", "-o", "cli_wording.dsc"], Schema ++ "rule x:\n",
+        NoLhs, !IO),
+    check("`rule x:` with no pattern block: exit 1, and the message says the "
+            ++ "rule matches no patterns",
+        ( if
+            NoLhs ^ o_status = 1,
+            string.sub_string_search(NoLhs ^ o_err, "matches no patterns", _),
+            not string.sub_string_search(NoLhs ^ o_err, "found `:`", _)
+        then yes else no ), !T, !IO),
+    invoke(["compile", "-", "-o", "cli_wording.dsc"],
+        Schema ++ "rule x:\n    T\n->\n", NoRhs, !IO),
+    check("a rule with `->` and no action: exit 1, and the message says its "
+            ++ "body is empty",
+        ( if
+            NoRhs ^ o_status = 1,
+            string.sub_string_search(NoRhs ^ o_err, "has an empty body", _),
+            not string.sub_string_search(NoRhs ^ o_err, "found dedent", _)
+        then yes else no ), !T, !IO),
+    invoke(["compile", "-", "-o", "cli_wording.dsc"],
+        "use default\n\nschema T scope logical:\n\tk: Int key\n", Tab, !IO),
+    % @spec [LLEX.3.2]
+    check("[LLEX.3.2] a tab in indentation: exit 1, \"tab character at line "
+            ++ "4, column 1\"",
+        ( if
+            Tab ^ o_status = 1,
+            string.sub_string_search(Tab ^ o_err,
+                "tab character at line 4, column 1", _)
+        then yes else no ), !T, !IO),
+    invoke(["compile", "-", "-o", "cli_wording.dsc"],
+        Schema ++ "\uFEFFrule x:\n    T t\n->\n    log info \"{t.k}\"\n",
+        MidBom, !IO),
+    % @spec [LLEX.1.2]
+    check("[LLEX.1.2] a byte-order mark past the first position: exit 1, "
+            ++ "and the message names it",
+        ( if
+            MidBom ^ o_status = 1,
+            string.sub_string_search(MidBom ^ o_err, "byte-order mark", _)
+        then yes else no ), !T, !IO),
+    remove("cli_wording.dsc", !IO),
+    invoke(["compile", "-", "-o", "cli_wording.dsc"],
+        "\uFEFF" ++ Schema ++ "rule x:\n    T t\n->\n    log info \"{t.k}\"\n",
+        LeadBom, !IO),
+    non_empty_file("cli_wording.dsc", Wrote, !IO),
+    remove("cli_wording.dsc", !IO),
+    % @spec [LLEX.1.2]
+    check("[LLEX.1.2] a leading byte-order mark is stripped silently: exit 0, "
+            ++ "nothing on standard error, and the artefact written",
+        ( if
+            LeadBom ^ o_status = 0,
+            LeadBom ^ o_err = "",
+            Wrote = yes
+        then yes else no ), !T, !IO),
+    invoke(["compile", "-", "-o", "cli_wording.dsc", "--diagnostics", "json"],
+        "schema T scope logical:\n    k: Int key\n", Lib, !IO),
+    check("`DS_VALIDATE_NOT_A_PROGRAM` points at line 1, column 1",
+        ( if
+            Lib ^ o_status = 1,
+            string.sub_string_search(Lib ^ o_err, "DS_VALIDATE_NOT_A_PROGRAM",
+                _),
+            string.sub_string_search(Lib ^ o_err,
+                "\"start\":{\"line\":1,\"column\":1}", _)
+        then yes else no ), !T, !IO),
+    read_text("smoke_prog.ds", Program, !IO),
+    invoke(["compile", "-", "--dsrt", "cli_wording.dsrt", "-o",
+        "cli_wording.dsc", "--diagnostics", "json"], Program, Dsrt, !IO),
+    remove("cli_wording.dsc", !IO),
+    check("the `--dsrt` refusal points at line 1, column 1",
+        ( if
+            Dsrt ^ o_status = 1,
+            string.sub_string_search(Dsrt ^ o_err,
+                "DS_VALIDATE_REALTIME_DEFERRED", _),
+            string.sub_string_search(Dsrt ^ o_err,
+                "\"start\":{\"line\":1,\"column\":1}", _)
+        then yes else no ), !T, !IO),
+    invoke(["--version", "extra"], "", Extra, !IO),
+    check("`dsc --version extra` is a usage error: exit 2, nothing on "
+            ++ "standard output",
+        ( if
+            Extra ^ o_status = 2,
+            Extra ^ o_out = ""
+        then yes else no ), !T, !IO),
+    Use = "use default\n\n",
+    Reading = "schema Reading scope logical:\n    k: Int key\n\n",
+    invoke(["compile", "-", "-o", "cli_wording.dsc"],
+        Use ++ Reading ++ "rule x:\n    Readng r\n->\n    log info \"{r.k}\"\n",
+        Slip, !IO),
+    check("an unknown schema one slip from a declared one: exit 1, and the "
+            ++ "hint names it",
+        ( if
+            Slip ^ o_status = 1,
+            string.sub_string_search(Slip ^ o_err, "unknown schema `Readng`", _),
+            string.sub_string_search(Slip ^ o_err, "did you mean `Reading`?", _)
+        then yes else no ), !T, !IO),
+    invoke(["compile", "-", "-o", "cli_wording.dsc"],
+        Use ++ Reading ++ "rule x:\n    Reading r\n->\n    lgo info \"{r.k}\"\n",
+        Action, !IO),
+    check("a rule body's line beginning one slip from an action keyword: exit "
+            ++ "1, and the message names the keyword",
+        ( if
+            Action ^ o_status = 1,
+            string.sub_string_search(Action ^ o_err,
+                "`lgo` begins no action", _),
+            string.sub_string_search(Action ^ o_err, "did you mean `log`?", _)
+        then yes else no ), !T, !IO),
+    invoke(["compile", "-", "-o", "cli_wording.dsc"],
+        Use ++ "from distance import haversine\n\n" ++ Reading
+            ++ "rule x:\n    Reading r\n->\n    log info \"{r.k}\"\n",
+        Import, !IO),
+    check("an import of a name a builtin module does not carry: exit 1, and "
+            ++ "the hint lists the module's functions",
+        ( if
+            Import ^ o_status = 1,
+            string.sub_string_search(Import ^ o_err, "`haversine`", _),
+            string.sub_string_search(Import ^ o_err, "`distance` exports ", _),
+            string.sub_string_search(Import ^ o_err, "`great_circle`", _),
+            string.sub_string_search(Import ^ o_err, "`euclidean`", _)
+        then yes else no ), !T, !IO),
+    remove("cli_wording.dsc", !IO).
 
     % `--version`, a compile, a library refused, a refusal.
     %
@@ -401,6 +672,34 @@ cases_import(!T, !IO) :-
     check("[LIMP.2.1.6] `import util` with only `util/shapes.ds` is "
             ++ "DS_VALIDATE_UNKNOWN_LIBRARY, exit 1",
         unknown_library(Namespace), !T, !IO).
+
+    % A diagnostic names a whole-library import's schema as the author wrote
+    % it, `feed.Message`. The program is
+    % `LTIM.2.7.3_a_library_schemas_ttl_bounds_the_window`'s, compiled from
+    % files under `-L`, so the library loads. PATH:
+    % `dsc.validate.window_exceeds_ttl`, through `dsc.resolve.type_ref_text`.
+    %
+:- pred cases_qualified_names(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_qualified_names(!T, !IO) :-
+    make_dir("cli_qualified_lib", !IO),
+    write_file("cli_qualified_lib/feed.ds",
+        "schema Message scope ttl 10_s:\n    ts: Time\n", !IO),
+    write_file("cli_qualified.ds",
+        "use default\n\nimport feed\n\nschema Trig scope logical:\n"
+        ++ "    id: Int key\n\nrule quiet:\n    Trig\n"
+        ++ "    no feed.Message within 60_s\n->\n    log info \"quiet\"\n", !IO),
+    invoke(["compile", "cli_qualified.ds", "-o", "cli_qualified.dsc",
+        "-L", "cli_qualified_lib"], "", Q, !IO),
+    check("a window past a library schema's TTL names `feed.Message`, and no "
+            ++ "diagnostic holds a `;` -- " ++ Q ^ o_err,
+        ( if
+            Q ^ o_status = 1,
+            string.sub_string_search(Q ^ o_err,
+                "DS_VALIDATE_WITHIN_EXCEEDS_TTL", _),
+            string.sub_string_search(Q ^ o_err, "reads `feed.Message`", _),
+            not string.sub_string_search(Q ^ o_err, ";", _)
+        then yes else no ), !T, !IO).
 
 :- func unknown_library(outcome) = bool.
 
@@ -551,9 +850,9 @@ source_file(R0) = File :-
     % [RCLI.1.11]: a compiler that does not find its bundled library resolves
     % nothing. One program, which reads `5_kg` with no import, so it needs
     % `units.core` ([LUNI.4.1.2]):
-    %   - with no bundle, `compile`, `compile-project` and `dump-schemas` exit 2
-    %     and name where they looked, and write nothing; `dump-ast`, which
-    %     resolves no name, exits 0;
+    %   - with no bundle, `compile` and `dump-schemas` exit 2 and name where
+    %     they looked, and write nothing; `dump-ast`, which resolves no name,
+    %     exits 0;
     %   - the control: the same program with the bundle compiles, exit 0, and
     %     the artefact is written.
     % Then through the real program, to drive `dsc_cli`'s lookup too
@@ -584,13 +883,6 @@ test_rcli_1_11_no_bundled_library_refuses(!T, !IO) :-
                 "cli_nowhere/share/ds/stdlib", _),
             NoArtefact = yes
         then yes else no ), !T, !IO),
-    make_dir("cli_kg_sketch/rules", !IO),
-    write_file("cli_kg_sketch/rules/a.ds", "use default\n\nschema S:\n"
-        ++ "    v: Int\n", !IO),
-    invoke_bundled(["compile-project", "cli_kg_sketch"], Missing, "", Project,
-        !IO),
-    check("[RCLI.1.11] with no bundle, `compile-project` exits 2",
-        status_is(2, Project), !T, !IO),
     invoke_bundled(["dump-schemas", "cli_kg.ds"], Missing, "", Dump, !IO),
     check("[RCLI.1.11] with no bundle, `dump-schemas` exits 2",
         status_is(2, Dump), !T, !IO),
@@ -700,33 +992,6 @@ test_rcli_1_11_a_link_is_followed(!T, !IO) :-
             LoopNone = yes
         then yes else no ), !T, !IO).
 
-    % compile-project: a sketch with two rule files, one in a subdirectory,
-    % yields a `.dsc` and a `_dsc.h` beside each, the header naming the symbol
-    % the reference's rule gives (`sub/b.ds` -> `B_DSC`).
-    %
-:- pred cases_project(tally::in, tally::out, io::di, io::uo) is det.
-
-cases_project(!T, !IO) :-
-    read_text("smoke_prog.ds", Program, !IO),
-    make_dir("smoke_sketch/rules/sub", !IO),
-    write_file("smoke_sketch/rules/a.ds", Program, !IO),
-    write_file("smoke_sketch/rules/sub/b.ds", Program, !IO),
-    Outputs = ["smoke_sketch/rules/a.dsc", "smoke_sketch/rules/a_dsc.h",
-               "smoke_sketch/rules/sub/b.dsc", "smoke_sketch/rules/sub/b_dsc.h"],
-    list.foldl(remove, Outputs, !IO),
-    invoke(["compile-project", "smoke_sketch"], "", P, !IO),
-    check("[RCLI.1.4] `compile-project` exits 0", status_is(0, P), !T, !IO),
-    list.foldl2(
-        ( pred(F::in, T0::in, T1::out, IO0::di, IO1::uo) is det :-
-            non_empty_file(F, Ok, IO0, IO2),
-            check("[RCLI.1.4] `compile-project` writes " ++ F, Ok, T0, T1,
-                IO2, IO1) ),
-        Outputs, !T, !IO),
-    read_text("smoke_sketch/rules/sub/b_dsc.h", Header, !IO),
-    check("[RCLI.1.4] `sub/b.ds`'s header names B_DSC_LEN",
-        ( if string.sub_string_search(Header, "B_DSC_LEN", _) then yes
-          else no ), !T, !IO).
-
     % dump-schemas: the proto3 header, and a message for the schema the
     % source declares. Checked by content, because an empty stdout exits 0 too.
     %
@@ -771,7 +1036,7 @@ cases_dump_schemas_json(!T, !IO) :-
     write_file("cli_units.ds",
         "use default\n\nfrom math import log2\n\n"
         ++ "unit celsius: temperature = x + 273.15 label \"°C\" alias degC\n\n"
-        ++ "unit dimension loudness storage float64 base sone\n"
+        ++ "unit dimension loudness storage Float base sone\n"
         ++ "unit sone: loudness\n"
         ++ "unit phon: loudness:\n"
         ++ "    to_base:   2.0 ** ((x - 40.0) / 10.0)\n"
@@ -839,7 +1104,7 @@ test_rcli_1_14_dump_schemas_json_units(D, MaybeDoc, !T, !IO) :-
             member_is(Unit, "label", j_string("°C")),
             member_is(Unit, "dimension", j_string("temperature")),
             member_is(Unit, "base", j_string("kelvin")),
-            member_is(Unit, "storage", j_string("float64"))
+            member_is(Unit, "storage", j_string("Float"))
         then yes else no ), !T, !IO),
     check("[RCLI.1.14] a tier-1 unit's conversion is the baked line, a = 1.0 "
             ++ "and b = 273.15, as canonical Float text",
@@ -872,13 +1137,13 @@ test_rcli_1_14_dump_schemas_json_units(D, MaybeDoc, !T, !IO) :-
             member_is(HU, "dimension", j_string("temperature")),
             member_is(HU, "base", j_string("kelvin"))
         then yes else no ), !T, !IO),
-    check("[RCLI.1.14] a `time` slot is stored int64, and its `a` is the "
+    check("[RCLI.1.14] a `time` slot is stored Int, and its `a` is the "
             ++ "unit's nanosecond factor as a canonical Float",
         ( if
             room_slot(Doc, "wait", Wait),
             member_is(Wait, "unit", TU),
             member_is(TU, "declared", j_string("second")),
-            member_is(TU, "storage", j_string("int64")),
+            member_is(TU, "storage", j_string("Int")),
             string.sub_string_search(D ^ o_out, "\"name\":\"wait\"", WaitAt),
             string.sub_string_search_start(D ^ o_out,
                 "\"conversion\":" ++ Affine(1.0e9, 0.0), WaitAt, _)
@@ -940,7 +1205,7 @@ test_rcli_1_14_dump_schemas_json_validates(D, MaybeDoc, !T, !IO) :-
                     "\"b\":" ++ ds.float_text.canonical(273.15),
                     "\"b\":\"273.15\""},
                 {"a storage of another kind (`enum`)",
-                    "\"int64\"", "\"int16\""},
+                    "\"storage\":\"Int\"", "\"storage\":\"int64\""},
                 {"a member the unit does not declare (`additionalProperties`)",
                     "\"declared\":", "\"extra\":0,\"declared\":"}
             ], !T, !IO)
@@ -1153,9 +1418,9 @@ cases_refused(!T, !IO) :-
 % `check` -- `compile` writing no artefact
 %-----------------------------------------------------------------------------%
 
-    % `check` is this compiler's own subcommand ([RCLI.1.3]), so it is pinned
-    % against `compile`: on each program, under each format, `compile`'s exit
-    % status and standard error, and nothing written.
+    % `check` gives `compile`'s verdict and writes no artefact ([RCLI.1.12]),
+    % so it is pinned against `compile`: on each program, under each format,
+    % `compile`'s exit status and standard error, and nothing written.
     %
     % Each program also pins its own status, so a `check` and a `compile` that
     % both accepted everything cannot agree. The not-lowered program is one
@@ -1241,6 +1506,7 @@ check_parity(Format, P, !T, !IO) :-
             ; C ^ o_err \= ""
             )
         then yes else no ), !T, !IO),
+    % @spec [RCLI.1.12]
     check("`check` on " ++ Name ++ ": `compile`'s exit status and standard "
             ++ "error, and nothing written",
         ( if
@@ -1268,6 +1534,7 @@ check_dump_ast_parity(P, !T, !IO) :-
     absent("cli_check_ast.dsc", None, !IO),
     ds.json_text.parse(K ^ o_out, Parsed),
     Name = "`check --dump-ast` on the " ++ P ^ pg_tag ++ " program",
+    % @spec [RCLI.1.12]
     check(Name ++ ": `compile`'s exit status, nothing on standard error or "
             ++ "written, and `compile`'s standard error as `diagnostics`",
         ( if
@@ -1281,6 +1548,7 @@ check_dump_ast_parity(P, !T, !IO) :-
         then yes else no ), !T, !IO),
     (
         P ^ pg_parses = yes,
+        % @spec [RCLI.1.12]
         check(Name ++ ": `tree` is the tree `dump-ast` writes",
             ( if
                 D ^ o_status = 0,
@@ -1290,6 +1558,7 @@ check_dump_ast_parity(P, !T, !IO) :-
             then yes else no ), !T, !IO)
     ;
         P ^ pg_parses = no,
+        % @spec [RCLI.1.12]
         check(Name ++ ": `tree` is null, since the input does not parse",
             ( if
                 D ^ o_status = 1,
@@ -1332,6 +1601,7 @@ check_usage({Name, Args}, !T, !IO) :-
     remove("cli_check_o.dsc", !IO),
     invoke(Args, "", U, !IO),
     absent("cli_check_o.dsc", None, !IO),
+    % @spec [RCLI.1.12]
     check(Name ++ " exits 2 and writes nothing",
         ( if
             U ^ o_status = 2,
@@ -1413,6 +1683,7 @@ cases_diagnostics(!T, !IO) :-
         cases_json_usage(!T, !IO),
         cases_json_dump_ast(Schema, !T, !IO),
         cases_json_check(Schema, !T, !IO),
+        cases_check_document(Schema, !T, !IO),
         cases_companion(Schema, !T, !IO)
     ;
         SchemaRes = refused(_),
@@ -1767,6 +2038,81 @@ cases_json_check(Schema, !T, !IO) :-
             Diags = j_null,
             lookup_member(CleanObj, "tree", j_object(Tree)),
             lookup_member(Tree, "_type", j_string("Module"))
+        then yes else no ), !T, !IO).
+
+    % `check --dump-ast` writes one document that validates against
+    % `compiler/dsc_check.schema.json` ([RCLI.1.12]), staged beside the suite,
+    % under each `--diagnostics`: for a clean program, a refused one, and one
+    % that does not parse. Its `diagnostics` reaches
+    % `dsc_diagnostics.schema.json` through a `$ref` by `$id`. Two negative
+    % fixtures show that `$ref` is followed rather than passed over: the
+    % refused program's document with the diagnostics schema withheld, and a
+    % document whose `diagnostics` is an object that schema refuses.
+    %
+:- pred cases_check_document(json::in, tally::in, tally::out, io::di, io::uo)
+    is det.
+
+cases_check_document(DiagSchema, !T, !IO) :-
+    read_text("dsc_check.schema.json", Text, !IO),
+    ds.json_text.parse(Text, Res),
+    (
+        Res = parsed(CheckSchema),
+        Programs = [
+            {"clean", cast_program("s.k::Float > 1.0"), 0},
+            {"refused", duplicate_slot_program, 1},
+            {"unparsed", "bogus Thing\n", 1}
+        ],
+        list.foldl2(check_document_validates(CheckSchema, DiagSchema),
+            list.condense(list.map(
+                ( func({Tag, Source, Status}) =
+                    [{Tag, Source, Status, "text"}, {Tag, Source, Status, "json"}]
+                ), Programs)),
+            !T, !IO),
+        invoke(["check", "-", "--dump-ast", "--diagnostics", "json"],
+            duplicate_slot_program, Refused, !IO),
+        ds.json_text.parse(Refused ^ o_out, RefusedDoc),
+        % @spec [RCLI.1.12]
+        check("[RCLI.1.12] negative fixture: the refused program's document, "
+                ++ "with dsc_diagnostics.schema.json withheld, does not "
+                ++ "validate",
+            ( if
+                RefusedDoc = parsed(Doc),
+                schema_errors_among([], CheckSchema, Doc) = [_ | _]
+            then yes else no ), !T, !IO),
+        ds.json_text.parse("{\"tree\":null,\"diagnostics\":{\"diagnostics\":5}}",
+            BadDoc),
+        % @spec [RCLI.1.12]
+        check("[RCLI.1.12] negative fixture: a `diagnostics` object that "
+                ++ "dsc_diagnostics.schema.json refuses does not validate",
+            ( if
+                BadDoc = parsed(Bad),
+                schema_errors_among([DiagSchema], CheckSchema, Bad) = [_ | _]
+            then yes else no ), !T, !IO)
+    ;
+        Res = refused(_),
+        check("[RCLI.1.12] dsc_check.schema.json is staged and parses", no,
+            !T, !IO)
+    ).
+
+:- pred check_document_validates(json::in, json::in,
+                                 {string, string, int, string}::in,
+                                 tally::in, tally::out, io::di, io::uo) is det.
+
+check_document_validates(CheckSchema, DiagSchema, {Tag, Source, Status, Format},
+        !T, !IO) :-
+    invoke(["check", "-", "--dump-ast", "--diagnostics", Format], Source, K,
+        !IO),
+    ds.json_text.parse(K ^ o_out, Parsed),
+    % @spec [RCLI.1.12]
+    check("[RCLI.1.12] `check --dump-ast --diagnostics " ++ Format ++ "` on "
+            ++ "the " ++ Tag ++ " program: exit " ++ string.from_int(Status)
+            ++ ", nothing on standard error, and one document "
+            ++ "dsc_check.schema.json validates",
+        ( if
+            K ^ o_status = Status,
+            K ^ o_err = "",
+            Parsed = parsed(Doc),
+            schema_errors_among([DiagSchema], CheckSchema, Doc) = []
         then yes else no ), !T, !IO).
 
 %-----------------------------------------------------------------------------%
@@ -2149,20 +2495,40 @@ body_string(R, Num) =
       else "" ).
 
 %-----------------------------------------------------------------------------%
-% A JSON Schema validator, over the subset dsc_diagnostics.schema.json uses
+% A JSON Schema validator, over the subset the compiler's schemas use
 %-----------------------------------------------------------------------------%
 
     % `schema_errors(Schema, Instance)`: every way `Instance` breaks
     % `Schema`, none when it validates.
     %
-    % A subset of JSON Schema 2020-12, the one dsc_diagnostics.schema.json and
-    % dsc_schemas.schema.json use: `type` (a name, or an array of names),
-    % `required`, `properties`, `additionalProperties: false`, `enum`,
-    % `const`, `oneOf`, `pattern`, `minimum`, `minLength`, `items` and a `$ref`
-    % into `#/$defs`; `$schema`, `$id`, `title`, `description` and `$defs` are
-    % annotations. Any other keyword is an error, never an assertion passed
-    % over, and one inside a `oneOf` branch too.
+    % A subset of JSON Schema 2020-12, the one dsc_diagnostics.schema.json,
+    % dsc_schemas.schema.json and dsc_check.schema.json use: `type` (a name,
+    % or an array of names), `required`, `properties`,
+    % `additionalProperties: false`, `enum`, `const`, `oneOf`, `pattern`,
+    % `minimum`, `minLength`, `items`, and a `$ref` either into `#/$defs` or
+    % naming another document by its `$id`; `$schema`, `$id`, `title`,
+    % `description` and `$defs` are annotations. Any other keyword is an
+    % error, never an assertion passed over, and one inside a `oneOf` branch
+    % too. So is a `$ref` naming a document the caller did not give.
     %
+    % `schema_errors_among(Others, Schema, Instance)` resolves a `$ref` by
+    % `$id` against `Others`, and the `#/$defs` of the document it lands in
+    % against that document.
+    %
+:- func schema_errors_among(list(json), json, json) = list(string).
+
+schema_errors_among(Others, Root, Instance) = list.reverse(Errors) :-
+    validate(roots(Root, Others), "#", Root, Instance, [], Errors).
+
+    % The document a `#/$defs` reference resolves in, and the documents a
+    % `$ref` may name by `$id`.
+    %
+:- type roots
+    --->    roots(
+                r_root   :: json,
+                r_others :: list(json)
+            ).
+
     % Each assertion applies to its own kind, as the specification has it:
     % `pattern` and `minLength` to a string, `minimum` to an integer, the
     % object keywords to an object, `items` to an array. `type` is what
@@ -2171,25 +2537,24 @@ body_string(R, Num) =
     %
 :- func schema_errors(json, json) = list(string).
 
-schema_errors(Root, Instance) = list.reverse(Errors) :-
-    validate(Root, "#", Root, Instance, [], Errors).
+schema_errors(Root, Instance) = schema_errors_among([], Root, Instance).
 
-:- pred validate(json::in, string::in, json::in, json::in,
+:- pred validate(roots::in, string::in, json::in, json::in,
                  list(string)::in, list(string)::out) is det.
 
-validate(Root, Where, Schema, Instance, !Errors) :-
+validate(Roots, Where, Schema, Instance, !Errors) :-
     ( if Schema = j_object(Keywords) then
-        list.foldl(keyword(Root, Where, Keywords, Instance),
+        list.foldl(keyword(Roots, Where, Keywords, Instance),
             members(Keywords), !Errors)
     else
         !:Errors = [Where ++ ": the schema is not an object" | !.Errors]
     ).
 
-:- pred keyword(json::in, string::in, json_members::in, json::in,
+:- pred keyword(roots::in, string::in, json_members::in, json::in,
                 pair(string, json)::in,
                 list(string)::in, list(string)::out) is det.
 
-keyword(Root, Where, Keywords, Instance, Key - Value, !Errors) :-
+keyword(Roots, Where, Keywords, Instance, Key - Value, !Errors) :-
     ( if
         ( Key = "$schema" ; Key = "$id" ; Key = "title"
         ; Key = "description" ; Key = "$defs" )
@@ -2199,11 +2564,20 @@ keyword(Root, Where, Keywords, Instance, Key - Value, !Errors) :-
         ( if
             Value = j_string(Ref),
             string.remove_prefix("#/$defs/", Ref, Name),
-            Root = j_object(RootKeywords),
+            Roots ^ r_root = j_object(RootKeywords),
             lookup_member(RootKeywords, "$defs", j_object(Defs)),
             lookup_member(Defs, Name, Target)
         then
-            validate(Root, Where, Target, Instance, !Errors)
+            validate(Roots, Where, Target, Instance, !Errors)
+        else if
+            Value = j_string(Ref),
+            list.find_first_match(
+                ( pred(D::in) is semidet :-
+                    D = j_object(DKeywords),
+                    lookup_member(DKeywords, "$id", j_string(Ref)) ),
+                Roots ^ r_others, Doc)
+        then
+            validate(Roots ^ r_root := Doc, Where, Doc, Instance, !Errors)
         else
             not_understood(Where, Key, !Errors)
         )
@@ -2243,7 +2617,7 @@ keyword(Root, Where, Keywords, Instance, Key - Value, !Errors) :-
         ( if Value = j_array(Branches), Branches = [_ | _] then
             BranchErrors = list.map(
                 ( func(Branch) = Es :-
-                    validate(Root, Where, Branch, Instance, [], Es) ),
+                    validate(Roots, Where, Branch, Instance, [], Es) ),
                 Branches),
             ( if
                 list.find_first_match(
@@ -2279,7 +2653,7 @@ keyword(Root, Where, Keywords, Instance, Key - Value, !Errors) :-
     else if Key = "properties" then
         ( if Value = j_object(Properties) then
             ( if Instance = j_object(Members) then
-                list.foldl(property(Root, Where, Members),
+                list.foldl(property(Roots, Where, Members),
                     members(Properties), !Errors)
             else
                 true
@@ -2307,7 +2681,7 @@ keyword(Root, Where, Keywords, Instance, Key - Value, !Errors) :-
         )
     else if Key = "items" then
         ( if Instance = j_array(Items) then
-            list.foldl2(item(Root, Where, Value), Items, 0, _, !Errors)
+            list.foldl2(item(Roots, Where, Value), Items, 0, _, !Errors)
         else
             true
         )
@@ -2407,13 +2781,13 @@ required(Where, Members, Name, !Errors) :-
         !:Errors = [Where ++ ": no `" ++ Name ++ "`" | !.Errors]
     ).
 
-:- pred property(json::in, string::in, json_members::in,
+:- pred property(roots::in, string::in, json_members::in,
                  pair(string, json)::in,
                  list(string)::in, list(string)::out) is det.
 
-property(Root, Where, Members, Name - Schema, !Errors) :-
+property(Roots, Where, Members, Name - Schema, !Errors) :-
     ( if lookup_member(Members, Name, Value) then
-        validate(Root, Where ++ "/" ++ Name, Schema, Value, !Errors)
+        validate(Roots, Where ++ "/" ++ Name, Schema, Value, !Errors)
     else
         true
     ).
@@ -2428,11 +2802,11 @@ declared(Where, Declared, Name - _, !Errors) :-
         !:Errors = [Where ++ ": `" ++ Name ++ "` is not declared" | !.Errors]
     ).
 
-:- pred item(json::in, string::in, json::in, json::in, int::in, int::out,
+:- pred item(roots::in, string::in, json::in, json::in, int::in, int::out,
              list(string)::in, list(string)::out) is det.
 
-item(Root, Where, Schema, Value, I, Next, !Errors) :-
-    validate(Root, Where ++ "/" ++ string.from_int(I), Schema, Value,
+item(Roots, Where, Schema, Value, I, Next, !Errors) :-
+    validate(Roots, Where ++ "/" ++ string.from_int(I), Schema, Value,
         !Errors),
     Next = I + 1.
 
@@ -2711,52 +3085,6 @@ cases_internal_error(!T, !IO) :-
             ++ string.from_int(ToStdout) ++ ") and nothing on stdout",
         ( if ToStdout = 3, bitmap.num_bits(Written) = 0 then yes else no ),
         !T, !IO).
-
-    % [RCLI.1.4]: an internal compiler error ends `compile-project` at once
-    % with 3 ([RCLI.3.1]), and the artefacts already written for earlier
-    % modules stay. PATH: `compile-project`'s per-program loop
-    % (`project_files`, `project_file`) through `rcli_3_1_run`'s exhaustion
-    % arm, Boehm's out-of-memory hook, in the linked `./dsc_cli` under
-    % `cases_internal_error`'s cap.
-    %
-    % `compile-project` compiles in path order, so `a.ds`, one `const`, fits
-    % under the cap and `b.ds`, `oom_n` of them, does not. Standard output is
-    % not judged: it carries progress lines, and [RCLI.3.1]'s "nothing to
-    % standard output" is about the artefact.
-    %
-:- pred test_rcli_1_4_project_ends_at_exit_3(tally::in, tally::out,
-                                             io::di, io::uo) is det.
-
-test_rcli_1_4_project_ends_at_exit_3(!T, !IO) :-
-    const_lines(1, oom_n, [], RevLines),
-    make_dir("cli_oom_project/rules", !IO),
-    write_file("cli_oom_project/rules/a.ds", "use default\nconst C1 = 1\n",
-        !IO),
-    write_file("cli_oom_project/rules/b.ds",
-        "use default\n" ++ string.append_list(list.reverse(RevLines)), !IO),
-    Written = ["cli_oom_project/rules/a.dsc", "cli_oom_project/rules/a_dsc.h"],
-    Unwritten = ["cli_oom_project/rules/b.dsc",
-                 "cli_oom_project/rules/b_dsc.h"],
-    list.foldl(remove, Written ++ Unwritten, !IO),
-
-    io.call_system(oom_cap ++ "./dsc_cli compile-project cli_oom_project"
-        ++ " > /dev/null 2> cli_oom_project.err", Res, !IO),
-    Status = ( if Res = ok(S) then S else -1 ),
-    list.map_foldl(non_empty_file, Written, Kept, !IO),
-    list.map_foldl(absent, Unwritten, Gone, !IO),
-    read_text("cli_oom_project.err", Err, !IO),
-    % @spec [RCLI.1.4]
-    check("[RCLI.1.4] `compile-project` out of memory at its second program: "
-            ++ "exit 3 (got " ++ string.from_int(Status) ++ "), the first "
-            ++ "program's .dsc and _dsc.h kept, none for the second, no "
-            ++ "diagnostic -- " ++ Err,
-        ( if
-            Status = 3,
-            list.all_true(( pred(K::in) is semidet :- K = yes ), Kept),
-            list.all_true(( pred(G::in) is semidet :- G = yes ), Gone),
-            string.sub_string_search(Err, "internal compiler error", _),
-            not string.sub_string_search(Err, "DS_", _)
-        then yes else no ), !T, !IO).
 
     % How many `const`s: four times what `cases_scaling`'s smaller compile
     % takes, which is what its larger one compiles in this suite's heap.

@@ -1,0 +1,11 @@
+{
+    "id": "LNAM.2.2.4_micro_sign_is_no_name",
+    "category": "compiler",
+    "scenario": "[LNAM.2.2.4]: `µ` (U+00B5 MICRO SIGN) is `XID` and not `Allowed`, so it is outside [LNAM.2.2.1]'s legal set and appears only in a type or unit position, never in an identifier. `let µ = t.v` therefore binds no name: the lexer emits `µ` as a TYPE_SYM, a `let` binding takes a NAME, and the program is refused at the binding as a syntax error. Its pair is `LNAM.2.2.4_mu_is_a_name`, the same rule spelt with `μ` (U+03BC), which compiles, so the refusal is the character's. A lexer that took `µ` as an identifier character binds it and compiles this. PATH PINNED: dsc.lex `llex_10_4_scan_ident`'s `llex_10_2_has_glyph` arm, through `llex_10_2_glyph_only`, which emits the type_sym; dsc.parse's `let` binding refuses it.",
+    "rules_ds": "schema T scope logical:\n    v: Int key\n\nrule r:\n    T t\n->\n    let µ = t.v\n    log info \"bound\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_PARSE_GENERIC",
+        "expected_line": 7
+    }
+}

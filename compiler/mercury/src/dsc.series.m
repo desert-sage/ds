@@ -82,6 +82,7 @@
 :- import_module dsc.expr.
 :- import_module dsc.types.
 
+:- import_module bool.
 :- import_module int.
 :- import_module int64.
 :- import_module map.
@@ -185,6 +186,7 @@ check_series(RF, Decl, !Seen, !Errors) :-
         ),
         lser_6_8_3_labels(Series, !Errors),
         lser_6_8_6_label_aggs(Series, !Errors),
+        lser_6_8_8_ambiguous_backing(Series, !Errors),
         lser_13_11_duplicate_options(Series ^ asr_opts, !Errors),
         lser_13_14_capacity(Series, !Errors),
         list.foldl(lser_15_1_accuracy, Series ^ asr_lines, !Errors)
@@ -197,7 +199,8 @@ check_series(RF, Decl, !Seen, !Errors) :-
 %-----------------------------------------------------------------------------%
 
     % With `by:` omitted, only a `logical` schema with one `key` slot groups.
-    % `explicit` and `activation` are not refused: the clause says nothing of them.
+    % Every other lifecycle carries no identity markers ([LFAC.1.7.6]), the
+    % engine-only `internal` among them, so an omitted `by:` is refused there.
     %
     %@spec [LSER.7.6.1]
     %@spec [LSER.7.6.2]
@@ -232,13 +235,25 @@ lser_7_6_1_identity(RF, SchemaName, Series, !Errors) :-
         else
             Lifecycle = Schema ^ as_lifecycle,
             (
-                Lifecycle = al_ttl(_, _),
+                (
+                    Lifecycle = al_ttl(_, _),
+                    Scope = "ttl"
+                ;
+                    Lifecycle = al_explicit,
+                    Scope = "explicit"
+                ;
+                    Lifecycle = al_internal,
+                    Scope = "internal"
+                ;
+                    Lifecycle = al_activation,
+                    Scope = "activation"
+                ),
                 !:Errors = [with_hint(error_at(dv_series_no_identity_slot,
                     Pos,
-                    Label ++ ": `" ++ SchemaName ++ "` is a `ttl` schema, "
-                        ++ "which carries no identity for a series to follow, "
-                        ++ "and `entity_id` has no series-grouping privilege "
-                        ++ "([LSER.7.6.1])"),
+                    Label ++ ": `" ++ SchemaName ++ "` is a `" ++ Scope
+                        ++ "` schema, which carries no identity for a series "
+                        ++ "to follow, and `entity_id` has no series-grouping "
+                        ++ "privilege ([LSER.7.6.1])"),
                     "write `by: <slot>` naming the slot to group by, or "
                         ++ "`by: none` for one global series")
                     | !.Errors]
@@ -268,11 +283,6 @@ lser_7_6_1_identity(RF, SchemaName, Series, !Errors) :-
                         "mark the identity slot `key`, write `by: <slot>`, or "
                             ++ "write `by: none` for one global series")
                         | !.Errors]
-                )
-            ;
-                ( Lifecycle = al_explicit
-                ; Lifecycle = al_internal
-                ; Lifecycle = al_activation
                 )
             )
         )
@@ -444,14 +454,20 @@ check_agg(Pos, Id, !Seen, !Errors) :-
                                 is det.
 
 lser_17_7_applicability(RF, SchemaName, Slot, Series, !Errors) :-
-    ( if slot_leaf(RF, SchemaName, Slot, Leaf) then
-        Value = yes(Leaf)
+    ( if
+        slot_leaf(RF, SchemaName, Slot, Leaf),
+        lser_17_2_sampled_as(RF, SchemaName, Slot, Leaf, Over)
+    then
+        Value = yes(Leaf),
+        Sampled = yes(slot_value(Leaf, Over))
     else
-        % A slot whose declared type names nothing is `dsc.validate`'s to report.
-        Value = no
+        % A slot whose declared type names nothing, or an opaque whose
+        % representation does, is `dsc.validate`'s to report.
+        Value = no,
+        Sampled = no
     ),
-    list.foldl(applicability_line(SchemaName, Slot, Value), Series ^ asr_lines,
-        !Errors),
+    list.foldl(applicability_line(SchemaName, Slot, Sampled),
+        Series ^ asr_lines, !Errors),
     list.foldl(lser_13_5_1_gap(RF, SchemaName, Slot), Series ^ asr_lines,
         !Errors),
     ( if realtime_file(RF) then
@@ -732,6 +748,36 @@ slot_leaf(RF, SchemaName, Slot, Leaf) :-
         Field ^ af_nullable),
     Leaf = Declared ^ dt_leaf.
 
+    % A slot's type, and the type [LSER.17.2]'s sampled types are judged on:
+    % an opaque slot's representation, every other slot's own type.
+    %
+    %@helper
+:- type slot_value
+    --->    slot_value(
+                sv_leaf :: leaf_kind,
+                sv_over :: leaf_kind
+            ).
+
+    % Fails for an opaque whose representation names no builtin type.
+    %
+    %@spec [LSER.17.2]
+    %@spec [LSER.17.5]
+:- pred lser_17_2_sampled_as(resolved_file::in, string::in, string::in,
+                             leaf_kind::in, leaf_kind::out) is semidet.
+
+lser_17_2_sampled_as(RF, SchemaName, Slot, Leaf, Over) :-
+    ( if Leaf = lk_opaque(_) then
+        map.search(RF ^ rf_types, SchemaName, te_schema(Schema)),
+        find_slot(Schema ^ as_fields, Slot, Field),
+        slot_entry(RF, Field, te_opaque(Opaque)),
+        map.search(RF ^ rf_types, Opaque ^ aop_repr ^ id_name, Repr),
+        Repr = te_builtin(_),
+        Over = luni_7_1_slot_type(RF ^ rf_unit_storage, Repr,
+            Field ^ af_nullable) ^ dt_leaf
+    else
+        Over = Leaf
+    ).
+
     %@helper
 :- pred find_slot(list(ast_field)::in, string::in, ast_field::out) is semidet.
 
@@ -743,7 +789,7 @@ find_slot([F | Fs], Name, Found) :-
     ).
 
     %@helper
-:- pred applicability_line(string::in, string::in, maybe(leaf_kind)::in,
+:- pred applicability_line(string::in, string::in, maybe(slot_value)::in,
                            ast_series_line::in,
                            list(diagnostic)::in, list(diagnostic)::out) is det.
 
@@ -752,7 +798,7 @@ applicability_line(SchemaName, Slot, Value, Line, !Errors) :-
         Line ^ asl_aggs, !Errors).
 
     %@helper
-:- pred applicability_agg(string::in, string::in, maybe(leaf_kind)::in,
+:- pred applicability_agg(string::in, string::in, maybe(slot_value)::in,
                           ast_time_model::in, ident::in,
                           list(diagnostic)::in, list(diagnostic)::out) is det.
 
@@ -771,14 +817,14 @@ applicability_agg(SchemaName, Slot, Value, TimeModel, Id, !Errors) :-
             | !.Errors]
     else if
         % The type axis, reported before the time model's ([LSER.17.7]).
-        Value = yes(Leaf),
-        not lser_17_2_applies(Agg, Leaf)
+        Value = yes(slot_value(Leaf, Over)),
+        not lser_17_2_applies(Agg, Leaf, Over)
     then
         !:Errors = [with_hint(error_at(dv_series_agg_type_mismatch,
             Id ^ id_pos,
-            Where ++ "`" ++ Agg ++ "` does not apply to a " ++ leaf_name(Leaf)
-                ++ " slot ([LSER.17.2])"),
-            lser_17_3_type_hint(Leaf)) | !.Errors]
+            Where ++ "`" ++ Agg ++ "` does not apply to " ++ leaf_name(Leaf)
+                ++ " slot (" ++ lser_17_2_clause(Over) ++ ")"),
+            lser_17_3_type_hint(Leaf, Over)) | !.Errors]
     else
         Model = model_name(TimeModel),
         Support = lser_18_1_support(Agg, Model),
@@ -841,8 +887,9 @@ model_pos(atm_sample(_, P)) = P.
 % [LSER.17.2]'s applicability matrix
 %-----------------------------------------------------------------------------%
 
-    % The equality aggregations on `Json` stand on [LSER.17.2]'s row, which
-    % admits more than [LSER.17.4].
+    % `Leaf` is the slot's type and `Over` the type it is sampled as
+    % (`slot_value`). A slot that is not sampled takes no aggregation, ahead of
+    % every row.
     %
     %@spec [LSER.17.2]
     %@spec [LSER.17.1]
@@ -851,15 +898,51 @@ model_pos(atm_sample(_, P)) = P.
     %@spec [LSIG.1.2]
     %@spec [LSIG.1.4.3]
     %@spec [LSIG.1.5.4]
-:- pred lser_17_2_applies(string::in, leaf_kind::in) is semidet.
+:- pred lser_17_2_applies(string::in, leaf_kind::in, leaf_kind::in) is semidet.
 
-lser_17_2_applies(Agg, Leaf) :-
+lser_17_2_applies(Agg, Leaf, Over) :-
+    lser_17_2_sampled(Over) = yes,
     ( if numeric_agg(Agg) then
         ( Leaf = lk_int ; Leaf = lk_float ; Leaf = lk_duration )
     else if boolean_agg(Agg) then
         Leaf = lk_bool
     else
         true
+    ).
+
+    % The sampled types. A unit-typed slot's leaf is its storage kind. An opaque
+    % is judged on its representation, so it never arrives here.
+    %
+    %@spec [LSER.17.2]
+    %@spec [LSER.17.4]
+    %@spec [LSER.17.5]
+:- func lser_17_2_sampled(leaf_kind) = bool.
+
+lser_17_2_sampled(lk_int) = yes.
+lser_17_2_sampled(lk_float) = yes.
+lser_17_2_sampled(lk_bool) = yes.
+lser_17_2_sampled(lk_string) = yes.
+lser_17_2_sampled(lk_time) = yes.
+lser_17_2_sampled(lk_date) = yes.
+lser_17_2_sampled(lk_duration) = yes.
+lser_17_2_sampled(lk_bytes) = no.
+lser_17_2_sampled(lk_json) = no.
+lser_17_2_sampled(lk_fact(_)) = no.
+lser_17_2_sampled(lk_interval(_)) = no.
+lser_17_2_sampled(lk_opaque(_)) = no.
+
+    % The clause a type-axis refusal cites.
+    %
+    %@helper
+:- func lser_17_2_clause(leaf_kind) = string.
+
+lser_17_2_clause(Over) =
+    ( if Over = lk_json then
+        "[LSER.17.4]"
+    else if ( Over = lk_bytes ; Over = lk_fact(_) ) then
+        "[LSER.17.5]"
+    else
+        "[LSER.17.2]"
     ).
 
     %@helper
@@ -911,15 +994,16 @@ leaf_name(lk_fact(S)) = "a `" ++ S ++ "`".
 leaf_name(lk_opaque(N)) = "an opaque `" ++ N ^ dr_name ++ "`".
 
     %@spec [LSER.17.3]
-:- func lser_17_3_type_hint(leaf_kind) = string.
+    %@spec [LSER.17.4]
+:- func lser_17_3_type_hint(leaf_kind, leaf_kind) = string.
 
-lser_17_3_type_hint(Leaf) =
-    ( if Leaf = lk_bool then
+lser_17_3_type_hint(Leaf, Over) =
+    ( if lser_17_2_sampled(Over) = no then
+        "a slot of this type takes no aggregation; project what you need into "
+            ++ "a typed slot and declare the series on that slot"
+    else if Leaf = lk_bool then
         "`bool_and` / `bool_or` are the `Bool` aggregations; `count` counts "
             ++ "occurrences"
-    else if Leaf = lk_json then
-        "project the field into a typed slot first, then aggregate that "
-            ++ "([LSER.17.4])"
     else
         "use `count` for occurrences, or `count_distinct` for unique values"
     ).
@@ -1097,6 +1181,71 @@ check_label_agg(Label, Pos, Id, !Seen, !Errors) :-
         !:Errors = [D | !.Errors]
     else
         set.insert(Key, !Seen)
+    ).
+
+    % An `all_time` line and a `sample <n>` line of one block must not declare
+    % the same aggregation, whatever their labels: a read carries its window
+    % and not its backing ([RDSC.5a.8.1]), and both have window 0, so the two
+    % would answer alike. The later line in source order is refused, naming
+    % the earlier. A `sliding` or `tumbling` line has a window of its own and
+    % is not judged here.
+    %
+    %@spec [LSER.6.8.8]
+:- pred lser_6_8_8_ambiguous_backing(ast_series::in,
+                                     list(diagnostic)::in, list(diagnostic)::out)
+                                     is det.
+
+lser_6_8_8_ambiguous_backing(Series, !Errors) :-
+    list.foldl2(lser_6_8_8_line, Series ^ asr_lines, map.init, _, !Errors).
+
+    % An aggregation's first `all_time` or `sample` line: its model's name and
+    % its position.
+    %
+    %@helper
+:- pred lser_6_8_8_line(ast_series_line::in,
+                        map(string, {string, pos})::in,
+                        map(string, {string, pos})::out,
+                        list(diagnostic)::in, list(diagnostic)::out) is det.
+
+lser_6_8_8_line(Line, !First, !Errors) :-
+    Time = Line ^ asl_time,
+    (
+        Time = atm_all_time(_),
+        list.foldl2(lser_6_8_8_agg("all_time", Line ^ asl_pos),
+            Line ^ asl_aggs, !First, !Errors)
+    ;
+        Time = atm_sample(_, _),
+        list.foldl2(lser_6_8_8_agg("sample", Line ^ asl_pos),
+            Line ^ asl_aggs, !First, !Errors)
+    ;
+        ( Time = atm_sliding(_, _)
+        ; Time = atm_tumbling(_, _)
+        )
+    ).
+
+    %@helper
+:- pred lser_6_8_8_agg(string::in, pos::in, ident::in,
+                       map(string, {string, pos})::in,
+                       map(string, {string, pos})::out,
+                       list(diagnostic)::in, list(diagnostic)::out) is det.
+
+lser_6_8_8_agg(Model, Pos, Id, !First, !Errors) :-
+    Agg = Id ^ id_name,
+    ( if map.search(!.First, Agg, {Earlier, EarlierPos}) then
+        ( if Earlier \= Model then
+            D = with_hint(error_with(dv_series_ambiguous_backing, Pos,
+                "`" ++ Agg ++ " " ++ Model ++ "` and `" ++ Agg ++ " "
+                    ++ Earlier ++ "` in one series block: a read of `" ++ Agg
+                    ++ "` cannot tell the two backings apart ([LSER.6.8.8])",
+                EarlierPos, "the `" ++ Agg ++ " " ++ Earlier ++ "` line"),
+                "keep one of the two lines, or read the bounded one through "
+                    ++ "a `sliding` window"),
+            !:Errors = [D | !.Errors]
+        else
+            true
+        )
+    else
+        map.det_insert(Agg, {Model, Pos}, !First)
     ).
 
 %-----------------------------------------------------------------------------%
@@ -1432,6 +1581,12 @@ lser_13_14_capacity(Series, !Errors) :-
             !:Errors = [error_at(dv_capacity_not_positive, Pos,
                 "`capacity: " ++ int64_to_string(N) ++ "` must be at least 1 "
                     ++ "([LSER.13.14])") | !.Errors]
+        else if N > 4294967295i64 then
+            !:Errors = [with_hint(error_at(dv_capacity_too_large, Pos,
+                "`capacity: " ++ int64_to_string(N) ++ "` is above "
+                    ++ "4294967295, the largest capacity ([LSER.13.14])"),
+                "a capacity is carried as a uint32; drop `capacity:` for no "
+                    ++ "bound") | !.Errors]
         else
             list.foldl(below_sample(N), Series ^ asr_lines, !Errors)
         )
@@ -1491,7 +1646,7 @@ option_once(Option, !Seen, !Errors) :-
         set.insert(Name, !Seen)
     ).
 
-    % `exact` is refused too ([LGRA.7.1]). No accuracy clause names this code.
+    % Every accuracy phrase [LGRA.7.1] parses is refused, `exact` included.
     %
     %@spec [LSER.15.1]
 :- pred lser_15_1_accuracy(ast_series_line::in,
@@ -1500,7 +1655,7 @@ option_once(Option, !Seen, !Errors) :-
 lser_15_1_accuracy(Line, !Errors) :-
     ( if Line ^ asl_accuracy = yes(Accuracy) then
         accuracy_phrase(Accuracy, Phrase, Pos),
-        !:Errors = [with_hint(error_at(dv_series_no_exact_backing, Pos,
+        !:Errors = [with_hint(error_at(dv_series_accuracy_phrase, Pos,
             "`" ++ Phrase ++ "` is an accuracy phrase, and v1 has none: every "
                 ++ "series aggregation is exact ([LSER.15.1])"),
             "drop the phrase; a combination with no exact backing is refused "

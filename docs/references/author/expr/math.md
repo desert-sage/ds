@@ -42,7 +42,7 @@ Floating-point infinity, a permitted `Float` value. `inf == inf` holds.
 
 ### `nan`
 
-A reserved identifier that is not a usable value: in a slot value, a `let` or a `::` cast target it is refused with `DS_VALIDATE_NAN_VALUE`.
+A reserved identifier that is not a usable value: in a slot value, a `let` or `const`, or the operand of a `::` cast it is refused with `DS_VALIDATE_NAN_VALUE`.
 
 ```ds action error=DS_VALIDATE_NAN_VALUE
 let level = nan

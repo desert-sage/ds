@@ -35,7 +35,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 
 import {
-    attach, Cache, Clock, CompileRefused, DsError, Engine, EngineEvent, Fact, JsonText, STREAM_EVENT_KINDS, status,
+    attach, Cache, Clock, CompileRefused, DsError, Engine, EngineEvent, Fact, InternalCompilerError, JsonText,
+    STREAM_EVENT_KINDS, status,
 } from "./bind.js";
 import { compile, compileFile } from "./compile.js";
 import { compileWasm, runDsc } from "./dsc-wasm.js";
@@ -46,7 +47,7 @@ import { compileWasm, runDsc } from "./dsc-wasm.js";
 export { status, DsError, Engine, EngineEvent, STREAM_EVENT_KINDS, Clock, Cache, Fact, JsonText };
 // The compiler shim needs no libds, so it is not bound to a target: the
 // native runner, and the wasm one (ds_dsc), which is async.
-export { compile, compileFile, CompileRefused };
+export { compile, compileFile, CompileRefused, InternalCompilerError };
 export { compileWasm, runDsc } from "./dsc-wasm.js";
 export * from "./types.js";
 
@@ -235,6 +236,7 @@ export async function compileFileUnderWasm(path, { searchPath } = {}) {
     const r = await runDsc(pathToFileURL(mjs).href, argv, { files, wasmModule: await compiledDsc(mjs), program });
     const stderr = r.stderr.trim();
     if (r.status === 1) throw new CompileRefused(file, stderr);
+    if (r.status === 3) throw new InternalCompilerError(file, stderr);
     if (r.status !== 0) throw new Error(`dsc exited ${r.status} on ${file}:\n${stderr}`);
     return r.stdout;
 }

@@ -7,5 +7,30 @@
   "depth": 2,
   "kind": "normative",
   "heading": "7.2 Storage",
-  "text": "### 7.2 Storage [LUNI.7.2]\n\nA unit-typed field is stored in the **base unit** of its dimension, regardless of\nwhich unit was declared. `temp: fahrenheit` stores values as kelvin (float64) per\n§4.1 (`base kelvin` for the temperature dimension). `distance: kilometer` stores\nas meters (float64). `duration: millisecond` stores as nanoseconds (int64).\n\n**Float→int storage cast** (§17.5): when a `float64` value lands in a\nfield whose dimension declares `storage int64` (notably the `time` dimension,\n§4.1), the cast uses IEEE 754 `roundTiesToEven` to avoid ±1-quantum drift across\nplatforms. Conversion formulas (`unit formula`, §4.5) that produce a `float64`\nresult destined for `int64` storage — `hz_to_period(x) = 1e9 / x` is the\ncanonical example — apply the same rule at the final cast.\n\n"
+  "text": "### 7.2 Storage [LUNI.7.2]\n\nA unit-typed field is stored in the **base unit** of its dimension, regardless of\nwhich unit was declared. `temp: fahrenheit` stores values as kelvin, a `Float`\n([LUNI.4.1.2]: `base kelvin` for the temperature dimension). `distance: kilometer`\nstores as meters, a `Float`. `duration: millisecond` stores as nanoseconds, an `Int`.\n\n**Float→Int storage cast**: when a `Float` value lands in a field whose\ndimension declares `storage Int` ([LUNI.4.1.1]), notably\nthe `time` dimension ([LUNI.4.1.2]), the cast uses IEEE 754 `roundTiesToEven`\nto avoid ±1-quantum drift across platforms. Conversion formulas (`unit formula`,\n[LUNI.4.5]) that produce a `Float` result destined for `Int` storage —\n`hz_to_period(x) = 1e9 / x` is the canonical example — apply the same rule at the\nfinal cast.\n\nThe cast is `round`'s. A value that is not finite, or whose rounding lies outside\n`Int`, has no result: the engine raises as [LEXP.3.2.1] states, and stores\nnothing. On the `time` dimension the engine then takes a negative result to `0`,\nsince a `Duration` is never negative ([LTIM.1.3.1]), as it does a `Duration`\nscaled by a `Float` ([LTIM.4.1.1]).\n\n",
+  "refs": [
+    "LEXP.3.2.1",
+    "LTIM.1.3.1",
+    "LTIM.4.1.1",
+    "LUNI.4.1.1",
+    "LUNI.4.1.2",
+    "LUNI.4.5"
+  ],
+  "checks": {
+    "alloy": [
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "luni_7_2__dropped_converts_without_an_int",
+        "tag": "derives",
+        "verdict": "proven",
+        "note": "With the cast's refusal left out and every other clause holding, a tier-2 unit of an integer-stored dimension casts every class of Float with no Int into its storage, in a rule and in a host's call alike ([NFCT.1.4.6]), a `unit formula` casts every class of result with no Int, and a field casts every class of Float of its dimension that lands in it: the rounding builtins' trap ([LEXP.3.2.1]) gates the builtins alone, and no other clause of the model gates the cast. A `run`: the lane fails when it finds no instance."
+      },
+      {
+        "path": "formal/alloy/float_to_int.als",
+        "name": "luni_7_2__storage_cast_refuses_without_an_int",
+        "tag": "spec",
+        "note": "The cast's refusal: a Float that is not finite, or whose rounding lies outside Int, has no result in integer storage, and is refused and not cast, where a Float of an integer-stored dimension lands in a field, as a `data` quantity scaled by a Float does ([LUNI.8.3], [LEXP.7.3]), where a `unit formula`'s result lands, and where a tier-2 unit's conversion ends ([RLOW.6.1.10], [RLOW.7.3.9], [RLOW.6.1.9]). Only that sentence is modelled: the base-unit storage, the rounding, the `time` dimension's saturation at zero and how the engine raises ([LEXP.3.2.1]) are not, nor a tier-1 unit's conversion, which is `Int` arithmetic."
+      }
+    ]
+  }
 }

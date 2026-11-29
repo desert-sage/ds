@@ -6,8 +6,7 @@
  *
  * The atom registry, for the runtime reader.
  * Sources: proto/atom.proto (number <-> message, [RFCS.16.1]),
- * [RFCS.3.1] (stream-legal), [RDSC.7.1] (DSC-legal),
- * [RFCS.3.4] (replay class).
+ * [RFCS.3.1] (stream-legal), [RDSC.7.1] (DSC-legal).
  *
  * An entry carries no name. The field number is the whole of an atom's
  * wire identity ([RFCS.16.1]) and every consumer holds it; what a reader
@@ -27,19 +26,9 @@
 #define DS_ATOM_LEGAL_STREAM  0x2u
 #define DS_ATOM_LEGAL_BOTH    (DS_ATOM_LEGAL_DSC | DS_ATOM_LEGAL_STREAM)
 
-/* [RFCS.3.4] replay class. NONE == the atom is not stream-legal, so it
- * has no replay role to have. */
-typedef enum {
-    DS_ATOM_CLASS_NONE       = 0,
-    DS_ATOM_CLASS_INJECT     = 1,
-    DS_ATOM_CLASS_COMPARE    = 2,
-    DS_ATOM_CLASS_STRUCTURAL = 3
-} ds_atom_class_t;
-
 typedef struct {
     uint16_t number;      /* the oneof field number — the wire identity */
     uint8_t  legality;    /* DS_ATOM_LEGAL_* bitmask */
-    uint8_t  klass;       /* ds_atom_class_t */
     const char *message;  /* the proto message the body parses as, e.g.
                              "FactAssert": what a reader shows a person */
 } ds_atom_reg_entry_t;
