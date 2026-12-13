@@ -116,7 +116,7 @@ FORCE:
 	mkdir -p .build/mercury/foreign && cc  -O2 -std=c99 -ffp-contract=off -D_POSIX_C_SOURCE=200809L -fPIC -c -o .build/mercury/foreign/float_fmt.o runtime/src/libds/float_fmt.c
 
 .build/mercury/foreign/float_parse.o: runtime/src/libds/float_fmt.h runtime/src/libds/float_text/float_parse.cc vendor/fast_float/fast_float.h
-	mkdir -p .build/mercury/foreign && g++ -Ivendor -O2 -std=c++17 -ffp-contract=off -fPIC -c -o .build/mercury/foreign/float_parse.o runtime/src/libds/float_text/float_parse.cc
+	mkdir -p .build/mercury/foreign && g++ -Ivendor -Dfast_float=ds::fast_float -O2 -std=c++17 -ffp-contract=off -fPIC -c -o .build/mercury/foreign/float_parse.o runtime/src/libds/float_text/float_parse.cc
 
 .build/mercury/foreign/float_shortest.o: runtime/src/libds/float_fmt.h runtime/src/libds/float_text/float_shortest.cc vendor/dragonbox/include/dragonbox/dragonbox.h vendor/dragonbox/include/dragonbox/dragonbox_to_chars.h vendor/dragonbox/source/dragonbox_to_chars.cpp
 	mkdir -p .build/mercury/foreign && g++ -Ivendor/dragonbox/include -Ivendor -O2 -std=c++17 -ffp-contract=off -fPIC -c -o .build/mercury/foreign/float_shortest.o runtime/src/libds/float_text/float_shortest.cc
@@ -193,7 +193,7 @@ FORCE:
 	mkdir -p .build/wasm32/foreign && emcc  -O2 -std=c99 -ffp-contract=off -D_POSIX_C_SOURCE=200809L -fPIC -c -o .build/wasm32/foreign/float_fmt.o runtime/src/libds/float_fmt.c
 
 .build/wasm32/foreign/float_parse.o: runtime/src/libds/float_fmt.h runtime/src/libds/float_text/float_parse.cc vendor/fast_float/fast_float.h
-	mkdir -p .build/wasm32/foreign && em++ -Ivendor -O2 -std=c++17 -ffp-contract=off -fPIC -c -o .build/wasm32/foreign/float_parse.o runtime/src/libds/float_text/float_parse.cc
+	mkdir -p .build/wasm32/foreign && em++ -Ivendor -Dfast_float=ds::fast_float -O2 -std=c++17 -ffp-contract=off -fPIC -c -o .build/wasm32/foreign/float_parse.o runtime/src/libds/float_text/float_parse.cc
 
 .build/wasm32/foreign/float_shortest.o: runtime/src/libds/float_fmt.h runtime/src/libds/float_text/float_shortest.cc vendor/dragonbox/include/dragonbox/dragonbox.h vendor/dragonbox/include/dragonbox/dragonbox_to_chars.h vendor/dragonbox/source/dragonbox_to_chars.cpp
 	mkdir -p .build/wasm32/foreign && em++ -Ivendor/dragonbox/include -Ivendor -O2 -std=c++17 -ffp-contract=off -fPIC -c -o .build/wasm32/foreign/float_shortest.o runtime/src/libds/float_text/float_shortest.cc
