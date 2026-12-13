@@ -95,10 +95,9 @@ def main() -> int:
     #    Checked against SET MEMBERSHIP, not a literal pathname. libds.build declares
     #    each protoc-c body set once as Proto facts and derives the five views from
     #    it — the argv, the Output, the protoc Consumes, the Obj, and the combine
-    #    fan-in (GLOB1b) — so `pathname: "dsc/foo.pb-c.c"` no longer appears
-    #    anywhere to match. Membership is also the stronger property: a stem in the
-    #    set produces all five views or none, so this cannot pass while some other
-    #    view is missing, which is what the five hand-written lists allowed.
+    #    fan-in — so no `pathname: "dsc/foo.pb-c.c"` appears anywhere to match.
+    #    Membership is also the stronger property: a stem in the set produces all
+    #    five views or none, so this cannot pass while some other view is missing.
     declared = set(re.findall(r'emit Proto logical set: "[a-z]+" stem: "([A-Za-z0-9_]+)"', bu))
     hdrs: set[str] = set()
     scan = list(LIBDS.glob("*.c")) + list(LIBDS.glob("*.cc")) + list(LIBDS.glob("*.h"))

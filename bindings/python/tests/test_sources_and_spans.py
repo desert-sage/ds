@@ -49,6 +49,7 @@ def test_the_views_are_mappings(eng):
     assert isinstance(eng.line_spans, Mapping)
 
 
+# @spec [NDBG.3.1]
 def test_a_one_module_program_has_one_source_holding_its_text(eng):
     (module_id,) = list(eng.sources)
     source = eng.sources[module_id]
@@ -60,6 +61,7 @@ def test_a_one_module_program_has_one_source_holding_its_text(eng):
     assert source.text == _SRC
 
 
+# @spec [NDBG.3.1] [NDBG.3.2]
 def test_every_span_is_found_by_its_node_and_names_a_known_module(eng):
     spans = dict(eng.line_spans)
     assert spans, "a rule's nodes carry spans"
@@ -89,6 +91,7 @@ def test_a_key_no_node_can_have_is_a_key_error(eng, key):
     assert key not in eng.line_spans
 
 
+# @spec [NDBG.3.1]
 def test_a_node_with_no_span_is_a_key_error(eng):
     absent = max(eng.line_spans) + 1_000
     with pytest.raises(KeyError):

@@ -1,0 +1,11 @@
+{
+    "id": "RLOW.5.2.3_an_action_pattern_re2_refuses_is_refused_at_load",
+    "category": "runtime",
+    "scenario": "[RLOW.5.2.3]: the loader compiles the literal pattern of each regex builtin in a terminal's actions as it loads the artefact, and refuses the artefact with DS_ERR_DSC_SEMANTIC (-504) when RE2 does not accept one. The harness compiles rule `on_t`, `T t -> emit U logical w: t.s ~ /a+/`, whose network is `T`'s alpha (node 1), its beta (2) and the terminal (3), whose one action asserts `U` with one assignment, `w`, whose `expr` is a `call` of FN_REGEX_MATCH with arguments (the slot, the pattern, the flags). `runtime_error`'s `tamper: {set_field: {node: 3, path: [6, 0, 4, 0, 2, 0, 8, 0, 2, 1, 3], value: \"(\"}}` ([RCTS.1.2.21]) writes the pattern argument's `lit_str` (action 0, `assigns` 0, `expr`, `call`, `args` 1, field 3) as `(`, an unclosed group RE2 refuses, and re-seals `dsc_sha256` ([RDSC.3.6]). No fact is asserted, so the rule never fires. What it discriminates: a loader that checks only alpha and join-test patterns at load loads, and the vector fails as unrefused. PATHS: libds's `ds_rete_regex_precompile` (`regex_walk_network` over each action's assignments, runtime/src/libds/builtins.c); the Mercury runtime's `ds.dsc.commit_ok`, through `action_exprs` and `rlow_5_2_3_refused_pattern`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema T scope logical:\n    k: Int key\n    s: String mutable\n\nschema U scope logical:\n    w: Bool key\n\nrule on_t:\n    T t\n->\n    emit U logical w: t.s ~ /a+/\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"node": 3, "path": [6, 0, 4, 0, 2, 0, 8, 0, 2, 1, 3], "value": "("}},
+        "code": "-504"
+    }
+}

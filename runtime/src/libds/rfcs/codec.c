@@ -30,6 +30,7 @@
 #include "schema.h"
 #include "date_range.h"
 #include "ds_text.h"
+#include "float_bits.h"
 #include "internal/json.h"
 #include "wm.h"
 #include "engine.h"
@@ -895,7 +896,8 @@ static ds_result_t fx_field(fx_plan_t *p, const ds_slot_desc_t *d,
         return RFCS_OK;
     case DS__V1__KIND__KIND_FLOAT:
         FX_WANT(DS_SLOT_TYPE_FLOAT, DS__V1__ARG__VALUE_FLOAT_VALUE);
-        if (a->float_value != a->float_value)
+        /* On the bits ([NDET.1.4]). */
+        if (rdsc_9_10_nan(a->float_value))
             return RFCS_ERR(DS_ERR_NAN_REJECTED,
                 "ds_engine_assert_external: a NaN Float ([LEXP.4.2])");
         v->kind = DS_SLOT_FLOAT;
@@ -2320,6 +2322,28 @@ ds_result_t ds_rfcs_decode_fact_body_resolving(const ds_schema_t *schema,
                        NULL, out_n);
 }
 
+/* [RDSC.5.8.6]: the wire type a slot's field is written with, by the kind
+   decode_body seeds the slot with. 8, which no wire type is, for `null`, which
+   seeds no slot. */
+static uint32_t rfcs_6_3_slot_wire(ds_slot_kind_t kind)
+{
+    switch (kind) {
+    case DS_SLOT_INT:
+    case DS_SLOT_BOOL:
+    case DS_SLOT_FACT_REF:
+        return 0u;
+    case DS_SLOT_FLOAT:
+        return 1u;
+    case DS_SLOT_STRING:
+    case DS_SLOT_BYTES:
+    case DS_SLOT_JSON:
+        return 2u;
+    case DS_SLOT_NULL:
+        break;
+    }
+    return 8u;
+}
+
 /* A fact-ref slot's handle goes to `resolve`, which turns it into the fact it
    names, to `handles`, which keeps it as recorded, or to both. With neither, a
    schema with a fact-ref slot is refused. */
@@ -2339,15 +2363,23 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
        on that kind; `state` remembers which slots are nullable and which fields
        arrived. */
     enum { NB_NULLABLE = 1, NB_SEEN = 2 };
-    uint8_t  state_stack[64];
-    uint8_t *state = state_stack;
+    uint8_t   state_stack[64];
+    uint64_t  ref_stack[64];
+    uint8_t  *state = state_stack;
+    uint64_t *ref_handle = ref_stack;     /* a fact-ref field's last handle */
     if (n > sizeof(state_stack)) {
         state = DS_MALLOC(n);
-        if (!state)
+        ref_handle = DS_MALLOC(n * sizeof(*ref_handle));
+        if (!state || !ref_handle) {
+            DS_FREE(state);
+            DS_FREE(ref_handle);
             return RFCS_ERR(DS_ERR_OOM, "ds_rfcs_decode_fact_body: OOM");
+        }
     }
-    if (n)
+    if (n) {
         memset(state, 0, n);
+        memset(ref_handle, 0, n * sizeof(*ref_handle));
+    }
 
     /* Seed every slot with its proto3 default for the schema-declared type. */
     static const char empty[] = "";
@@ -2420,6 +2452,14 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
         uint32_t field = (uint32_t)(tag >> 3);
         uint32_t wire = (uint32_t)(tag & 7u);
         uint32_t idx = (field >= 1) ? field - 1 : 0xFFFFFFFFu;
+        /* [RFCS.6.3]: a slot's field has the wire type [RDSC.5.8.6] gives its kind,
+           in every occurrence; a body with one of another type does not decode. */
+        if (idx < n && wire != rfcs_6_3_slot_wire(values[idx].kind)) {
+            r = RFCS_ERR(DS_ERR_PARSE,
+                         "ds_rfcs_decode_fact_body: a slot's field has a wire "
+                         "type its kind is not written with (RFCS.6.3)");
+            goto fail;
+        }
         if (idx < n)
             state[idx] |= NB_SEEN;
 
@@ -2435,19 +2475,15 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
                 else if (values[idx].kind == DS_SLOT_INT)
                     values[idx].v.i = (int64_t)v;
                 else if (values[idx].kind == DS_SLOT_FACT_REF) {
-                    ds_fact_t *target = NULL;
                     if (v == 0) {
                         r = RFCS_ERR(DS_ERR_PARSE,
                                      "ds_rfcs_decode_fact_body: a fact-ref "
                                      "handle of 0 names no record (RFCS.6.3)");
                         goto fail;
                     }
-                    if (resolve) {
-                        r = resolve(resolve_user, v, &target);
-                        if (r.status != DS_OK)
-                            goto fail;
-                    }
-                    values[idx].v.ref = target;
+                    /* Held until the read ends: the last occurrence is the
+                       field's value, and only that handle is resolved. */
+                    ref_handle[idx] = v;
                     if (handles)
                         handles[idx] = v;
                 }
@@ -2461,8 +2497,17 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
             for (int k = 0; k < 8; k++)
                 bits |= (uint64_t)body[pos + k] << (8 * k);
             pos += 8;
-            if (idx < n && values[idx].kind == DS_SLOT_FLOAT)
+            if (idx < n && values[idx].kind == DS_SLOT_FLOAT) {
+                /* [RFCS.6.3]: judged on the bits, as [RDSC.9.10] judges an
+                   artefact's, so no NaN is ever an operand. */
+                if (rdsc_9_10_nan_bits(bits)) {
+                    r = RFCS_ERR(DS_ERR_PARSE,
+                                 "ds_rfcs_decode_fact_body: a Float slot "
+                                 "holds a NaN (RFCS.6.3)");
+                    goto fail;
+                }
                 memcpy(&values[idx].v.f, &bits, sizeof(double));
+            }
         } else if (wire == 2) { /* len-delimited: String / Bytes / Json */
             uint64_t len;
             if (!read_varint(body, body_len, &pos, &len)) {
@@ -2528,6 +2573,12 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
                     values[idx].v.json = tree;
                 }
             }
+        } else if (wire == 5) { /* fixed32: no slot's; a field no slot reads */
+            if (body_len - pos < 4) {
+                r = RFCS_ERR(DS_ERR_PARSE, "ds_rfcs_decode_fact_body: truncated fixed32");
+                goto fail;
+            }
+            pos += 4;
         } else {
             r = RFCS_ERR(DS_ERR_PARSE, "ds_rfcs_decode_fact_body: unsupported wire type");
             goto fail;
@@ -2569,6 +2620,18 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
         }
     }
 
+    /* [RFCS.6.3]: each fact-ref field's value, its last handle, names the fact
+       recorded under it. */
+    for (uint32_t i = 0; resolve != NULL && i < n; i++) {
+        if (values[i].kind != DS_SLOT_FACT_REF || !(state[i] & NB_SEEN))
+            continue;
+        ds_fact_t *target = NULL;
+        r = resolve(resolve_user, ref_handle[i], &target);
+        if (r.status != DS_OK)
+            goto fail;
+        values[i].v.ref = target;
+    }
+
     *out_n = n;
     r = RFCS_OK;
     goto done;
@@ -2576,8 +2639,10 @@ static ds_result_t decode_body(body_slot_fn slot_at, const void *src,
 fail:
     free_owned_json(values, n);
 done:
-    if (state != state_stack)
+    if (state != state_stack) {
         DS_FREE(state);
+        DS_FREE(ref_handle);
+    }
     return r;
 }
 

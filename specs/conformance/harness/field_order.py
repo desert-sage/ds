@@ -328,17 +328,14 @@ def swapped(stream: bytes) -> bytes | None:
 
 
 def main(argv: list[str]) -> int:
+    """`--table OUT.json`: the table `test_behave.m` and `test_conformance.m`
+    walk by, written by `scripts/private/gate/gate.py` beside their corpus.
+    Nothing walks a recording from the command line: `runner.py` and the
+    Mercury suites call the walk themselves."""
     if len(argv) == 2 and argv[0] == "--table":
         Path(argv[1]).write_text(table_json(table()), encoding="utf-8")
         return 0
-    if len(argv) == 1:
-        found = problems(Path(argv[0]).read_bytes(), table())
-        for line in found:
-            print(line)
-        print(f"field_order: {len(found)} problem(s)")
-        return 1 if found else 0
-    print("usage: field_order.py --table OUT.json | field_order.py STREAM",
-          file=sys.stderr)
+    print("usage: field_order.py --table OUT.json", file=sys.stderr)
     return 2
 
 

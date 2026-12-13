@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.9.5_a_binop_left_operand_written_twice_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.9.5]: a singular message field occurring more than once is refused at any depth with DS_ERR_DSC_DECODE (-503). The harness compiles rule `on_tu`, `T t` then `U u where u.w == t.v`; its one join test sits on beta 4 (`T`'s alpha 1, its beta 2, `U`'s alpha 3, `U`'s beta 4, the terminal 5, [RLOW.5.1]), a `BinopExpr` whose `left` (field 2) is the `VarExpr` reading `u.w`. `runtime_error`'s `tamper: {repeat_field: {node: 4, path: [4, 0, 6, 0, 2]}}` ([RCTS.1.2.21]) writes that `left` a second time right after the first, two messages below the atom, and re-seals `dsc_sha256` ([RDSC.3.6]). Twin of RDSC.9.5_a_join_test_binop_written_twice_is_refused, one level deeper. What it discriminates: a decoder that checks repeats only at the atom's own fields loads the artefact. PATHS: libds's atom body decode inside a `BinopExpr`; the Mercury runtime's `.dsc` decode, through test_behave.m's `field_set` with `fv_repeat` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema T scope logical:\n    v: Int key\n\nschema U scope logical:\n    w: Int key\n\nrule on_tu:\n    T t\n    U u where u.w == t.v\n->\n    log info \"tu\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"repeat_field": {"node": 4, "path": [4, 0, 6, 0, 2]}},
+        "code": "-503"
+    }
+}

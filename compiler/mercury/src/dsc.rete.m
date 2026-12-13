@@ -4799,7 +4799,7 @@ alpha_test_of(Scope, E, Test) :-
     % The flags go into the pattern as `(?f:p)`: `AlphaTest` has no flags field.
     % The wrapped pattern is validated again: an unterminated `\Q` swallows the
     % group's closing `)`, and both runtimes would refuse the artefact at load
-    % ([IRET.6.3]), so such a conjunct stays on the beta.
+    % ([RLOW.5.2.3]), so such a conjunct stays on the beta.
     %
     %@spec [RLOW.5.2.2]
 :- pred rlow_5_2_2_regex_test(alpha_scope::in, expr::in, alpha_test::out)
@@ -5051,9 +5051,10 @@ placeholder(IT, P) = Part :-
                     % The rule's typing environment, where the lowering has
                     % one: a `::` cast dispatches on its operand's static type.
                     % A follow-up's and a sibling's body carry the rule's, with
-                    % `error` or `response` bound where they read one. The lock
-                    % and `latest` twins, a formula body and a tier-2 unit
-                    % literal carry none, and a cast there is left unlowered.
+                    % `error` or `response` bound where they read one. A formula
+                    % body carries its own, `luni_4_5_body_env`'s. The lock and
+                    % `latest` twins and a tier-2 unit literal carry none, and
+                    % a cast there is left unlowered.
             ).
 
     %@spec [RLOW.6.1.1]
@@ -5444,16 +5445,9 @@ rlow_6_1_1_expr_inner(Ctx, Expr, Result, !IT) :-
         then
             Result = done(ltim_2_2_1_monotonic_ns)
         else if Callee = ex_name(Fn), Fn ^ id_name = "cached", Args = [Key] then
-            % [LSTO.4.3]: an interpolated key lowers as a message does, in a
-            % `where` too (`dsc.validate.inert_strings`).
-            ( if
-                Key = ex_string(KeyText, _),
-                text_has_site(string.to_char_list(KeyText))
-            then
-                rlow_6_4_1_message(Ctx, KeyText, KeyRes, !IT)
-            else
-                rlow_6_1_1_expr(Ctx, Key, KeyRes, !IT)
-            ),
+            % [LGRA.10.3.7]: the key is a string literal with no interpolation
+            % site; `dsc.validate.lgra_10_3_7_cached_read_key` refuses any other.
+            rlow_6_1_1_expr(Ctx, Key, KeyRes, !IT),
             (
                 KeyRes = done(KeyE),
                 Result = done(e_call(fn_cache_get, [KeyE]))
@@ -6797,7 +6791,8 @@ lgra_9_8_11_formula_call(Ctx, Line, Arg, Result, !IT) :-
         rlow_6_1_1_expr(Ctx, Arg, ArgRes, !IT),
         (
             ArgRes = done(ArgE),
-            BodyCtx = (((Ctx ^ cx_pats := []) ^ cx_env := no)
+            BodyCtx = (((Ctx ^ cx_pats := [])
+                ^ cx_env := yes(luni_4_5_body_env(RF, Line)))
                 ^ cx_lets := [let_lowered(Line ^ afl_param ^ id_name, ArgE)])
                 ^ cx_rf := RF,
             rlow_6_1_1_expr(BodyCtx, Line ^ afl_body, BodyRes, !IT),
@@ -6834,6 +6829,35 @@ lgra_9_8_11_formula_call(Ctx, Line, Arg, Result, !IT) :-
             ++ Param ++ "` to `" ++ Return ++ "`, and a `unit formula` whose "
             ++ "units are not their dimensions' bases is not lowered yet")
     ).
+
+    % The typing environment a formula body is lowered in: its parameter and
+    % nothing else in scope, a plain number held as its unit's dimension stores
+    % it, `Int` on a dimension that stores an integer, `time` included, and
+    % `Float` on any other ([LUNI.4.5], [LUNI.7.2], [LUNI.8.3]). So `2 ** x`
+    % over an `Int` parameter is the `Float` power [LEXP.7.3a] types it as, and
+    % lowers as [RLOW.6.1.11] states.
+    %
+    %@spec [LUNI.4.5]
+    %@spec [LUNI.7.2]
+:- func luni_4_5_body_env(resolved_file, ast_formula_line) = type_env.
+
+luni_4_5_body_env(RF, Line) = rule_type_env(RF, Scope) :-
+    Param = Line ^ afl_param,
+    ( if
+        map.search(RF ^ rf_types, Line ^ afl_param_type ^ id_name, Entry),
+        Leaf = luni_7_1_slot_type(RF ^ rf_unit_storage, Entry, non_null)
+            ^ dt_leaf,
+        ( Leaf = lk_int ; Leaf = lk_duration )
+    then
+        Storage = "Int"
+    else
+        Storage = "Float"
+    ),
+    Scope = rule_scope(Line ^ afl_name, map.init,
+        map.singleton(Param ^ id_name, Param), map.init,
+        map.singleton(Param ^ id_name,
+            ast_annotation(ident(Storage, Param ^ id_pos), non_null)),
+        map.init).
 
     % A `const` read is the literal holding its folded value, in the scope of the
     % file declaring it.
@@ -7479,12 +7503,13 @@ luni_11_4_label_prim(Ctx, Path, NF, Result, !IT) :-
 unit_label([], Symbol) = Symbol ^ dr_name.
 unit_label([U | Us], Symbol) = Label :-
     ( if
-        U = au_symbol(ident(Name, _), _, _, yes(Declared), _, _, File, _),
+        U = au_symbol(ident(Name, _), _, _, yes(unit_label(Declared, _)), _, _,
+            File, _),
         Symbol = decl_ref(File, Name)
     then
         Label = Declared
     else if
-        U = au_scalar(ident(Name, _), _, yes(Declared), _, File),
+        U = au_scalar(ident(Name, _), _, yes(unit_label(Declared, _)), _, File),
         Symbol = decl_ref(File, Name)
     then
         Label = Declared
@@ -7624,12 +7649,39 @@ slot_value(Ctx, Path, Result, !IT) :-
         binding_index(Ctx ^ cx_pats, BName, 0, K, P)
     then
         NoPos = pos(0, 0),
-        rlow_6_3_1_path(Ctx, K, P,
-            list.map((func(S) = ident(S, NoPos)), [Seg1 | Segs]), Result, !IT)
+        Idents = list.map((func(S) = ident(S, NoPos)), [Seg1 | Segs]),
+        ( if
+            lgra_2_9_6_2_member_tail(!.IT, P, Idents),
+            site_expr(string.to_char_list(Path), Expr)
+        then
+            rlow_6_1_1_expr(Ctx, Expr, Result, !IT)
+        else
+            rlow_6_3_1_path(Ctx, K, P, Idents, Result, !IT)
+        )
     else
         Result = skipped("an interpolation site that is not a binding path "
             ++ "or a `let` is not lowered yet")
     ).
+
+    % A binding path whose first segment is a declared slot that is not `Json`,
+    % with more after it, and that no capture view's slot names whole: the rest
+    % is access on the slot's value, so the body is the same dotted name in
+    % expression position, a member read ([LGRA.9.6.2]) or a component
+    % ([LTIM.6.1]).
+    %
+    %@spec [LGRA.2.9.6.2]
+:- pred lgra_2_9_6_2_member_tail(intern_table::in, pat::in, list(ident)::in)
+    is semidet.
+
+lgra_2_9_6_2_member_tail(IT, P, Segs) :-
+    Segs = [Head, _ | _],
+    not (
+        interned(IT, json_path_text(Segs), WholeRef),
+        slot_by_name(P ^ pt_schema, WholeRef, _)
+    ),
+    interned(IT, Head ^ id_name, HeadRef),
+    slot_by_name(P ^ pt_schema, HeadRef, Common),
+    Common ^ sc_kind \= k_json.
 
     % `b.s1.s2...` as its root binding and the path after it. An integer-literal
     % index is a segment too, spelled `[N]`.

@@ -28,6 +28,12 @@
 // at `<program's directory>/../share/ds/stdlib/<path>`, so a page or Node
 // caller sets up nothing; a `dsc` that finds no library there refuses every
 // compile, exit 2. A caller's own `files` are written after, and win.
+//
+// THE HEAP IS SIZED PER RUN: ds_dsc's Mercury grade has no collector, so a
+// compile keeps everything it allocates in one heap, and running past it ends
+// the compile with "heap overflow", exit 3. A run whose input would outgrow
+// the runtime's own heap is given one in proportion to its input, through
+// `MERCURY_OPTIONS`, which the module exports `ENV` to take.
 
 import { CompileRefused, InternalCompilerError } from "./bind.js";
 
@@ -43,6 +49,8 @@ import { CompileRefused, InternalCompilerError } from "./bind.js";
  *     writeFile: (path: string, data: string | Uint8Array) => void,
  * }} FS
  * @property {(argv: string[]) => number | undefined} callMain
+ * @property {Record<string, string>} [ENV]  the environment `main` reads; absent from a module linked
+ *   without it, which then runs at the runtime's own heap
  */
 
 /** @typedef {(options: object) => Promise<DscModule>} DscFactory */
@@ -63,6 +71,55 @@ const dirToMake = (p) => dirOf(p).split("/").filter((s) => s !== "." && s !== ".
 
 /** argv[0] when the caller names none: an absolute path, so `../share` is too. */
 export const DEFAULT_PROGRAM = "/ds_dsc/bin/dsc";
+
+/**
+ * The heap ds_dsc's runtime gives a run that sets none, in bytes: Mercury's
+ * 8192 words of 4 bytes, in kilobytes.
+ */
+export const DSC_DEFAULT_HEAP = 32 * 1024 * 1024;
+
+/**
+ * The largest heap a run is given, in bytes: what wasm32's 4 GiB of memory
+ * holds beside the 128 MiB the module starts with.
+ */
+export const DSC_MAX_HEAP = 2 * 1024 * 1024 * 1024;
+
+/**
+ * Heap per byte of a run's input. `dump-ast`, which takes the most, takes
+ * about a third of it.
+ */
+const HEAP_PER_INPUT_BYTE = 1024;
+
+const MIB = 1024 * 1024;
+
+/**
+ * The heap a run is given, in bytes, or null for the runtime's own: an input
+ * of `bytes` that would outgrow that heap gets HEAP_PER_INPUT_BYTE for each of
+ * them, in whole MiB, at most DSC_MAX_HEAP.
+ * @param {number} bytes
+ * @returns {number | null}
+ */
+function heapFor(bytes) {
+    const want = Math.ceil((bytes * HEAP_PER_INPUT_BYTE) / MIB) * MIB;
+    return want <= DSC_DEFAULT_HEAP ? null : Math.min(want, DSC_MAX_HEAP);
+}
+
+/**
+ * A run's input in bytes: its standard input and the caller's files, but not
+ * the standard library, which a compile reads only as far as it imports it.
+ * @param {Uint8Array} stdin
+ * @param {Record<string, string | Uint8Array>} files
+ * @param {string} root  the standard library's directory
+ * @returns {number}
+ */
+function inputBytes(stdin, files, root) {
+    let n = stdin.length;
+    for (const [path, data] of Object.entries(files)) {
+        if (path.startsWith(`${root}/`)) continue;
+        n += typeof data === "string" ? new TextEncoder().encode(data).length : data.length;
+    }
+    return n;
+}
 
 /**
  * The module factory and the library the package carries: given as the
@@ -113,14 +170,23 @@ function isExitStatus(e) {
  * @param {string} [io.program]  argv[0], an absolute path, DEFAULT_PROGRAM if none: the compiler finds
  *   the standard library at `<its directory>/../share/ds/stdlib` ([LIMP.3.3.1]), where the package's
  *   own `library` is written
+ * @param {number} [io.heapSize]  the compiler's heap, in bytes, a whole number of KiB up to DSC_MAX_HEAP. Not
+ *   given, a run whose `stdin` and `files` would outgrow DSC_DEFAULT_HEAP gets a heap in proportion to them,
+ *   and any other runs at DSC_DEFAULT_HEAP
  * @returns {Promise<{ status: number, stdout: Uint8Array, stderr: string }>}
  */
 export async function runDsc(compiler, argv,
                              { stdin = new Uint8Array(0), files = {}, wasmBinary, wasmModule,
-                               program = DEFAULT_PROGRAM } = {}) {
+                               program = DEFAULT_PROGRAM, heapSize } = {}) {
     if (!program.startsWith("/")) throw new TypeError(`@ds-lang/ds: \`program\` is ${program}, not an absolute path`);
+    if (heapSize !== undefined) {
+        if (typeof heapSize !== "number") throw new TypeError("@ds-lang/ds: `heapSize` is not a number");
+        if (!Number.isInteger(heapSize) || heapSize <= 0 || heapSize % 1024 !== 0 || heapSize > DSC_MAX_HEAP)
+            throw new RangeError(`@ds-lang/ds: \`heapSize\` ${heapSize} is not a whole number of KiB to ${DSC_MAX_HEAP}`);
+    }
     const { factory, library } = await compilerOf(compiler);
     const root = `${dirOf(dirOf(program))}/share/ds/stdlib`.replace(/^\/\//, "/");
+    const heap = heapSize ?? heapFor(inputBytes(stdin, files, root));
     /** @type {number[]} */
     const out = [];
     /** @type {number[]} */
@@ -152,6 +218,16 @@ export async function runDsc(compiler, argv,
         // ExitStatus lets callMain return the status, as it does in a page.
         quit: (/** @type {number} */ status, /** @type {unknown} */ toThrow) => { throw toThrow ?? new Quit(status); },
         preRun: [(/** @type {DscModule} */ m) => {
+            if (heap !== null) {
+                if (m.ENV === undefined) {
+                    // A module linked without `ENV` takes no heap: an explicit one
+                    // is refused, and a sized one leaves the runtime's own.
+                    if (heapSize !== undefined)
+                        throw new Error("@ds-lang/ds: this ds_dsc exports no `ENV`, so `heapSize` cannot be set");
+                } else {
+                    m.ENV.MERCURY_OPTIONS = `--heap-size ${heap / 1024}`;
+                }
+            }
             m.FS.init(() => (at < stdin.length ? stdin[at++] : null),
                       (c) => { if (c !== null) out.push(c & 0xff); },
                       (c) => { if (c !== null) err.push(c & 0xff); });
@@ -182,7 +258,8 @@ export async function runDsc(compiler, argv,
     /** @type {number | undefined} */
     let status;
     try {
-        status = M.callMain(argv);
+        // A copy: Emscripten's callMain puts argv[0] at the head of the array it is given.
+        status = M.callMain([...argv]);
     } catch (e) {
         if (e instanceof Quit) status = e.status;
         else if (isExitStatus(e)) status = e.status;
@@ -210,12 +287,13 @@ export async function runDsc(compiler, argv,
  * @returns {Promise<Uint8Array>}
  */
 export async function compileWasm(compiler, source, { file = "<input>", searchPath = [], files = {}, wasmBinary,
-                                                      wasmModule, program } = {}) {
+                                                      wasmModule, program, heapSize } = {}) {
     if (typeof source !== "string") throw new TypeError("compile: want DS source text");
     const argv = ["compile", "-", "-o", "-", "--filename", file];
     for (const p of searchPath) argv.push("-L", p);
-    const r = await runDsc(compiler, argv,
-                           { stdin: new TextEncoder().encode(source), files, wasmBinary, wasmModule, program });
+    const r = await runDsc(compiler, argv, {
+        stdin: new TextEncoder().encode(source), files, wasmBinary, wasmModule, program, heapSize,
+    });
     const stderr = r.stderr.trim();
     if (r.status === 1) throw new CompileRefused(file, stderr);
     if (r.status === 3) throw new InternalCompilerError(file, stderr);

@@ -1,0 +1,18 @@
+{
+    "id": "LGRA.2.9.6.2_a_member_read_interpolates",
+    "clauses": ["LGRA.2.9.6.2", "LGRA.9.6.2", "LTIM.6.1", "LNUL.5.6"],
+    "category": "logical",
+    "dead_rules_expected": ["type_fault", "computation_fault"],
+    "scenario": "[LGRA.2.9.6.2]: an interpolation body \"resolves as a dotted name in expression position does\", so a body whose tail is access on a slot's value formats that value. Rule `show` logs `c={r.n.bit_count} z={r.n.trailing_zeros} h={r.t.utc.hour} y={r.d.year}`: an `Int` member ([LGRA.9.6.2]), a component of `Time`'s `utc`, and a `Date`'s component ([LTIM.6.1]). Pump 1: fact 1 has `n = 4`, `t` at 10:00 UTC on 1970-01-01 and `d` = day 19723, 2024-01-01, and the line is `c=1 z=2 h=10 y=2024`. Pump 2: fact 2 sets none of the three, each member is `null` ([LNUL.5.6]) and renders as `\"\"`, and the line is `c= z= h= y=`. Rules `type_fault` and `computation_fault` log any TypeError or ComputationError and must stay silent. Fails on: a compiler that lowers an interpolation tail only through a `Json` slot, which refuses rule `show` with DS_VALIDATE_RULE_NOT_LOWERED (`a path through a slot that is not Json`), so the vector does not compile. PATH PINNED: dsc's interpolation site (`dsc.rete` `site_value` / `slot_value`), which sends a binding path whose first segment is a non-`Json` slot with more after it (`lgra_2_9_6_2_member_tail`) to the expression lowering (`rlow_6_1_1_expr`), and through it to `lgra_9_6_2_member_fn`, `ltim_6_5_zone` and `ltim_6_6_fn`; then FN_BIT_COUNT, FN_TRAILING_ZEROS, FN_UTC, FN_HOUR and FN_YEAR in libds (`builtins.c`, `rete/adapters.c`) and Mercury (`ds.eval`).",
+    "rules_ds": "schema Probe scope logical:\n    id: Int key\n    n: Int? mutable\n    t: Time? mutable\n    d: Date? mutable\n\nrule show:\n    Probe r\n->\n    log info \"c={r.n.bit_count} z={r.n.trailing_zeros} h={r.t.utc.hour} y={r.d.year}\"\n\nrule type_fault:\n    TypeError e\n->\n    log critical \"type {e.rule}\"\n\nrule computation_fault:\n    ComputationError e\n->\n    log critical \"{e.kind} {e.rule}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Probe", "slots": { "id": 1, "n": 4, "t": 36000000000000, "d": 19723 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "Probe", "slots": { "id": 2 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["c=1 z=2 h=10 y=2024", "c= z= h= y="]
+    }
+}

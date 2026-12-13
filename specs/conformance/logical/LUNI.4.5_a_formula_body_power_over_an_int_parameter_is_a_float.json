@@ -1,0 +1,20 @@
+{
+    "id": "LUNI.4.5_a_formula_body_power_over_an_int_parameter_is_a_float",
+    "clauses": ["LEXP.7.3a"],
+    "category": "logical",
+    "scenario": "[LUNI.4.5]: a `unit formula`'s body is plain numbers, its parameter held as its unit's dimension stores it ([LUNI.7.2]), and `**` in it is correctly rounded with any exponent. `pow_lib`'s `bit_to_lvl` takes a `bit` (the base unit of `data`, which stores an `Int`) to a `lvl` (the base unit of `level`, which stores a `Float`), and its body is `2 ** x`. [LEXP.7.3a] types that `Float`: two `Int` operands, the exponent a binding, not a literal. Rule `big` holds where `bit_to_lvl(r.n) > 0_lvl`. Over `n = 3`, `63` and `64` the `Float` powers are 8, 2^63 and 2^64, each greater than 0, so `big` fires for `a`, `b` and `c` in that order. What it discriminates: a body lowered with no typing environment emits `FN_POW(2, x)` over two `Int`s, and the runtimes' `Int` power wraps 2^63 to -2^63 and 2^64 to 0, so `big` fires for `a` alone. PATH PINNED: dsc.rete `lgra_9_8_11_formula_call` lowering the body under `luni_4_5_body_env`, which types the parameter `Int`, so `rlow_6_1_11_float_power` holds and the power lowers as `FN_POW(FN_INT_TO_FLOAT(2), x)` ([RLOW.6.1.11]); then each runtime's `pow` `Float` path, libds's `builtin_pow` and `ds.eval`'s `power`.",
+    "rules_ds": "from pow_lib import lvl, bit, lvl_bits\n\nschema Reading scope logical:\n    id: String key\n    n: bit mutable\n\nrule big:\n    Reading r where bit_to_lvl(r.n) > 0_lvl\n->\n    log info \"big {r.id}\"\n",
+    "libraries": {
+        "pow_lib": "unit dimension data storage Int base bit\nunit bit: data\nunit dimension level storage Float base lvl\nunit lvl: level\n\nunit formula lvl_bits:\n    bit_to_lvl(x: bit): lvl   = 2 ** x\n    lvl_to_bit(x: lvl): bit   = x\n"
+    },
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Reading", "slots": { "id": "a", "n": 3 } },
+            { "op": "assert", "schema": "Reading", "slots": { "id": "b", "n": 63 } },
+            { "op": "assert", "schema": "Reading", "slots": { "id": "c", "n": 64 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["big a", "big b", "big c"]
+    }
+}

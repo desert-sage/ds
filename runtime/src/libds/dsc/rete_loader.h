@@ -12,23 +12,9 @@
 #include <string.h>
 
 #include "libds.h"
+#include "float_bits.h"   /* rdsc_9_10_nan_bits, rdsc_9_10_nan ([RDSC.9.10]) */
 
 struct ds_rete_engine;
-
-/* [RDSC.9.10]: a NaN of any payload, read from the bits, so no floating-point
- * operation touches a signalling one. */
-static inline bool rdsc_9_10_nan_bits(uint64_t bits)
-{
-    return ((bits >> 52) & 0x7FFu) == 0x7FFu
-        && (bits & 0xFFFFFFFFFFFFFull) != 0u;
-}
-
-static inline bool rdsc_9_10_nan(double d)
-{
-    uint64_t bits;
-    memcpy(&bits, &d, sizeof bits);
-    return rdsc_9_10_nan_bits(bits);
-}
 
 /* Raw atom body blob accumulated during the DSC walk. */
 typedef struct {

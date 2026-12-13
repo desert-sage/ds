@@ -62,6 +62,7 @@ def _one_call():
     return calls[0], issued[0]
 
 
+# @spec [NCBK.6.10]
 def test_each_kind_arrives_as_its_python_type():
     call, _ = _one_call()
     args = call["args"]
@@ -111,6 +112,7 @@ def test_a_json_argument_is_the_same_text_as_its_slot():
     assert calls[0]["args"]["doc"] == slot
 
 
+# @spec [NCBK.6.10]
 def test_a_fact_argument_is_an_encoded_fact():
     call, _ = _one_call()
     fact = call["args"]["reading"]
@@ -139,6 +141,7 @@ def _fact_arg_on_mock_clock(wall_ns):
     return calls[0]["args"]["reading"]
 
 
+# @spec [NCBK.6.10]
 def test_asserted_at_is_none_when_the_wall_clock_had_no_value():
     """RFCS.23.5: absent, not 0, which would read as 1970."""
     fact = _fact_arg_on_mock_clock(None)
@@ -146,11 +149,13 @@ def test_asserted_at_is_none_when_the_wall_clock_had_no_value():
     assert fact[1] is None
 
 
+# @spec [NCBK.6.10]
 def test_asserted_at_is_the_wall_instant_the_fact_entered():
     wall_ns = 1_760_000_000 * 10**9
     assert _fact_arg_on_mock_clock(wall_ns).asserted_at == wall_ns
 
 
+# @spec [NCBK.6.9]
 def test_the_stream_event_carries_the_same_arguments():
     call, event = _one_call()
     assert event.args == call["args"]
@@ -158,6 +163,7 @@ def test_the_stream_event_carries_the_same_arguments():
     assert event.correlation == call["correlation"] == "$send_c0_g0"
 
 
+# @spec [NCBK.6.10]
 def test_a_fact_argument_decodes_as_the_fact():
     """A fact argument's bytes are the fact (RFCS.23).
 
@@ -214,8 +220,8 @@ def test_a_fact_argument_decodes_as_the_fact():
     )
     assert fe.schema_hash == hashlib.sha256(shape.SerializeToString()).digest()
 
-    # Field 4 (event_id) is gone from the proto, so an engine still writing
-    # it would show up here as an unknown field rather than be dropped.
+    # Field 4 (event_id) is not in the proto, so an engine writing it would
+    # show up here as an unknown field rather than be dropped.
     # `unknown_fields.UnknownFieldSet`, not `Message.UnknownFields()`: the
-    # pip runtime the images install no longer has the method.
+    # pip runtime the images install has no such method.
     assert len(unknown_fields.UnknownFieldSet(fe)) == 0

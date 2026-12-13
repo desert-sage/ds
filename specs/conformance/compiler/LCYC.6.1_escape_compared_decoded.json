@@ -1,0 +1,10 @@
+{
+    "id": "LCYC.6.1_escape_compared_decoded",
+    "category": "compiler",
+    "scenario": "[LCYC.6.1.2]'s literals are compared by value ([LCYC.3.1.1]), and a string literal's value is its decoded text ([LGRA.2.9.4]). `make` matches `Trig` and emits `Kind kind: \"\\x41\"`, whose value is \"A\"; `back` matches `Kind k where k.kind == \"A\"` and emits `Trig n: 1`, which `make` matches. The emitted kind satisfies `back`'s pattern, so the two rules are one SCC that consumes what it produces, and [LCYC.3.1.1] refuses it with DS_VALIDATE_RULE_CYCLE. PATH PINNED: `dsc.cycle.lcyc_6_1_literal_of`, which decodes a string's escapes before `lcyc_6_1_2_differ` compares it. The break is a literal break that compares the undecoded `\\x41` with `A`, drops the edge `make -> back` and compiles a program that loops. Control: LCYC.6.1_escape_compared_decoded_differs.",
+    "rules_ds": "schema Trig scope ttl 1_h:\n    n: Int\n\nschema Kind scope ttl 1_h:\n    kind: String\n\nrule make:\n    Trig\n->\n    emit Kind kind: \"\\x41\"\n\nrule back:\n    Kind k where k.kind == \"A\"\n->\n    emit Trig n: 1\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_RULE_CYCLE"
+    }
+}

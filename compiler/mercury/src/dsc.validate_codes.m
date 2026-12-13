@@ -70,6 +70,7 @@
     ;       dv_schema_too_many_slots
     ;       dv_identity_role_multiple
     ;       dv_capacity_too_large
+    ;       dv_fact_ref_unbounded
     ;       dv_initial_not_const
     ;       dv_initial_placement
     ;       dv_as_non_equatable_type
@@ -96,7 +97,6 @@
     ;       dv_interp_bad_format
     ;       dv_interp_bad_path
     ;       dv_interp_inert_position
-    ;       dv_interp_nullable_key
     ;       dv_interp_unit_non_unit
     ;       dv_interp_unsupported
     ;       dv_nan_value
@@ -374,6 +374,7 @@ ds_validate_name(dv_initial_bad_scope) = "DS_VALIDATE_INITIAL_BAD_SCOPE".
 ds_validate_name(dv_schema_too_many_slots) = "DS_VALIDATE_SCHEMA_TOO_MANY_SLOTS".
 ds_validate_name(dv_identity_role_multiple) = "DS_VALIDATE_IDENTITY_ROLE_MULTIPLE".
 ds_validate_name(dv_capacity_too_large) = "DS_VALIDATE_CAPACITY_TOO_LARGE".
+ds_validate_name(dv_fact_ref_unbounded) = "DS_VALIDATE_FACT_REF_UNBOUNDED".
 ds_validate_name(dv_initial_not_const) = "DS_VALIDATE_INITIAL_NOT_CONST".
 ds_validate_name(dv_initial_placement) = "DS_VALIDATE_INITIAL_PLACEMENT".
 ds_validate_name(dv_as_non_equatable_type) = "DS_VALIDATE_AS_NON_EQUATABLE_TYPE".
@@ -400,7 +401,6 @@ ds_validate_name(dv_formula_ambiguous) = "DS_VALIDATE_FORMULA_AMBIGUOUS".
 ds_validate_name(dv_interp_bad_format) = "DS_VALIDATE_INTERP_BAD_FORMAT".
 ds_validate_name(dv_interp_bad_path) = "DS_VALIDATE_INTERP_BAD_PATH".
 ds_validate_name(dv_interp_inert_position) = "DS_VALIDATE_INTERP_INERT_POSITION".
-ds_validate_name(dv_interp_nullable_key) = "DS_VALIDATE_INTERP_NULLABLE_KEY".
 ds_validate_name(dv_interp_unit_non_unit) = "DS_VALIDATE_INTERP_UNIT_NON_UNIT".
 ds_validate_name(dv_interp_unsupported) = "DS_VALIDATE_INTERP_UNSUPPORTED".
 ds_validate_name(dv_nan_value) = "DS_VALIDATE_NAN_VALUE".
@@ -673,6 +673,7 @@ ds_validate_code(dv_initial_bad_scope) = 1324.
 ds_validate_code(dv_schema_too_many_slots) = 1325.
 ds_validate_code(dv_identity_role_multiple) = 1326.
 ds_validate_code(dv_capacity_too_large) = 1327.
+ds_validate_code(dv_fact_ref_unbounded) = 1328.
 ds_validate_code(dv_initial_not_const) = 1713.
 ds_validate_code(dv_initial_placement) = 1914.
 ds_validate_code(dv_as_non_equatable_type) = 1400.
@@ -699,7 +700,6 @@ ds_validate_code(dv_formula_ambiguous) = 1505.
 ds_validate_code(dv_interp_bad_format) = 1507.
 ds_validate_code(dv_interp_bad_path) = 1508.
 ds_validate_code(dv_interp_inert_position) = 1509.
-ds_validate_code(dv_interp_nullable_key) = 1519.
 ds_validate_code(dv_interp_unit_non_unit) = 1510.
 ds_validate_code(dv_interp_unsupported) = 1511.
 ds_validate_code(dv_nan_value) = 1512.

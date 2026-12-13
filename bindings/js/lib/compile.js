@@ -9,18 +9,27 @@
 //     dsc compile - -o - --filename <file> [-L <dir>]*     compile, source as text
 //     dsc compile <path> -o - [-L <dir>]*                   compileFile, a file by its path
 //
-// The NATIVE runner is the `dsc` binary, `DS_MERCURY_DSC` if set, else `dsc`
-// on PATH, source on stdin and the artefact on stdout. The wasm runner
-// (dsc-wasm.js) takes the separately shipped ds_dsc module and runs the
-// same argv; there is no fallback from one runner to the other.
+// The NATIVE runner is the `dsc` binary: `DS_MERCURY_DSC` if set, else the
+// platform package's `bin/dsc`, else `dsc` on PATH, source on stdin and the
+// artefact on stdout. The wasm runner (dsc-wasm.js) takes the separately
+// shipped ds_dsc module and runs the same argv; there is no fallback from one
+// runner to the other.
+//
+// THE PLATFORM PACKAGE is this machine's native build, installed by npm from
+// @ds-lang/ds's `optionalDependencies`: `@ds-lang/ds-<platform>-<arch>`, by
+// `process.platform` and `process.arch`. Its package.json names the `os`,
+// `cpu` and `libc` it is for, so npm installs the one that fits and no other.
+// It holds `ds.node`, which index.js loads, and `bin/dsc` with the standard
+// library beside it at `share/ds/stdlib` ([LIMP.3.3.1]).
 //
 // No version pre-check ([LDET.1.10]): the loader refuses an artefact from
 // another series, and a second check here would be a second source for the
 // same rule.
 
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 
 // The compiler refused the source (its exit status 1): pyds's CompileRefused;
 // or stopped before it finished (3, [RCLI.3.1]): InternalCompilerError. Both
@@ -30,6 +39,27 @@ import { CompileRefused, InternalCompilerError } from "./bind.js";
 /** @import { CompileOptions } from "./types.js" */
 
 export { CompileRefused, InternalCompilerError };
+
+/**
+ * The name of this machine's platform package: `@ds-lang/ds-<platform>-<arch>`.
+ * @returns {string}
+ */
+export function platformPackage() {
+    return `@ds-lang/ds-${process.platform}-${process.arch}`;
+}
+
+/**
+ * The directory this machine's platform package is installed in, as Node
+ * resolves a package from here, or null where it is not installed.
+ * @returns {string | null}
+ */
+export function platformDir() {
+    try {
+        return dirname(createRequire(import.meta.url).resolve(`${platformPackage()}/package.json`));
+    } catch {
+        return null;
+    }
+}
 
 /**
  * Compile DS source text to .dsc bytes (a Uint8Array) for Engine.loadDsc.
@@ -63,7 +93,7 @@ export function compile(source, { file = "<input>", searchPath = [] } = {}) {
  * @returns {Uint8Array}
  */
 function run(argv, input, file) {
-    const dsc = process.env.DS_MERCURY_DSC || "dsc";
+    const dsc = process.env.DS_MERCURY_DSC || platformDsc() || "dsc";
     const proc = spawnSync(dsc, argv, { input, maxBuffer: 1 << 30 });
     if (proc.error) {
         if (/** @type {NodeJS.ErrnoException} */ (proc.error).code === "ENOENT")
@@ -77,6 +107,17 @@ function run(argv, input, file) {
     if (proc.status !== 0)
         throw new Error(`dsc exited ${proc.status ?? proc.signal} on ${file}:\n${stderr}`);
     return new Uint8Array(proc.stdout);
+}
+
+/**
+ * The platform package's `dsc`, or null where the package or its `dsc` is
+ * not installed.
+ * @returns {string | null}
+ */
+function platformDsc() {
+    const dir = platformDir();
+    const dsc = dir === null ? null : join(dir, "bin", "dsc");
+    return dsc !== null && existsSync(dsc) ? dsc : null;
 }
 
 /**

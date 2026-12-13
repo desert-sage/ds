@@ -16,8 +16,8 @@ failure here can stop a release; the release's status lists them.
 It builds from the unpacked bundle, never from this checkout: the checkout is the
 private tree with our tools in it, and the bundle is what a user has.
 
-IN THE BUILD IMAGES THE BUNDLE SHIPS, NOT AN IMAGE OF ITS OWN. `PUBLICATION.toml`'s
-`keep` ships ds-build's and ds-emsdk's Dockerfiles and what they copy in, so a user
+IN THE BUILD IMAGES THE BUNDLE SHIPS, NOT AN IMAGE OF ITS OWN. The public tree
+holds ds-build's and ds-emsdk's Dockerfiles and what they copy in, so a user
 builds those images from the bundle and builds DS in them. Each part runs in one
 of them, with what that image provides and nothing a release step sets: the
 environment is cleared to PATH and HOME, with a git ceiling standing in for not
@@ -43,6 +43,10 @@ file, so the parts fail for that reason and say so. The parts, each unpacked int
          has a 128-bit integer, so U128=none is refused first, by
          u128_statement.o, and the archive is built at U128=forced, then
          linked and run as `libds`'s is.
+  root   ds-build. `make` at the bundle's root, its Makefile's default goal,
+         with the generator and CFLAGS_EXTRA `libds` passes: libds.a and the
+         compiler with the standard library beside it, each by the Makefile
+         beside it. Then that compiler reports the bundle's VERSION.
   dsc    ds-build. `make -f mercury.mk all test_dsc test_ds`: the compiler, the
          standard library beside it, and both Mercury suites' programs. Then
          that compiler reports the bundle's VERSION and compiles the C
@@ -95,7 +99,7 @@ U128_LANG = ("-x c++ -std=gnu++20 -fno-exceptions -fno-rtti -fno-threadsafe-stat
              "-Wno-error=reserved-user-defined-literal -I../../../vendor/core-math-u128 "
              "-include ../../../vendor/core-math-u128/cr_u128_prelude.h")
 EMSDK_ENV = ("EMSDK", "EM_CACHE")
-PARTS = ("libds", "libds-u128", "dsc", "c", "pyds", "mercury", "js")
+PARTS = ("libds", "libds-u128", "root", "dsc", "c", "pyds", "mercury", "js")
 BUNDLE = "bundle"
 HARNESS_OK = "harness: OK"
 
@@ -254,6 +258,26 @@ def part_libds_u128(src: Path, env: dict[str, str], jobs: str) -> list[Path]:
     return [archive]
 
 
+def _dsc_says_the_bundles_version(src: Path, dsc: Path, env: dict[str, str]) -> None:
+    want = (src / "VERSION").read_text(encoding="utf-8").strip()
+    said = _out([str(dsc), "--version"], src, env)
+    if not any(tok.split("+")[0] == want for tok in said.split()):
+        raise SystemExit(f"dsc --version says {said.strip()!r}, not the bundle's "
+                         f"VERSION {want}")
+
+
+def part_root(src: Path, env: dict[str, str], jobs: str) -> list[Path]:
+    """`make` at the root, naming no target."""
+    protobuf_c = _vendored("protobuf-c")
+    _run(["make", "-j", jobs, *_generator(protobuf_c),
+          f"CFLAGS_EXTRA=-I{protobuf_c / 'include'}"], src, env)
+    archive = src / "runtime" / "src" / "libds" / "libds.a"
+    dsc = src / ".build" / "mdsc" / "dsc_cli"
+    _need(archive, dsc, src / ".build" / "share" / "ds" / "stdlib" / "units" / "si.ds")
+    _dsc_says_the_bundles_version(src, dsc, env)
+    return [archive, dsc]
+
+
 def part_dsc(src: Path, env: dict[str, str], jobs: str) -> list[Path]:
     _run(["make", "-j", jobs, "-f", "mercury.mk", "all", "test_dsc", "test_ds"],
          src, env)
@@ -261,11 +285,7 @@ def part_dsc(src: Path, env: dict[str, str], jobs: str) -> list[Path]:
     built = [dsc, src / ".build" / "mdsc" / "test_dsc",
              src / ".build" / "mercury" / "runtime" / "test_ds"]
     _need(*built, src / ".build" / "share" / "ds" / "stdlib" / "units" / "si.ds")
-    want = (src / "VERSION").read_text(encoding="utf-8").strip()
-    said = _out([str(dsc), "--version"], src, env)
-    if not any(tok.split("+")[0] == want for tok in said.split()):
-        raise SystemExit(f"dsc --version says {said.strip()!r}, not the bundle's "
-                         f"VERSION {want}")
+    _dsc_says_the_bundles_version(src, dsc, env)
     program = src / ".make_only_harness.dsc"
     _run([str(dsc), "compile", "bindings/c/examples/harness.ds", "-o", str(program)],
          src, env)
@@ -376,7 +396,8 @@ def _part(part: str, version: str, bundle: Path, tarball: Path | None) -> list[P
     print(f"=== make-only {part}: {bundle.name}, {_digest(bundle)[:16]} ===", flush=True)
     if part == "c":
         return part_c(src, env, jobs, tarball)
-    return {"libds": part_libds, "libds-u128": part_libds_u128, "dsc": part_dsc,
+    return {"libds": part_libds, "libds-u128": part_libds_u128, "root": part_root,
+            "dsc": part_dsc,
             "pyds": part_pyds, "mercury": part_mercury, "js": part_js}[part](src, env, jobs)
 
 

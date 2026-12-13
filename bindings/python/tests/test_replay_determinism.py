@@ -121,6 +121,7 @@ def _replay_assert_byte_identical(ds_source: str, run_inputs) -> None:
 # ----------------------------------------------------------------------
 
 
+# @spec [NTST.10.1]
 def test_replay_simple_assert_log():
     """Simplest possible determinism check: a rule that fires `log info` for every Trade.
 
@@ -147,6 +148,7 @@ def test_replay_simple_assert_log():
     _replay_assert_byte_identical(src, drive)
 
 
+# @spec [NTST.10.1]
 def test_replay_logical_lifecycle():
     """A logical schema's lifecycle replays identically.
 
@@ -173,6 +175,7 @@ def test_replay_logical_lifecycle():
     _replay_assert_byte_identical(src, drive)
 
 
+# @spec [NTST.10.1]
 def test_replay_series_accumulator():
     """The accumulator series program from test_series_accumulator.py replays identically.
 
@@ -204,6 +207,7 @@ def test_replay_series_accumulator():
     _replay_assert_byte_identical(src, drive)
 
 
+# @spec [NTST.10.1]
 def test_replay_clock_advance_only():
     """Clock advances alone, no facts: the TICK event stream is deterministic by itself."""
     src = "schema Trade scope ttl 1h:\n    symbol: String\n    price: Float\n"

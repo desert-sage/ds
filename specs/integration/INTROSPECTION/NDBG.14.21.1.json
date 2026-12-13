@@ -1,0 +1,20 @@
+{
+  "id": "NDBG.14.21.1",
+  "prefix": "NDBG",
+  "doc": "INTROSPECTION.md",
+  "parent": "NDBG.14.21",
+  "seq": 1104,
+  "depth": 3,
+  "kind": "normative",
+  "heading": null,
+  "text": "[NDBG.14.21.1] Writes a timeline ([NDBG.14.17.1]) to a file as a trace.\n\nRequest: `{ \"path\": \"/home/me/session.trace\", \"timeline\": \"%1\" }`.\n`timeline` names a timeline as `ds/timelines` lists it ([NDBG.14.17.2]); absent,\nit is the one the session follows. Response: `{ \"bytes\": 18432 }`, the number of\noctets written.\n\nThe adapter **must** write the timeline's whole recording, from its first atom to\nthe last it holds, wherever in the timeline the session stands: the session's\nposition does not shorten it. In a live session that recording ends at a settled\npoint, since no stop falls inside a pump ([NDBG.12.1.1]). The file is a fact\nstream ([RFCS.1]) recorded with the session's program, so `launch`'s `trace`\n([NDBG.9.3.1]) and `ds/loadRecording` ([NDBG.14.2.1]) read it back, and it passes\n[NDBG.14r.6.5]'s binding check.\n\nA fork's trace is the recording of the fork's own run: its parent's inputs up to\nthe fork's position, its change there as the input it is, and what followed. It\nreplays from its own start as a run of its own, and carries no mark that it was a\nfork.\n\n`path` is absolute, and the adapter writes the file where the client names it,\nreplacing any file there: the client is the editor its user runs, trusted as the\n`launch` that names the program is. The adapter **must** refuse with a DAP error,\nwriting nothing, a `path` that is not absolute, a `timeline` that names no\ntimeline the session holds, and a `path` it cannot write.\n\n",
+  "refs": [
+    "NDBG.12.1.1",
+    "NDBG.14.17.1",
+    "NDBG.14.17.2",
+    "NDBG.14.2.1",
+    "NDBG.14r.6.5",
+    "NDBG.9.3.1",
+    "RFCS.1"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.5a.5.3_element_type_outside_the_enum_is_semantic",
+    "category": "runtime",
+    "scenario": "[RDSC.5a.5.3]: a loader refuses with DS_ERR_DSC_SEMANTIC (-504) a series backing that carries `element_type` whose `element_type` \"is a number no member of `SeriesElementType` ... holds\". The same program as runtime/RDSC.8.7_series_backing_undeclared_slot_is_dangling: one `SeriesBackendRingBuffer` atom (field 313) over `Sample.level`, a `Float` slot, whose `element_type` (field 4) is `SERIES_ELEMENT_FLOAT`. `runtime_error`'s `tamper: {set_field: {atom: [313, 0], path: [4], value: 9}}` ([RCTS.1.2.21]) writes 9, which no member holds, and re-seals `dsc_sha256` ([RDSC.3.6]). What it discriminates: a loader whose protobuf decode refuses an open enum's unknown value refuses with DS_ERR_DSC_DECODE (-503); one that judges the type only against the slot refuses with the right code for the wrong reason, which runtime/RDSC.5a.5.3_body_before_names separates; one that keeps 9 loads. PATHS: libds's `rdsc_5a_5_3_element_shape`, called from `handle_sbrb` in `dsc/loader.c` as the body is decoded; the Mercury runtime's `ds.series.rdsc_5a_5_3_shape_refused`, asked by `ds.dsc` before `decode_backing`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Sample scope ttl 1_d:\n    dev: String\n    level: Float\n\nseries Sample.level (by: dev):\n    p50 sliding 1_h\n\nrule r:\n    Sample s where s.p50 is not null\n->\n    log info \"{s.dev} {s.p50}\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [313, 0], "path": [4], "value": 9}},
+        "code": "-504"
+    }
+}

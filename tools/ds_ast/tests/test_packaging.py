@@ -23,7 +23,7 @@ def project() -> dict:
 def test_the_wheel_is_the_package_directory():
     got = project()
     # The distribution takes the `ds-lang-` prefix on PyPI; the import name is
-    # `ds_ast` (#5776).
+    # `ds_ast`.
     assert got["project"]["name"] == "ds-lang-ast"
     assert got["tool"]["hatch"]["build"]["targets"]["wheel"]["packages"] == ["ds_ast"]
     assert (PKG / "__init__.py").is_file()

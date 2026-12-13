@@ -1,0 +1,46 @@
+{
+    "id": "LTIE.9.4_the_ttl_counts_from_the_receiving_assert",
+    "clauses": ["LTIE.9.4"],
+    "category": "cross-tier",
+    "scenario": "[LTIE.9.4]: a received fact's TTL is the receiving schema's, \"the TTL counted from that assert\", the receiving tier's assert, not the publish. The record carries the publish instant as its `asserted_at` ([RFCS.23.5]), and nothing in it is a lifetime ([RFCS.23.6]). `pub` and both hubs have their wall clocks set to one instant W = 1700000000000000000 before anything runs, so the publish is at W. `pub` declares `Sig scope ttl 5_s` and publishes one Sig; it holds its Trig alone ([LTIE.4.3]): 1 fact. Each hub declares `Sig scope ttl 5_s`, advances 4 s (to W + 4 s on both its clocks, [NTST.3.1]), then receives the record and pumps. `hub_live` advances 3 s more and pumps: 3 s after its assert, its Sig is live (1). `hub_gone` advances 5 s more and pumps: 5 s after its assert, its Sig has expired (0). A receiver that counted the TTL from the carried `asserted_at`, or from its own clock's start, holds 0 in `hub_live`, since both put the deadline at W + 5 s; one that applied no TTL holds 1 in `hub_gone`. PATH PINNED: libds's `ds_engine_assert_external` (through pyds `Engine.assert_external`, runner.py) and the Mercury runtime's `ds.fact_receive.assert_external` (test_behave.m's `receive_on_tier`), each starting the receiving schema's TTL at the receiving assert ([NCBK.10.4]).",
+    "rules_ds": "",
+    "expect": {
+        "kind": "cross_tier_fact_counts",
+        "engines": {
+            "pub": {
+                "rules_ds": "schema Trig scope logical:\n    v: Int key\n\nschema Sig scope ttl 5_s:\n    v: Int\n\nrule up:\n    Trig t\n->\n    publish Sig v: t.v\n"
+            },
+            "hub_live": {
+                "rules_ds": "schema Sig scope ttl 5_s:\n    v: Int\n"
+            },
+            "hub_gone": {
+                "rules_ds": "schema Sig scope ttl 5_s:\n    v: Int\n"
+            }
+        },
+        "steps": [
+            { "engine": "pub", "op": "wall_set", "utc_ns": 1700000000000000000 },
+            { "engine": "hub_live", "op": "wall_set", "utc_ns": 1700000000000000000 },
+            { "engine": "hub_gone", "op": "wall_set", "utc_ns": 1700000000000000000 },
+            { "engine": "pub", "op": "assert", "schema": "Trig", "slots": { "v": 7 } },
+            { "engine": "pub", "op": "pump" },
+            { "engine": "hub_live", "op": "advance", "delta_ns": 4000000000 },
+            { "engine": "hub_live", "op": "forward_external", "from": "pub" },
+            { "engine": "hub_live", "op": "pump" },
+            { "engine": "hub_live", "op": "advance", "delta_ns": 3000000000 },
+            { "engine": "hub_live", "op": "pump" },
+            { "engine": "hub_gone", "op": "advance", "delta_ns": 4000000000 },
+            { "engine": "hub_gone", "op": "forward_external", "from": "pub" },
+            { "engine": "hub_gone", "op": "pump" },
+            { "engine": "hub_gone", "op": "advance", "delta_ns": 5000000000 },
+            { "engine": "hub_gone", "op": "pump" }
+        ],
+        "expected_published_asserted_at": {
+            "pub": [1700000000000000000]
+        },
+        "engine_fact_counts_after": {
+            "pub": 1,
+            "hub_live": 1,
+            "hub_gone": 0
+        }
+    }
+}

@@ -68,6 +68,7 @@
     ;       ds_validate_schema_too_many_slots
     ;       ds_validate_identity_role_multiple
     ;       ds_validate_capacity_too_large
+    ;       ds_validate_fact_ref_unbounded
     ;       ds_validate_initial_not_const
     ;       ds_validate_initial_placement
     ;       ds_validate_as_non_equatable_type
@@ -94,7 +95,6 @@
     ;       ds_validate_interp_bad_format
     ;       ds_validate_interp_bad_path
     ;       ds_validate_interp_inert_position
-    ;       ds_validate_interp_nullable_key
     ;       ds_validate_interp_unit_non_unit
     ;       ds_validate_interp_unsupported
     ;       ds_validate_nan_value
@@ -373,6 +373,7 @@ ds_validate_code(ds_validate_initial_bad_scope) = 1324.
 ds_validate_code(ds_validate_schema_too_many_slots) = 1325.
 ds_validate_code(ds_validate_identity_role_multiple) = 1326.
 ds_validate_code(ds_validate_capacity_too_large) = 1327.
+ds_validate_code(ds_validate_fact_ref_unbounded) = 1328.
 ds_validate_code(ds_validate_initial_not_const) = 1713.
 ds_validate_code(ds_validate_initial_placement) = 1914.
 ds_validate_code(ds_validate_as_non_equatable_type) = 1400.
@@ -399,7 +400,6 @@ ds_validate_code(ds_validate_formula_ambiguous) = 1505.
 ds_validate_code(ds_validate_interp_bad_format) = 1507.
 ds_validate_code(ds_validate_interp_bad_path) = 1508.
 ds_validate_code(ds_validate_interp_inert_position) = 1509.
-ds_validate_code(ds_validate_interp_nullable_key) = 1519.
 ds_validate_code(ds_validate_interp_unit_non_unit) = 1510.
 ds_validate_code(ds_validate_interp_unsupported) = 1511.
 ds_validate_code(ds_validate_nan_value) = 1512.
@@ -673,6 +673,7 @@ ds_validate_name(ds_validate_initial_bad_scope) = "DS_VALIDATE_INITIAL_BAD_SCOPE
 ds_validate_name(ds_validate_schema_too_many_slots) = "DS_VALIDATE_SCHEMA_TOO_MANY_SLOTS".
 ds_validate_name(ds_validate_identity_role_multiple) = "DS_VALIDATE_IDENTITY_ROLE_MULTIPLE".
 ds_validate_name(ds_validate_capacity_too_large) = "DS_VALIDATE_CAPACITY_TOO_LARGE".
+ds_validate_name(ds_validate_fact_ref_unbounded) = "DS_VALIDATE_FACT_REF_UNBOUNDED".
 ds_validate_name(ds_validate_initial_not_const) = "DS_VALIDATE_INITIAL_NOT_CONST".
 ds_validate_name(ds_validate_initial_placement) = "DS_VALIDATE_INITIAL_PLACEMENT".
 ds_validate_name(ds_validate_as_non_equatable_type) = "DS_VALIDATE_AS_NON_EQUATABLE_TYPE".
@@ -699,7 +700,6 @@ ds_validate_name(ds_validate_formula_ambiguous) = "DS_VALIDATE_FORMULA_AMBIGUOUS
 ds_validate_name(ds_validate_interp_bad_format) = "DS_VALIDATE_INTERP_BAD_FORMAT".
 ds_validate_name(ds_validate_interp_bad_path) = "DS_VALIDATE_INTERP_BAD_PATH".
 ds_validate_name(ds_validate_interp_inert_position) = "DS_VALIDATE_INTERP_INERT_POSITION".
-ds_validate_name(ds_validate_interp_nullable_key) = "DS_VALIDATE_INTERP_NULLABLE_KEY".
 ds_validate_name(ds_validate_interp_unit_non_unit) = "DS_VALIDATE_INTERP_UNIT_NON_UNIT".
 ds_validate_name(ds_validate_interp_unsupported) = "DS_VALIDATE_INTERP_UNSUPPORTED".
 ds_validate_name(ds_validate_nan_value) = "DS_VALIDATE_NAN_VALUE".

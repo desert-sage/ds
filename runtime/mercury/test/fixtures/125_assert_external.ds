@@ -5,10 +5,11 @@
 # a Json and a Bytes slot so the receiver's Json parse is exercised.
 #
 # `Tag` has no key, so several equal live facts can exist and [RFCS.23.7]
-# step 1 takes the earliest. `Pair` refers to one `Ref` twice. `N0` .. `N17`
-# are a chain: a record of `Ni` inlines a fact at depth i, and [RFCS.23.4]
-# admits 16. A received `Lease` expires at the receiver's 30 s, since no TTL
-# travels ([RFCS.23.6]).
+# step 1 takes the earliest. `Pair` refers to one `Ref` twice. `N0` .. `N16`
+# are a chain: a record of `Ni` inlines a fact at depth i. [RFCS.23.4] admits
+# 16 and [LGRA.5.7a.4] declares no deeper chain; the 17-deep record is
+# `N16`'s nested one level deeper. A received `Lease` expires at the
+# receiver's 30 s, since no TTL travels ([RFCS.23.6]).
 
 schema Ref scope logical:
     id: String key
@@ -104,10 +105,6 @@ schema N15 scope logical:
 schema N16 scope logical:
     n: Int key
     r: N15 mutable
-
-schema N17 scope logical:
-    n: Int key
-    r: N16 mutable
 
 rule seen:
     Main m

@@ -22,7 +22,8 @@ Compiles DS source text to `.dsc` bytes, for [`load_dsc`](engine.md#load_dsc).
 | Raises | Condition |
 |---|---|
 | [`CompileRefusedError`](errors.md#compilerefusederror) | `dsc` refuses the source: it exits with status `1` |
-| `RuntimeError` | no `dsc` is found; it exits with a status other than `0` or `1` |
+| [`InternalCompilerError`](errors.md#internalcompilererror) | `dsc` stops before it finishes: it exits with status `3` |
+| `RuntimeError` | no `dsc` is found; it exits with a status other than `0`, `1` or `3` |
 | `OSError` | a `dsc` is found and cannot be started |
 | `TypeError` | `file` is not a `str`; one path stands where a sequence of paths belongs; `search_path` or `dialect_files` is not iterable, or holds an item that is not a path |
 | `ValueError` | `file` or a path holds a NUL; `source_text` holds a lone surrogate |
@@ -46,7 +47,8 @@ Compiles a `.ds` file to `.dsc` bytes.
 | Raises | Condition |
 |---|---|
 | [`CompileRefusedError`](errors.md#compilerefusederror) | `dsc` refuses the source: it exits with status `1` |
-| `RuntimeError` | no `dsc` is found; it exits with a status other than `0` or `1` |
+| [`InternalCompilerError`](errors.md#internalcompilererror) | `dsc` stops before it finishes: it exits with status `3` |
+| `RuntimeError` | no `dsc` is found; it exits with a status other than `0`, `1` or `3` |
 | `OSError` | the file cannot be opened; a `dsc` is found and cannot be started |
 | `TypeError` | `path` is not a path; one path stands where a sequence of paths belongs; `search_path` or `dialect_files` is not iterable, or holds an item that is not a path |
 | `ValueError` | a path holds a NUL |

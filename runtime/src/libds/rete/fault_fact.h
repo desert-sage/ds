@@ -11,6 +11,10 @@
  * `(node, rule)`. The artefact carries the fault schemas as plain explicit
  * schemas with no identity role, so the replacement rule lives here.
  *
+ * One assertion per site per pump ([LERR.9.5]): a site that has asserted in the
+ * pump in progress asserts nothing more until it returns, so no handler makes a
+ * pump assert fault facts without end. The fault itself is still recorded.
+ *
  * Never from a handler site ([LERR.9.6]): a rule with any pattern, positive or
  * negated, on either schema. Sites are marked at load, derived from the network.
  *
@@ -37,12 +41,15 @@ typedef struct ds_rete_fault_fact {
 } ds_rete_fault_fact_t;
 
 /* A live fault fact, by site ([LERR.9.5]). `fact_id` is the rete id; a handler
-   that `withdraw`s the fact leaves the entry, and the drain finds it not live. */
+   that `withdraw`s the fact leaves the entry, and the drain finds it not live.
+   `pump` is the engine's `fault_pump` when the site last asserted: equal to it,
+   and nonzero, while that pump is still in progress. */
 typedef struct ds_rete_fault_latch {
     bool        type_error;
     uint32_t    node;
     char       *rule;        /* owned copy, compared by content */
     uint32_t    fact_id;
+    uint64_t    pump;
 } ds_rete_fault_latch_t;
 
 /* [LERR.9.7]: a later fault at a site already pending replaces it in place. A
@@ -53,6 +60,11 @@ void ds_rete_fault_fact_enqueue(struct ds_rete_engine      *engine,
 
 /* In occurrence order. Re-entrant calls return at once. */
 ds_result_t ds_rete_fault_fact_drain(struct ds_rete_engine *engine);
+
+/* [LERR.9.5]: around the host's outermost pump, its last drain included. A drain
+   outside a pump (a host call's return) is not capped. */
+void ds_rete_fault_fact_pump_begin(struct ds_rete_engine *engine);
+void ds_rete_fault_fact_pump_end(struct ds_rete_engine *engine);
 
 /* Once the network is wired. */
 void ds_rete_fault_fact_mark_handlers(struct ds_rete_engine *engine);

@@ -1,10 +1,10 @@
 -- SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 -- SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 ||| The pump boundary: external events, each followed by a run to
-||| quiescence, on Rete/FireLoopTms.idr's engine -- the cadence of
-||| [LFST.9.2.1] (the replayer "fires the engine to quiescence between the
-||| inputs the trace marks as separately pumped") over the consumption
-||| loop of RARC.5.6.1-RARC.5.6.6.
+||| quiescence, on Rete/FireLoopTms.idr's engine -- one of the cadences
+||| [LFST.9.2.1] admits (replay pumps the engine to quiescence where the
+||| trace records a pump; here a pump follows every event) over the
+||| consumption loop of RARC.5.6.1-RARC.5.6.6.
 |||
 ||| NORMATIVE COMPANION, on the same mechanisms as Rete/FireLoopTms.idr.
 |||

@@ -20,6 +20,7 @@
 #include "rete/eval.h"
 #include "rete/fact.h"
 #include "rete/intern.h"
+#include "rete/lawful.h"
 #include "rete/pool.h"
 #include "rete/schema.h"
 #include "rete/fault_fact.h"
@@ -131,6 +132,14 @@ ds_result_t ds_rete_engine_create(ds_rete_engine_t **out)
 
     ds_rete_arena_init(&e->comp_arena);
 
+#ifdef DS_DEBUG
+    r = ds_rete_lawful_take_default(e);
+    if (r.status != DS_OK) {
+        ds_rete_engine_destroy(e);
+        return r;
+    }
+#endif
+
     *out = e;
     return DS_OK_R;
 }
@@ -186,6 +195,9 @@ void ds_rete_transient_json_free(ds_rete_engine_t *engine)
 ds_result_t ds_rete_engine_destroy(ds_rete_engine_t *engine)
 {
     if (!engine) return DS_OK_R;
+
+    /* First: its census names rules and schemas. */
+    DS_RETE_LAWFUL(ds_rete_lawful_free(engine));
 
     {
         uint32_t wm_n = oa_len(&engine->wm_map);
@@ -480,6 +492,7 @@ static ds_result_t eval_actions(ds_rete_engine_t         *engine,
         /* [LERR.1.4.7]: one raised elsewhere while an action ran, such as a join
            test under an `emit`'s propagation, which `ctx.faulted` never sees. */
         if (engine->halted) break;
+        DS_RETE_LAWFUL(ds_rete_lawful_action_begin(engine));
         const ds_rete_action_t *act = &term->actions[i];
 
         if (act->kind == DS_RETE_ACTION_CALL) {
@@ -746,6 +759,7 @@ static ds_result_t eval_actions(ds_rete_engine_t         *engine,
             ds_rete_terminal_retract_unjustified(engine, fact);
     }
 
+    DS_RETE_LAWFUL(ds_rete_lawful_actions_end(engine));
     return r;
 }
 
@@ -885,9 +899,12 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
        such status at whichever exit it reaches. */
     ds_result_t refused = DS_OK_R;
 
+    DS_RETE_LAWFUL(ds_rete_lawful_run_begin(engine));
+
     for (;;) {
         /* [LERR.1.4.7]: draining asserts, and nothing enters a halted tier. */
         if (engine->halted) break;
+        DS_RETE_LAWFUL(ds_rete_lawful_before_drain(engine));
         /* [LERR.9.7]: queued fault facts are asserted before the next agenda
            selection. The status is not the pump's. */
         (void)ds_rete_fault_fact_drain(engine);
@@ -907,6 +924,8 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
             if (refr_ids == NULL) {
                 firing_alloc_fault(engine, term, act->creation_timetag);
                 ds_rete_terminal_discard_activation(term, act);
+                DS_RETE_LAWFUL(ds_rete_lawful_turn_end(
+                    engine, term, DS_RETE_LAWFUL_TURN_UNFIRED));
                 continue;
             }
             refr_n = act->token->fact_count;
@@ -917,6 +936,8 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
         if (refr_ids != refr_buf) DS_FREE(refr_ids);
         if (refracted) {
             ds_rete_terminal_discard_activation(term, act);
+            DS_RETE_LAWFUL(ds_rete_lawful_turn_end(
+                engine, term, DS_RETE_LAWFUL_TURN_REFRACTED));
             continue;
         }
 
@@ -932,9 +953,15 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
         if (!fire_token) {
             /* With a pool, the failure is a cap of the realtime contract, not an
                allocation. */
-            if (tpool != NULL) return token_err;
+            if (tpool != NULL) {
+                DS_RETE_LAWFUL(ds_rete_lawful_turn_end(
+                    engine, term, DS_RETE_LAWFUL_TURN_UNFIRED));
+                return token_err;
+            }
             firing_alloc_fault(engine, term, act->creation_timetag);
             ds_rete_terminal_discard_activation(term, act);
+            DS_RETE_LAWFUL(ds_rete_lawful_turn_end(
+                engine, term, DS_RETE_LAWFUL_TURN_UNFIRED));
             continue;
         }
 
@@ -1002,6 +1029,8 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
                    reaches it. Last: the cascade may free `act`. */
                 ds_rete_terminal_end_justification(engine,
                                                    act->creation_timetag);
+                DS_RETE_LAWFUL(ds_rete_lawful_turn_end(
+                    engine, term, DS_RETE_LAWFUL_TURN_WITHHELD));
                 continue;
             }
             /* Edge-once ([LTIM.2.5.1]): a matched fact that already fired its
@@ -1015,6 +1044,8 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
                 engine->current_fire_rule  = NULL;
                 act->fired = true;
                 act->refracts = true;   /* [NDBG.4.3] */
+                DS_RETE_LAWFUL(ds_rete_lawful_turn_end(
+                    engine, term, DS_RETE_LAWFUL_TURN_SUPPRESSED));
                 continue;
             }
         }
@@ -1039,6 +1070,8 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
 
         if (engine->before_fire)
             engine->before_fire(term->rule_name, engine->fire_hook_ctx);
+
+        DS_RETE_LAWFUL(ds_rete_lawful_selected(engine, term));
 
         ds_result_t r = DS_OK_R;
         if (term->rhs_fn != NULL) {
@@ -1079,6 +1112,10 @@ ds_result_t ds_rete_run(ds_rete_engine_t *engine,
             act->fired = true;
             act->refracts = true;
         }
+
+        /* The turn changes no fact and no activation after this. */
+        DS_RETE_LAWFUL(ds_rete_lawful_turn_end(
+            engine, term, DS_RETE_LAWFUL_TURN_FIRED));
 
         /* The matured edge ([LTIM.2.5.1]). A status other than OOM is a grow of
            a set the realtime strategy locked. */
@@ -1712,6 +1749,10 @@ ds_result_t ds_rete_engine_clone(ds_rete_clone_ctx_t    *cx,
         ? ds_rete_clone_fact_lookup(cx, src->clock_tick_fact->id) : NULL;
 
     r = cx->oom ? DS_ERR_R(DS_ERR_OOM, "engine_clone: sticky oom") : DS_OK_R;
+    /* A check the clone took at its making is derived again, from the network
+       it now holds (rete/lawful.h). */
+    if (r.status == DS_OK)
+        DS_RETE_LAWFUL(ds_rete_lawful_network_loaded(dst));
 
 done:
     ds_oa_free(&amap);

@@ -1,7 +1,8 @@
 % SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 % SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 %-----------------------------------------------------------------------------%
-% dsc.cycle -- the rule dependency graph, and the cycles in it.
+% dsc.cycle -- the rule dependency graph, and the cycles in it; and the schema
+% graph of fact references, whose cycles and size [LGRA.5.7a.4] bounds.
 %
 % Of [LCYC.3.2.2]'s edge forms, `emit`, `call` and `withdraw` are built; the
 % cache edge is not. A cycle is refused only in an SCC [LCYC.3.1.1] does not
@@ -41,6 +42,18 @@
 :- pred lcyc_6_3_unit_graph(list(pair(string, resolved_file))::in,
                             list(pair(string, diagnostic))::out) is det.
 
+    % [LGRA.5.7a.4] over a whole compilation unit: every schema an author
+    % declares in the file (named "") and in each library the artefact carries,
+    % keyed by its own name ([LIMP.13.1]), its edges its fact-reference slots as
+    % the declaring file resolves them. A schema on a cycle is reported naming
+    % the cycle's schemas; `depth` and `facts` are judged only where no cycle is
+    % reachable. Each diagnostic comes with the module of the schema it is
+    % placed at.
+    %
+    %@spec [LGRA.5.7a.4]
+:- pred lgra_5_7a_4_fact_refs(list(pair(string, resolved_file))::in,
+                              list(pair(string, diagnostic))::out) is det.
+
     % The `where` of the pattern binding `Binding` requires a literal of some
     % slot not in `Keys`, and the emit's arguments give that slot a literal
     % that differs from it. The caller checks that the emit's key slots are
@@ -55,6 +68,7 @@
 %-----------------------------------------------------------------------------%
 :- implementation.
 
+:- import_module dsc.strlit.
 :- import_module dsc.token.
 :- import_module ds.
 :- import_module ds.i64.
@@ -62,6 +76,7 @@
 :- import_module assoc_list.
 :- import_module bool.
 :- import_module float.
+:- import_module int.
 :- import_module map.
 :- import_module maybe.
 :- import_module set.
@@ -78,7 +93,8 @@
                 ed_to     :: string,
                 ed_schema :: string,
                 ed_kind   :: edge_kind,
-                ed_defeat :: bool   % an `emit` into a negated pattern
+                ed_defeat :: bool   % an `emit` a negated pattern does not
+                                    % refute ([LCYC.3.4.1])
             ).
 
     %@helper
@@ -123,8 +139,10 @@
             ).
 
     % A cache key as [LCYC.3.1.1] compares them: a literal string, or anything
-    % else, which "is the same key as every other". An interpolated string is
-    % not a literal.
+    % else, which "is the same key as every other". Every key that compiles is a
+    % literal ([LGRA.10.3.7]); `ck_any` is a key `dsc.validate` refuses (an
+    % interpolated or computed key, a missing `key:`), so the check stays
+    % conservative over a program refused anyway.
     %
     %@helper
 :- type cache_key
@@ -148,14 +166,13 @@ refused_cycle(Nodes) = Diagnostics :-
     Edges = lcyc_3_2_2_edges(Nodes),
     Names = list.map(node_name, Nodes),
     Refused = refused_sccs(Nodes, adjacency(Edges), Names),
-    Internal = list.filter(internal_to(Refused), Edges),
-    ( if find_cycle(adjacency(Internal), Names, Cycle) then
-        % `cycle_pos` places the diagnostic at the first edge's rule.
-        Rule = ( if Cycle = [First | _] then First ^ ed_from else "" ),
-        Diagnostics = [Rule - lcyc_3_3_2_cycle_diagnostic(Nodes, Cycle)]
-    else
-        Diagnostics = []
-    ).
+    Internal = adjacency(list.filter(internal_to(Refused), Edges)),
+    Cycles = lcyc_3_3_1_scc_cycles(Internal, Refused, Names, set.init),
+    Diagnostics = list.map(
+        ( func(Cycle) = Rule - lcyc_3_3_2_cycle_diagnostic(Nodes, Cycle) :-
+            % `cycle_pos` places the diagnostic at the first edge's rule.
+            Rule = ( if Cycle = [First | _] then First ^ ed_from else "" )
+        ), Cycles).
 
 %-----------------------------------------------------------------------------%
 % The compilation unit -- [LCYC.6.3]
@@ -382,23 +399,33 @@ edges_for_emission(Nodes, From, Emission) =
 
 edge_to(From, Emission, To) = Edge :-
     Schema = Emission ^ em_schema,
-    matching(To ^ rn_matches, Schema, Negated),
+    lcyc_3_4_1_matching(To ^ rn_matches, Emission, Defeat),
     not lcyc_6_1_dropped_edge(To, Schema, Emission),
-    Edge = edge(node_name(From), node_name(To), Schema, ek_emit, Negated).
+    Edge = edge(node_name(From), node_name(To), Schema, ek_emit, Defeat).
 
-    % Whether the rule matches the schema at all, and whether any such pattern
-    % is negated. A rule matching a schema both ways has one edge, a defeat.
+    % Whether the rule matches the emission's schema at all, and whether the
+    % edge is a defeat: some negated pattern on the schema the emission does
+    % not refute. An emission every negated pattern refutes makes an ordinary
+    % edge, as a `withdraw` into `no` does. A rule matching a schema both ways
+    % has one edge.
     %
-    %@helper
-:- pred matching(list(match)::in, string::in, bool::out) is semidet.
+    %@spec [LCYC.3.4.1]
+:- pred lcyc_3_4_1_matching(list(match)::in, emission::in, bool::out)
+    is semidet.
 
-matching(Matches, Schema, Negated) :-
-    OnSchema = list.filter(on_schema(Schema), Matches),
+lcyc_3_4_1_matching(Matches, Emission, Defeat) :-
+    OnSchema = list.filter(on_schema(Emission ^ em_schema), Matches),
     OnSchema = [_ | _],
-    ( if list.any_true(is_negated, OnSchema) then
-        Negated = yes
+    ( if
+        list.any_true(
+            ( pred(M::in) is semidet :-
+                is_negated(M),
+                not broken_by(Emission, M)
+            ), OnSchema)
+    then
+        Defeat = yes
     else
-        Negated = no
+        Defeat = no
     ).
 
     %@helper
@@ -427,7 +454,17 @@ is_negated(Match) :-
 lcyc_6_1_dropped_edge(To, Schema, Emission) :-
     Positive = list.filter(positive_on(Schema), To ^ rn_matches),
     Positive = [_ | _],
-    list.all_true(broken_by(Emission), Positive).
+    list.all_true(broken_by(Emission), Positive),
+    % An edge into a rule with a `no` pattern on the schema is kept, refuted
+    % or not, and on a key slot too.
+    not list.any_true(negated_on(Schema), To ^ rn_matches).
+
+    %@helper
+:- pred negated_on(string::in, match::in) is semidet.
+
+negated_on(Schema, Match) :-
+    Match ^ mt_schema = Schema,
+    Match ^ mt_negated = yes.
 
     %@helper
 :- pred positive_on(string::in, match::in) is semidet.
@@ -520,7 +557,7 @@ emitted_literal([Arg | Args], Slot, Value) :-
     ( if
         Arg = aaa_kwarg(Name, Expr, _),
         Name ^ id_name = Slot,
-        literal_of(Expr, Found)
+        lcyc_6_1_literal_of(Expr, Found)
     then
         Value = Found
     else
@@ -542,7 +579,7 @@ equality_constraints(Expr, !Constraints) :-
         Expr = ex_compare(Left, [Step], _),
         Step ^ cs_op = co_eq,
         Left = ex_slot(_, SlotIdent, _),
-        literal_of(Step ^ cs_right, Value)
+        lcyc_6_1_literal_of(Step ^ cs_right, Value)
     then
         !:Constraints = [constraint(SlotIdent ^ id_name, Value) | !.Constraints]
     else
@@ -573,20 +610,28 @@ binding_constraints(Binding, Expr, !Constraints) :-
         Step ^ cs_op = co_eq,
         Left = ex_slot(ex_name(Base), SlotIdent, _),
         Base ^ id_name = Binding,
-        literal_of(Step ^ cs_right, Value)
+        lcyc_6_1_literal_of(Step ^ cs_right, Value)
     then
         !:Constraints = [constraint(SlotIdent ^ id_name, Value) | !.Constraints]
     else
         true
     ).
 
-    %@helper
-:- pred literal_of(lgra_9_3_1_expr::in, literal::out) is semidet.
+    % A string is a literal only with no interpolation site, and its value is
+    % its decoded text, `{{` / `}}` read as braces: the comparison is by value
+    % ([LCYC.3.1.1]). A string with a site, a stray brace or a bad escape is
+    % not a literal, so it drops no edge. A call's `corr` reaches the break
+    % through here too, so an interpolated `as` pins nothing.
+    %
+    %@spec [LCYC.6.1]
+    %@spec [LCYC.6.1.2]
+:- pred lcyc_6_1_literal_of(lgra_9_3_1_expr::in, literal::out) is semidet.
 
-literal_of(ex_int(I, _), lit_int(I)).
-literal_of(ex_float(F, _), lit_float(F)).
-literal_of(ex_string(S, _), lit_string(S)).
-literal_of(ex_bool(B, _), lit_bool(B)).
+lcyc_6_1_literal_of(ex_int(I, _), lit_int(I)).
+lcyc_6_1_literal_of(ex_float(F, _), lit_float(F)).
+lcyc_6_1_literal_of(ex_string(S, _), lit_string(V)) :-
+    literal_value(S, V).
+lcyc_6_1_literal_of(ex_bool(B, _), lit_bool(B)).
 
 %-----------------------------------------------------------------------------%
 % Reading a rule
@@ -644,8 +689,9 @@ emissions_of(RF, Rule) =
 action_emissions(Rule) = list.filter_map(action_emission, rhs_actions(Rule)).
 
     % A call is read as emitting its outcomes: one fact of the response schema
-    % and one `CallError`, each with `corr` set to the call's literal `as`, so
-    % the literal break ([LCYC.6.1]) sees the correlation. A service this file
+    % and one `CallError`, each with `corr` set to the call's `as` where it is a
+    % string, so the literal break ([LCYC.6.1]) sees the correlation where
+    % `lcyc_6_1_literal_of` reads it as a literal. A service this file
     % does not resolve produces the `CallError` alone. The response is written
     % as each name the file binds to its schema.
     %
@@ -1106,18 +1152,29 @@ add_edge(Edge, Map0) = Map :-
         map.det_insert(From, [Edge], Map0, Map)
     ).
 
-    % One search per rule, in source order: the cycle reported is the one
-    % through the earliest rule.
+    % One cycle for each refused SCC, each one through the SCC's earliest rule
+    % in source order, the SCCs in the order of those rules: every cycle is
+    % refused, and the phase reports every diagnostic it finds ([LERR.1.1.11]).
+    % An internal edge joins two rules of one SCC, so the search from a rule
+    % stays inside its SCC, and it finds a cycle, since every rule `Refused`
+    % holds lies on one.
     %
-    %@helper
-:- pred find_cycle(map(string, list(edge))::in, list(string)::in,
-                   list(edge)::out) is semidet.
+    %@spec [LCYC.3.3.1]
+:- func lcyc_3_3_1_scc_cycles(map(string, list(edge)),
+                              map(string, set(string)), list(string),
+                              set(string)) = list(list(edge)).
 
-find_cycle(Adjacency, [Name | Names], Cycle) :-
-    ( if path_back(Adjacency, Name, Name, [], set.init, Found) then
-        Cycle = Found
+lcyc_3_3_1_scc_cycles(_, _, [], _) = [].
+lcyc_3_3_1_scc_cycles(Internal, Refused, [Name | Names], Done) = Cycles :-
+    ( if
+        not set.contains(Done, Name),
+        map.search(Refused, Name, Scc),
+        path_back(Internal, Name, Name, [], set.init, Cycle)
+    then
+        Cycles = [Cycle | lcyc_3_3_1_scc_cycles(Internal, Refused, Names,
+            set.union(Done, Scc))]
     else
-        find_cycle(Adjacency, Names, Cycle)
+        Cycles = lcyc_3_3_1_scc_cycles(Internal, Refused, Names, Done)
     ).
 
     % A non-empty path from `Current` back to `Target`, as the edges taken.
@@ -1258,6 +1315,213 @@ rule_list(Cycle) =
 :- func quoted(string) = string.
 
 quoted(S) = "`" ++ S ++ "`".
+
+%-----------------------------------------------------------------------------%
+% Fact references -- [LGRA.5.7a.4]
+%-----------------------------------------------------------------------------%
+
+    % A schema as the fact-reference graph sees it: the module declaring it,
+    % its name as that file spells it, its own name, and the own name each of
+    % its fact-reference slots names, one per slot, in slot order.
+    %
+    %@helper
+:- type ref_schema
+    --->    ref_schema(
+                rs_module  :: string,
+                rs_name    :: ident,
+                rs_own     :: string,
+                rs_targets :: list(string)
+            ).
+
+    % The bounds, and the count `facts` is capped at: any larger count is
+    % reported as more than 256 ([LGRA.5.7a.4]), and the cap keeps a sum of
+    % at most 255 slots of capped counts far from overflow.
+    %
+    %@helper
+:- func max_depth = int.
+
+max_depth = 16.
+
+    %@helper
+:- func max_facts = int.
+
+max_facts = 256.
+
+lgra_5_7a_4_fact_refs(Modules, Diagnostics) :-
+    Schemas = list.condense(list.map(ref_schemas, Modules)),
+    Graph = list.foldl(
+        ( func(S, G) = map.set(G, S ^ rs_own, S) ), Schemas, map.init),
+    Reach = list.foldl(
+        ( func(S, R) = map.set(R, S ^ rs_own,
+            ref_reachable(Graph, ref_targets(Graph, S ^ rs_own), set.init)) ),
+        Schemas, map.init),
+    OnCycle = set.list_to_set(list.filter_map(
+        ( func(S) = S ^ rs_own is semidet :-
+            map.search(Reach, S ^ rs_own, R),
+            set.contains(R, S ^ rs_own) ),
+        Schemas)),
+    list.foldl2(lgra_5_7a_4_judge(Graph, Reach, OnCycle), Schemas,
+        map.init, _, [], RevDiagnostics),
+    Diagnostics = list.reverse(RevDiagnostics).
+
+    % The author-declared schemas of one module. A slot whose type the
+    % declaring file does not resolve to a schema makes no edge.
+    %
+    %@helper
+:- func ref_schemas(pair(string, resolved_file)) = list(ref_schema).
+
+ref_schemas(Module - RF) =
+    list.filter_map(ref_schema_of(Module, RF), RF ^ rf_ast ^ af_decls).
+
+    %@helper
+:- func ref_schema_of(string, resolved_file, ast_decl) = ref_schema
+    is semidet.
+
+ref_schema_of(Module, RF, ad_schema(S)) =
+        ref_schema(Module, S ^ as_name, S ^ as_own, Targets) :-
+    S ^ as_origin = author_declared,
+    Targets = list.filter_map(
+        ( func(F) = T ^ as_own is semidet :- slot_entry(RF, F, te_schema(T)) ),
+        S ^ as_fields).
+
+    % A schema's targets that are schemas of the unit.
+    %
+    %@helper
+:- func ref_targets(map(string, ref_schema), string) = list(string).
+
+ref_targets(Graph, Own) =
+    ( if map.search(Graph, Own, S) then
+        list.filter(( pred(T::in) is semidet :- map.contains(Graph, T) ),
+            S ^ rs_targets)
+    else
+        []
+    ).
+
+    % Every schema reachable from `Pending` by zero edges or more.
+    %
+    %@helper
+:- func ref_reachable(map(string, ref_schema), list(string), set(string))
+    = set(string).
+
+ref_reachable(_, [], Seen) = Seen.
+ref_reachable(Graph, [Own | Owns], Seen) =
+    ( if set.contains(Seen, Own) then
+        ref_reachable(Graph, Owns, Seen)
+    else
+        ref_reachable(Graph, ref_targets(Graph, Own) ++ Owns,
+            set.insert(Seen, Own))
+    ).
+
+    % One schema's verdict. On a cycle: the cycle. Reaching a cycle it is not
+    % on: none of its own, since its `depth` is unbounded through the cycle,
+    % which is reported. Otherwise its `depth` and `facts`, each against its
+    % bound.
+    %
+    %@spec [LGRA.5.7a.4]
+:- pred lgra_5_7a_4_judge(map(string, ref_schema)::in,
+                          map(string, set(string))::in, set(string)::in,
+                          ref_schema::in,
+                          map(string, {int, int})::in,
+                          map(string, {int, int})::out,
+                          list(pair(string, diagnostic))::in,
+                          list(pair(string, diagnostic))::out) is det.
+
+lgra_5_7a_4_judge(Graph, Reach, OnCycle, S, !Memo, !RevDiagnostics) :-
+    Own = S ^ rs_own,
+    ( if map.search(Reach, Own, Reached) then
+        Mine = Reached
+    else
+        Mine = set.init
+    ),
+    ( if set.contains(OnCycle, Own) then
+        Cycle = set.filter(
+            ( pred(Other::in) is semidet :-
+                map.search(Reach, Other, TheirReach),
+                set.contains(TheirReach, Own) ),
+            Mine),
+        !:RevDiagnostics = [S ^ rs_module - lgra_5_7a_4_cycle(Graph, S, Cycle)
+            | !.RevDiagnostics]
+    else if not set.is_empty(set.intersect(Mine, OnCycle)) then
+        true
+    else
+        lgra_5_7a_4_measure(Graph, Own, {Depth, Facts}, !Memo),
+        Broken = ( if Depth > max_depth then
+                     ["nests fact references " ++ string.int_to_string(Depth)
+                        ++ " deep, and at most 16 are admitted"]
+                   else [] )
+            ++ ( if Facts > max_facts then
+                     ["inlines more than 256 facts in one of its facts"]
+                   else [] ),
+        (
+            Broken = []
+        ;
+            Broken = [_ | _],
+            !:RevDiagnostics = [S ^ rs_module - lgra_5_7a_4_bound(S, Broken)
+                | !.RevDiagnostics]
+        )
+    ).
+
+    % `depth` and `facts`, memoised: `facts` grows exponentially along a path,
+    % so no path is walked twice. Called only where no cycle is reachable.
+    %
+    %@spec [LGRA.5.7a.4]
+:- pred lgra_5_7a_4_measure(map(string, ref_schema)::in, string::in,
+    {int, int}::out, map(string, {int, int})::in,
+    map(string, {int, int})::out) is det.
+
+lgra_5_7a_4_measure(Graph, Own, Measure, !Memo) :-
+    ( if map.search(!.Memo, Own, Found) then
+        Measure = Found
+    else
+        list.map_foldl(lgra_5_7a_4_measure(Graph), ref_targets(Graph, Own),
+            Measures, !Memo),
+        (
+            Measures = [],
+            Depth = 0
+        ;
+            Measures = [_ | _],
+            Depth = 1 + list.foldl(
+                ( func({D, _}, A) = int.max(D, A) ), Measures, 0)
+        ),
+        Facts = int.min(max_facts + 1,
+            1 + list.foldl(( func({_, F}, A) = F + A ), Measures, 0)),
+        Measure = {Depth, Facts},
+        map.det_insert(Own, Measure, !Memo)
+    ).
+
+    %@spec [LGRA.5.7a.4]
+:- func lgra_5_7a_4_cycle(map(string, ref_schema), ref_schema, set(string))
+    = diagnostic.
+
+lgra_5_7a_4_cycle(Graph, S, Cycle) =
+    with_hint(error_at(dv_fact_ref_unbounded, S ^ rs_name ^ id_pos,
+        "schema `" ++ S ^ rs_name ^ id_name ++ "` reaches itself through its "
+            ++ "fact-reference slots, on the cycle of "
+            ++ string.join_list(", ",
+                list.map(( func(Own) = "`" ++ spelled(Graph, Own) ++ "`" ),
+                    set.to_sorted_list(Cycle)))
+            ++ ", so a fact of it can hold references with no end "
+            ++ "([LGRA.5.7a.4])"),
+        "give one slot on the cycle the key of the schema it names, in place "
+            ++ "of a reference to it").
+
+    %@spec [LGRA.5.7a.4]
+:- func lgra_5_7a_4_bound(ref_schema, list(string)) = diagnostic.
+
+lgra_5_7a_4_bound(S, Broken) =
+    with_hint(error_at(dv_fact_ref_unbounded, S ^ rs_name ^ id_pos,
+        "schema `" ++ S ^ rs_name ^ id_name ++ "` "
+            ++ string.join_list(" and ", Broken) ++ " ([LGRA.5.7a.4])"),
+        "replace a fact-reference slot along the chain with the key of the "
+            ++ "schema it names").
+
+    % A schema as its declaring file spells it.
+    %
+    %@helper
+:- func spelled(map(string, ref_schema), string) = string.
+
+spelled(Graph, Own) =
+    ( if map.search(Graph, Own, S) then S ^ rs_name ^ id_name else Own ).
 
 %-----------------------------------------------------------------------------%
 :- end_module dsc.cycle.

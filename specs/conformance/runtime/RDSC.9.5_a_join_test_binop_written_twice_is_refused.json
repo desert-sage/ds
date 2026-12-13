@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.9.5_a_join_test_binop_written_twice_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.9.5]: a body in which a message-typed member of a oneof occurs more than once is refused at load with DS_ERR_DSC_DECODE (-503). The harness compiles rule `on_tu`, `T t` then `U u where u.w == t.v`. Its network, in the compiler's order ([RLOW.5.1]), is `T`'s alpha (node 1), its beta (2), `U`'s alpha (3), `U`'s beta (4) and the terminal (5); the comparison is fact to fact, so it stays on beta 4 as its one join test, an `Expr` whose `binop` (field 6) is set. `runtime_error`'s `tamper: {repeat_field: {node: 4, path: [4, 0, 6]}}` ([RCTS.1.2.21]) writes that `binop` a second time right after the first, and re-seals `dsc_sha256` ([RDSC.3.6]). What it discriminates: a reader that lets the last member of a oneof win, as protobuf's merge does, loads the artefact; [RDSC.9.5] refuses it. PATHS: libds's atom body decode at `Expr` depth; the Mercury runtime's `.dsc` decode, through test_behave.m's `field_set` with `fv_repeat` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema T scope logical:\n    v: Int key\n\nschema U scope logical:\n    w: Int key\n\nrule on_tu:\n    T t\n    U u where u.w == t.v\n->\n    log info \"tu\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"repeat_field": {"node": 4, "path": [4, 0, 6]}},
+        "code": "-503"
+    }
+}

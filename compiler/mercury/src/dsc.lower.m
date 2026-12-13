@@ -521,7 +521,7 @@ logical_slots(RF, [FS | FSs], Slots, !Errors) :-
         Slots = Rest,
         !:Errors = [error_at(dv_tolerance_literal_type, F ^ af_pos,
             "slot `" ++ F ^ af_name ^ id_name ++ "`: the tolerance must be a "
-                ++ "numeric literal ([LGRA.5.9.1])") | !.Errors]
+                ++ "numeric literal ([LGRA.5.9.6])") | !.Errors]
     ).
 
     % The slot's one identity marker: `dsc.validate.lgra_5_10_slot` refuses a

@@ -31,10 +31,10 @@
 
 :- import_module assoc_list.
 
+:- import_module bitmap.
 :- import_module list.
 :- import_module maybe.
 :- import_module string.
-:- import_module uint8.
 
 %-----------------------------------------------------------------------------%
 
@@ -106,7 +106,7 @@
                         list(service_entry)::in,
                         uint32::in,
                         rete_network::in, maybe(contract)::in,
-                        list(uint8)::out) is det.
+                        bitmap::out) is det.
 
     % `rdsc_1_1_encode` with each module's `initial:` items and tests, both keyed
     % by `module_id`.
@@ -121,7 +121,7 @@
                               rete_network::in, maybe(contract)::in,
                               assoc_list(uint32, list(initial_item_ir))::in,
                               assoc_list(uint32, list(test_ir))::in,
-                              list(uint8)::out) is det.
+                              bitmap::out) is det.
 
     %@spec [RDSC.5.8.3]
 :- func rdsc_5_8_3_proto_header = string.
@@ -172,13 +172,15 @@
 :- import_module require.
 :- import_module uint32.
 :- import_module uint64.
+:- import_module uint8.
 
 %-----------------------------------------------------------------------------%
 % The artefact
 %-----------------------------------------------------------------------------%
 
-    % [RDSC.3.6] hashes the artefact with `dsc_sha256` zeroed, so the header is
-    % written twice: the field is 32 bytes either way.
+    % [RDSC.3.6] hashes the artefact with `dsc_sha256` zeroed, so the artefact is
+    % written once with the field zeroed, hashed, and the digest written over
+    % the zeros: the field is 32 bytes either way.
     %
 rdsc_1_1_encode(Binding, IT, Schemas, Positions, Modules, Docs, Svcs, FileClip,
         Network, MaybeContract, Bytes) :-
@@ -196,29 +198,49 @@ rdsc_1_1_encode_tests(Binding, IT, Schemas, Positions, Modules, Docs, Svcs,
         RtSha = [],
         Dsrt = init_builder
     ),
-    % Every atom is a builder until here and the body is flattened once: the
-    % wasm32 `dsc` has a fixed heap and no collector. `++` below copies only the
-    % header.
-    BodyB = concat_builders([rdsc_15_1_dial(Binding),
-        rdsc_16_2_1_capb(Binding), Dsrt,
-        concat_builders(list.map(
+    % The artefact is written into one buffer in place: the wasm32 `dsc` has a
+    % fixed heap and no collector, and a byte list costs two words a byte. An
+    % atom still written as a builder is appended whole.
+    Sites = rdsc_3_10_fault_fact_sites(IT, Network),
+    rdsc_3_1_header(Binding, RtSha, Sites, Header, ShaAt),
+    some [!W] (
+        !:W = init_wbuf,
+        wbuf_put_builder(Header, !W),
+        wbuf_put_builder(rdsc_15_1_dial(Binding), !W),
+        wbuf_put_builder(rdsc_16_2_1_capb(Binding), !W),
+        wbuf_put_builder(Dsrt, !W),
+        list.foldl(
             rdsc_8_1_module_group(IT, Schemas, Positions, Docs, Svcs, Network,
                 FileClip, Initials, Tests),
-            Modules)),
-        concat_builders(list.map(rdsc_4a_6_alfa(IT), Network ^ rn_alphas)),
-        concat_builders(list.map(rdsc_4a_7_beta(IT), Network ^ rn_betas)),
-        concat_builders(list.map(rdsc_4a_8_term(IT), Network ^ rn_terms)),
+            Modules, !W),
+        list.foldl(rdsc_4a_6_alfa(IT), Network ^ rn_alphas, !W),
+        list.foldl(rdsc_4a_7_beta(IT), Network ^ rn_betas, !W),
+        list.foldl(rdsc_4a_8_term(IT), Network ^ rn_terms, !W),
         % LineSpan closes the bundle-global network section, not a module group,
         % though each carries a `module_id`.
-        concat_builders(list.map(
-            ( func(M) = concat_builders(list.map(rdsc_14_3_1_span(M ^ mr_clip),
-                M ^ mr_spans)) ),
-            Network ^ rn_modules))]),
-    Body = builder_bytes(BodyB),
-    Sites = rdsc_3_10_fault_fact_sites(IT, Network),
-    Draft = rdsc_3_1_header(Binding, list.duplicate(32, 0u8), RtSha, Sites)
-        ++ Body,
-    Bytes = rdsc_3_1_header(Binding, sha256(Draft), RtSha, Sites) ++ Body.
+        list.foldl(
+            ( pred(M::in, W0::wbuf_di, W1::wbuf_uo) is det :-
+                list.foldl(rdsc_14_3_1_span(M ^ mr_clip), M ^ mr_spans, W0, W1)
+            ),
+            Network ^ rn_modules, !W),
+        Draft = wbuf_bitmap(!.W)
+    ),
+    ( if sha256_bitmap(Draft, Sha) then
+        set_bytes(ShaAt, Sha, Draft, Bytes)
+    else
+        unexpected($pred, "a packed buffer is not a whole number of bytes")
+    ).
+
+    % `Bytes` over those from `I` on.
+    %
+    %@helper
+:- pred set_bytes(int::in, list(uint8)::in,
+                  bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+set_bytes(_, [], !BM).
+set_bytes(I, [B | Bs], !BM) :-
+    bitmap.set_uint8(I, B, !BM),
+    set_bytes(I + 1, Bs, !BM).
 
     % By the runtime's own definition, so the two counts are one computation. A
     % network that does not resolve is a compiler defect, and answering 0 would
@@ -315,23 +337,51 @@ rfcs_19_1_frame(Atom, Body, Outer) :-
     put_message(atom_field(rdsc_8_8_atom(Atom)), Body, init_builder, Inner),
     put_message(1u32, Inner, init_builder, Outer).
 
+    % Where an atom's two lengths go.
+    %
+    %@helper
+:- type atom_marks
+    --->    atom_marks(message_mark, message_mark).
+
+    % `rfcs_19_1_frame` written in place: the frame opens, the atom's fields
+    % are written into the buffer, and `rfcs_19_1_close` writes the lengths.
+    %
+    %@spec [RFCS.19.1]
+    %@spec [RFCS.19.6]
+:- pred rfcs_19_1_open(dsc_atom::in, atom_marks::out,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+rfcs_19_1_open(Atom, atom_marks(Outer, Inner), !W) :-
+    begin_message(1u32, Outer, !W),
+    begin_message(atom_field(rdsc_8_8_atom(Atom)), Inner, !W).
+
+    %@spec [RFCS.19.1]
+:- pred rfcs_19_1_close(atom_marks::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+rfcs_19_1_close(atom_marks(Outer, Inner), !W) :-
+    end_message(Inner, !W),
+    end_message(Outer, !W).
+
 %-----------------------------------------------------------------------------%
 % DscHeader -- [RDSC.3]
 %-----------------------------------------------------------------------------%
 
     % Fields ascending. Field 3 is the load gate: an empty stamp is a mismatch.
+    % `dsc_sha256` is written zeroed ([RDSC.3.6]), and `ShaAt` is where its 32
+    % bytes begin in the framed atom: the framing only goes before the fields,
+    % and the field's bytes end `H3`.
     %
     %@spec [RDSC.3.11]
     %@spec [RDSC.3.1]
     %@spec [RDSC.3.6]
     %@spec [RDSC.3.8]
     %@spec [RFCS.19.5]
-:- func rdsc_3_1_header(binding, list(uint8), list(uint8), uint32)
-    = list(uint8).
+:- pred rdsc_3_1_header(binding::in, list(uint8)::in, uint32::in,
+                        builder::out, int::out) is det.
 
-rdsc_3_1_header(Binding, Sha, RtSha, Sites) = Bytes :-
+rdsc_3_1_header(Binding, RtSha, Sites, Framed, ShaAt) :-
     put_string(3u32, ds_version, init_builder, H2),
-    put_delimited(7u32, Sha, H2, H3),
+    put_delimited(7u32, list.duplicate(32, 0u8), H2, H3),
     put_delimited(10u32, rbnd_4_2_dialect_sha(Binding ^ bd_program), H3, H5),
     % Empty unless `realtime` ([RDSC.3.8]), and then no field is written.
     (
@@ -344,7 +394,8 @@ rdsc_3_1_header(Binding, Sha, RtSha, Sites) = Bytes :-
     put_capabilities(13u32, Binding ^ bd_program ^ ps_enabled, H5a, H6a),
     put_uint32(14u32, Sites, H6a, H7),
     rfcs_19_1_frame(da_dsc_header, H7, Framed),
-    Bytes = builder_bytes(Framed).
+    ShaAt = builder_length(Framed) - builder_length(H7)
+        + builder_length(H3) - 32.
 
     % A packed `repeated Capability`, ascending. An empty set writes no field.
     %
@@ -383,40 +434,39 @@ rbnd_4_2_dialect_sha(Program) = sha256(list.map(uint8.det_from_int, Units)) :-
     %@spec [RDSC.5.2]
     %@spec [RDSC.8.1]
     %@spec [RDSC.8.4]
-:- func rdsc_5_1_schema_atoms(intern_table, assoc_list(string, pos), schema)
-    = builder.
+:- pred rdsc_5_1_schema_atoms(intern_table::in, assoc_list(string, pos)::in,
+                              schema::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_5_1_schema_atoms(IT, Positions, S) = Bytes :-
+rdsc_5_1_schema_atoms(IT, Positions, S, !W) :-
     Name = interned_text(IT, schema_name_ref(S ^ s_name)),
     Clip = rdsc_4_7_clip(S),
     Life = S ^ s_lifecycle,
+    % A slot's index is not on the wire: its position is its order of arrival,
+    % so reordering the Slot atoms renumbers every fact body of the schema.
     (
         Life = lc_ttl(Plain, Ttl),
-        Lifecycle = rdsc_5_3_1_sttl(Name, duration_ns(Ttl), Clip),
+        rdsc_5_3_1_sttl(Name, duration_ns(Ttl), Clip, !W),
         Commons = list.map(plain_common, Plain),
-        SlotBytes = list.map(plain_slot_atom(IT, Name, Clip), Plain)
+        list.foldl(plain_slot_atom(IT, Name, Clip), Plain, !W)
     ;
         Life = lc_explicit(Plain),
-        Lifecycle = rdsc_5_4_1_slog(Name, no, slog_explicit, Clip),
+        rdsc_5_4_1_slog(Name, no, slog_explicit, Clip, !W),
         Commons = list.map(plain_common, Plain),
-        SlotBytes = list.map(plain_slot_atom(IT, Name, Clip), Plain)
+        list.foldl(plain_slot_atom(IT, Name, Clip), Plain, !W)
     ;
         Life = lc_activation(Plain),
-        Lifecycle = rdsc_5_4_1_slog(Name, no, slog_activation, Clip),
+        rdsc_5_4_1_slog(Name, no, slog_activation, Clip, !W),
         Commons = list.map(plain_common, Plain),
-        SlotBytes = list.map(plain_slot_atom(IT, Name, Clip), Plain)
+        list.foldl(plain_slot_atom(IT, Name, Clip), Plain, !W)
     ;
         Life = lc_logical(Logical, Ambient),
-        Lifecycle = rdsc_5_4_1_slog(Name, Ambient, slog_logical, Clip),
+        rdsc_5_4_1_slog(Name, Ambient, slog_logical, Clip, !W),
         Commons = list.map(logical_common, Logical),
-        SlotBytes = list.map(logical_slot_atom(IT, Name, Clip), Logical)
+        list.foldl(logical_slot_atom(IT, Name, Clip), Logical, !W)
     ),
-    % A slot's index is not on the wire: its position is its order of arrival,
-    % so reordering these renumbers every fact body of the schema.
-    Bytes = concat_builders([Lifecycle, concat_builders(SlotBytes),
-        concat_builders(list.map(hydr_for(IT, Name, Clip), Commons)),
-        rdsc_5_7_1_srcs(Name, Clip, Positions),
-        rdsc_5_8_1_sdef(IT, Name, Clip, Commons)]).
+    list.foldl(hydr_for(IT, Name, Clip), Commons, !W),
+    rdsc_5_7_1_srcs(Name, Clip, Positions, !W),
+    rdsc_5_8_1_sdef(IT, Name, Clip, Commons, !W).
 
     % Built from the same `slot_common` list as the Slot atoms ([RDSC.5.8.5]).
     %
@@ -429,21 +479,22 @@ rdsc_5_1_schema_atoms(IT, Positions, S) = Bytes :-
     %@spec [RDSC.5.8.3]
     %@spec [RDSC.5.8.4]
     %@spec [RDSC.5.8.5]
-:- func rdsc_5_8_1_sdef(intern_table, string, uint32, list(slot_common))
-    = builder.
+:- pred rdsc_5_8_1_sdef(intern_table::in, string::in, uint32::in,
+                        list(slot_common)::in, wbuf::wbuf_di, wbuf::wbuf_uo)
+    is det.
 
-rdsc_5_8_1_sdef(IT, Name, Clip, Commons) = Bytes :-
-    put_string(1u32, Name, init_builder, B1),
-    put_uint32(2u32, rdsc_4_4_compression_none, B1, B2),
+rdsc_5_8_1_sdef(IT, Name, Clip, Commons, !W) :-
+    rfcs_19_1_open(da_schema_def, Marks, !W),
+    wbuf_put_string(1u32, Name, !W),
+    wbuf_put_uint32(2u32, rdsc_4_4_compression_none, !W),
     % [RDSC.5.8.3]: a synthetic schema's `proto_source` is empty.
     ( if synthetic_name(Name) then
-        Proto = ""
+        true
     else
-        Proto = rdsc_5_8_3_proto_source(IT, Name, Commons)
+        wbuf_put_strings(3u32, rdsc_5_8_3_proto_source(IT, Name, Commons), !W)
     ),
-    put_string(3u32, Proto, B2, B3),
-    rdsc_4_7_put_clip(Clip, B3, B4),
-    rfcs_19_1_frame(da_schema_def, B4, Bytes).
+    rdsc_4_7_wbuf_put_clip(Clip, !W),
+    rfcs_19_1_close(Marks, !W).
 
     %@spec [RDSC.4.4]
 :- func rdsc_4_4_compression_none = uint32.
@@ -452,16 +503,16 @@ rdsc_4_4_compression_none = 1u32.
 
     % A library's schema adds its path to the package, since a message name holds
     % no `.`: `units.currency.FxRate` is `FxRate` in
-    % `ds.dsc.user.v1.units.currency`.
+    % `ds.dsc.user.v1.units.currency`. The text is its pieces in order, which
+    % the SchemaDef writes one after another and nothing joins.
     %
     %@spec [RDSC.5.8.3]
 :- func rdsc_5_8_3_proto_source(intern_table, string, list(slot_common))
-    = string.
+    = list(string).
 
 rdsc_5_8_3_proto_source(IT, Name, Commons) =
-    "syntax = \"proto3\";\n"
-        ++ "package " ++ rdsc_5_8_3_package(Name) ++ ";\n"
-        ++ rdsc_5_8_3_message_of(IT, Name, Commons).
+    ["syntax = \"proto3\";\n", "package ", rdsc_5_8_3_package(Name), ";\n"
+        | rdsc_5_8_3_message_pieces(IT, Name, Commons)].
 
 rdsc_5_8_3_proto_header =
     "syntax = \"proto3\";\n"
@@ -501,20 +552,31 @@ rdsc_5_8_3_messages(IT, Schemas) =
     = string.
 
 rdsc_5_8_3_message_of(IT, Name, Commons) =
-    "message " ++ rdsc_5_8_3_message_name(Name) ++ " {\n"
-        ++ rdsc_5_8_3_fields(IT, Commons, 1)
-        ++ "}\n".
+    string.append_list(rdsc_5_8_3_message_pieces(IT, Name, Commons)).
 
+    % The `message` block, a piece at a time: `rdsc_5_8_3_message_of` joins
+    % them, and a SchemaDef writes them.
+    %
     %@helper
-:- func rdsc_5_8_3_fields(intern_table, list(slot_common), int) = string.
+:- func rdsc_5_8_3_message_pieces(intern_table, string, list(slot_common))
+    = list(string).
 
-rdsc_5_8_3_fields(_, [], _) = "".
-rdsc_5_8_3_fields(IT, [C | Cs], Number) =
-    "  " ++ rdsc_5_8_3_label(C ^ sc_nullable)
-        ++ rdsc_5_8_3_proto_type(C ^ sc_kind) ++ " "
-        ++ interned_text(IT, C ^ sc_name) ++ " = "
-        ++ string.from_int(Number) ++ ";\n"
-        ++ rdsc_5_8_3_fields(IT, Cs, Number + 1).
+rdsc_5_8_3_message_pieces(IT, Name, Commons) =
+    ["message ", rdsc_5_8_3_message_name(Name), " {\n"
+        | rdsc_5_8_3_fields(IT, Commons, 1, ["}\n"])].
+
+    % Each field's pieces from `Number` on, then `Tail`.
+    %
+    %@helper
+:- func rdsc_5_8_3_fields(intern_table, list(slot_common), int, list(string))
+    = list(string).
+
+rdsc_5_8_3_fields(_, [], _, Tail) = Tail.
+rdsc_5_8_3_fields(IT, [C | Cs], Number, Tail) =
+    ["  ", rdsc_5_8_3_label(C ^ sc_nullable),
+        rdsc_5_8_3_proto_type(C ^ sc_kind), " ",
+        interned_text(IT, C ^ sc_name), " = ", string.from_int(Number), ";\n"
+        | rdsc_5_8_3_fields(IT, Cs, Number + 1, Tail)].
 
     % `optional` gives a recorded fact body presence for the field, so `null` and
     % the type's zero are two states on the wire.
@@ -546,18 +608,19 @@ rdsc_5_8_3_proto_type(k_duration)  = "int64".
     %@spec [RDSC.5.7.1]
     %@spec [RDSC.5.7.2]
     %@spec [RDSC.5.7.4]
-:- func rdsc_5_7_1_srcs(string, uint32, assoc_list(string, pos))
-    = builder.
+:- pred rdsc_5_7_1_srcs(string::in, uint32::in, assoc_list(string, pos)::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_5_7_1_srcs(Name, Clip, Positions) = Bytes :-
+rdsc_5_7_1_srcs(Name, Clip, Positions, !W) :-
     ( if assoc_list.search(Positions, Name, Position) then
-        put_string(1u32, Name, init_builder, B1),
-        put_uint32(3u32, rdsc_5_7_3_line(Position), B1, B2),
-        put_uint32(4u32, rdsc_5_7_3_col(Position), B2, B3),
-        rdsc_4_7_put_clip(Clip, B3, B4),
-        rfcs_19_1_frame(da_schema_source, B4, Bytes)
+        rfcs_19_1_open(da_schema_source, Marks, !W),
+        wbuf_put_string(1u32, Name, !W),
+        wbuf_put_uint32(3u32, rdsc_5_7_3_line(Position), !W),
+        wbuf_put_uint32(4u32, rdsc_5_7_3_col(Position), !W),
+        rdsc_4_7_wbuf_put_clip(Clip, !W),
+        rfcs_19_1_close(Marks, !W)
     else
-        Bytes = init_builder
+        true
     ).
 
     %@helper
@@ -571,32 +634,32 @@ plain_common(P) = P ^ ps_common.
 logical_common(L) = L ^ ls_common.
 
     %@helper
-:- func plain_slot_atom(intern_table, string, uint32, plain_slot)
-    = builder.
+:- pred plain_slot_atom(intern_table::in, string::in, uint32::in,
+                        plain_slot::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-plain_slot_atom(IT, Name, Clip, P) =
-    rdsc_5_5_1_slot_atom(IT, Name, P ^ ps_common, no_identity, Clip).
+plain_slot_atom(IT, Name, Clip, P, !W) :-
+    rdsc_5_5_1_slot_atom(IT, Name, P ^ ps_common, no_identity, Clip, !W).
 
     %@helper
-:- func logical_slot_atom(intern_table, string, uint32, logical_slot)
-    = builder.
+:- pred logical_slot_atom(intern_table::in, string::in, uint32::in,
+                          logical_slot::in, wbuf::wbuf_di, wbuf::wbuf_uo)
+    is det.
 
-logical_slot_atom(IT, Name, Clip, L) =
+logical_slot_atom(IT, Name, Clip, L, !W) :-
     rdsc_5_5_1_slot_atom(IT, Name, L ^ ls_common,
-        identity(L ^ ls_role, L ^ ls_tolerance), Clip).
+        identity(L ^ ls_role, L ^ ls_tolerance), Clip, !W).
 
     %@helper
-:- func hydr_for(intern_table, string, uint32, slot_common) = builder.
+:- pred hydr_for(intern_table::in, string::in, uint32::in, slot_common::in,
+                 wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-hydr_for(IT, SchemaName, Clip, C) = Bytes :-
+hydr_for(IT, SchemaName, Clip, C, !W) :-
     Hydratable = C ^ sc_hydratable,
     (
         Hydratable = yes,
-        Bytes = rdsc_5_6_1_hydr(SchemaName, interned_text(IT, C ^ sc_name),
-            Clip)
+        rdsc_5_6_1_hydr(SchemaName, interned_text(IT, C ^ sc_name), Clip, !W)
     ;
-        Hydratable = no,
-        Bytes = init_builder
+        Hydratable = no
     ).
 
 %-----------------------------------------------------------------------------%
@@ -605,24 +668,28 @@ hydr_for(IT, SchemaName, Clip, C) = Bytes :-
 
     %@spec [RDSC.5.3.1]
     %@spec [RDSC.5.3.3]
-:- func rdsc_5_3_1_sttl(string, uint64, uint32) = builder.
+:- pred rdsc_5_3_1_sttl(string::in, uint64::in, uint32::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_5_3_1_sttl(Name, Ns, Clip) = Bytes :-
-    put_string(1u32, Name, init_builder, B1),
-    put_uint64(2u32, Ns, B1, B2a),
-    rdsc_4_7_put_clip(Clip, B2a, B2),
-    rfcs_19_1_frame(da_schema_ttl, B2, Bytes).
+rdsc_5_3_1_sttl(Name, Ns, Clip, !W) :-
+    rfcs_19_1_open(da_schema_ttl, Marks, !W),
+    wbuf_put_string(1u32, Name, !W),
+    wbuf_put_uint64(2u32, Ns, !W),
+    rdsc_4_7_wbuf_put_clip(Clip, !W),
+    rfcs_19_1_close(Marks, !W).
 
     %@spec [RDSC.5.4.1]
     %@spec [RDSC.5.4.3]
-:- func rdsc_5_4_1_slog(string, bool, slog_lifecycle, uint32) = builder.
+:- pred rdsc_5_4_1_slog(string::in, bool::in, slog_lifecycle::in, uint32::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_5_4_1_slog(Name, Ambient, Lifecycle, Clip) = Bytes :-
-    put_string(1u32, Name, init_builder, B1),
-    put_bool(2u32, Ambient, B1, B2a),
-    put_uint32(3u32, slog_lifecycle_code(Lifecycle), B2a, B2b),
-    rdsc_4_7_put_clip(Clip, B2b, B2),
-    rfcs_19_1_frame(da_schema_logical, B2, Bytes).
+rdsc_5_4_1_slog(Name, Ambient, Lifecycle, Clip, !W) :-
+    rfcs_19_1_open(da_schema_logical, Marks, !W),
+    wbuf_put_string(1u32, Name, !W),
+    wbuf_put_bool(2u32, Ambient, !W),
+    wbuf_put_uint32(3u32, slog_lifecycle_code(Lifecycle), !W),
+    rdsc_4_7_wbuf_put_clip(Clip, !W),
+    rfcs_19_1_close(Marks, !W).
 
     % `proto/schema_logical.proto`'s `SchemaLifecycle`, less `UNSPECIFIED`.
     %
@@ -644,13 +711,15 @@ slog_lifecycle_code(slog_activation) = 3u32.
     %
     %@spec [RDSC.5.6.1]
     %@spec [RDSC.5.6.3]
-:- func rdsc_5_6_1_hydr(string, string, uint32) = builder.
+:- pred rdsc_5_6_1_hydr(string::in, string::in, uint32::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_5_6_1_hydr(SchemaName, SlotName, Clip) = Bytes :-
-    put_string(1u32, SchemaName, init_builder, B1),
-    put_string(2u32, SlotName, B1, B2a),
-    rdsc_4_7_put_clip(Clip, B2a, B2),
-    rfcs_19_1_frame(da_hydration, B2, Bytes).
+rdsc_5_6_1_hydr(SchemaName, SlotName, Clip, !W) :-
+    rfcs_19_1_open(da_hydration, Marks, !W),
+    wbuf_put_string(1u32, SchemaName, !W),
+    wbuf_put_string(2u32, SlotName, !W),
+    rdsc_4_7_wbuf_put_clip(Clip, !W),
+    rfcs_19_1_close(Marks, !W).
 
     % The series atoms are all in the group of the file compiled: a series
     % backend atom carries no `module_id` and belongs to that group, and the
@@ -658,16 +727,17 @@ rdsc_5_6_1_hydr(SchemaName, SlotName, Clip) = Bytes :-
     %
     %@spec [RDSC.8.1]
     %@spec [RDSC.8.6]
-:- func rdsc_8_1_module_group(intern_table, list(schema),
-                              assoc_list(string, pos), list(doc_entry),
-                              list(service_entry),
-                              rete_network, uint32,
-                              assoc_list(uint32, list(initial_item_ir)),
-                              assoc_list(uint32, list(test_ir)),
-                              module_source) = builder.
+:- pred rdsc_8_1_module_group(intern_table::in, list(schema)::in,
+                              assoc_list(string, pos)::in, list(doc_entry)::in,
+                              list(service_entry)::in,
+                              rete_network::in, uint32::in,
+                              assoc_list(uint32, list(initial_item_ir))::in,
+                              assoc_list(uint32, list(test_ir))::in,
+                              module_source::in, wbuf::wbuf_di, wbuf::wbuf_uo)
+    is det.
 
 rdsc_8_1_module_group(IT, Schemas, Positions, Docs, Svcs, Network, FileClip,
-        Initials, Tests, Module) = Bytes :-
+        Initials, Tests, Module, !W) :-
     Clip = Module ^ mod_clip,
     % A schema with no module joins the file's group; its atoms carry no
     % `module_id`.
@@ -714,15 +784,17 @@ rdsc_8_1_module_group(IT, Schemas, Positions, Docs, Svcs, Network, FileClip,
     else
         MyTests = init_builder
     ),
-    Bytes = concat_builders([rdsc_14_2_1_dsrc(Module),
-        concat_builders(list.map(rdsc_5_1_schema_atoms(IT, Positions), Mine)),
-        Series, Rules,
-        concat_builders(list.map(
-            ( func(S) = ladp_8_2_1_svcd(S ^ se_decl, S ^ se_kwargs,
-                S ^ se_clip) ), MySvcs)),
-        concat_builders(list.map(rdsc_14_4_1_docs, MyDocs)),
-        MyInitial,
-        MyTests]).
+    rdsc_14_2_1_dsrc(Module, !W),
+    list.foldl(rdsc_5_1_schema_atoms(IT, Positions), Mine, !W),
+    wbuf_put_builder(Series, !W),
+    wbuf_put_builder(Rules, !W),
+    list.foldl(
+        ( pred(S::in, W0::wbuf_di, W1::wbuf_uo) is det :-
+            ladp_8_2_1_svcd(S ^ se_decl, S ^ se_kwargs, S ^ se_clip, W0, W1)
+        ), MySvcs, !W),
+    list.foldl(rdsc_14_4_1_docs, MyDocs, !W),
+    wbuf_put_builder(MyInitial, !W),
+    wbuf_put_builder(MyTests, !W).
 
     % By `de_pos`, an injected builtin's doc first: its `de_pos` is a line of its
     % own text. The sort is stable, so the builtins keep their order.
@@ -761,57 +833,59 @@ rdsc_14_4_6_declaration_order(Docs) = list.sort(
     %@spec [RDSC.14.2.2]
     %@spec [RDSC.14.2.3]
     %@spec [RLOW.7.8.1]
-:- func rdsc_14_2_1_dsrc(module_source) = builder.
+:- pred rdsc_14_2_1_dsrc(module_source::in, wbuf::wbuf_di, wbuf::wbuf_uo)
+    is det.
 
     %@spec [LADP.8.2.1]
-:- func ladp_8_2_1_svcd(ast_service_decl, list(service_kwarg), uint32)
-    = builder.
+:- pred ladp_8_2_1_svcd(ast_service_decl::in, list(service_kwarg)::in,
+                        uint32::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-ladp_8_2_1_svcd(Service, Declared, Clip) = Bytes :-
-    put_string(1u32, dotted_service(Service ^ asv_name), init_builder, B1),
+ladp_8_2_1_svcd(Service, Declared, Clip, !W) :-
+    rfcs_19_1_open(da_service_def, Marks, !W),
+    wbuf_put_string(1u32, dotted_service(Service ^ asv_name), !W),
     % Sorted by name ([LGRA.23.2]); `string`'s order is UTF-8 byte order here.
     Kwargs = list.sort(
         ( func(A, B) = R :-
             compare(R, A ^ sk_name, B ^ sk_name)
         ), Declared),
-    list.foldl(ladp_8_2_1_kwarg, Kwargs, B1, B2),
+    list.foldl(ladp_8_2_1_kwarg, Kwargs, !W),
     % A declaration with neither form never reaches here: `validate` refuses it.
     Response = Service ^ asv_response,
     (
         Response = ar_schema(Resp),
-        put_string(3u32, Resp ^ id_name, B2, B3)
+        wbuf_put_string(3u32, Resp ^ id_name, !W)
     ;
         Response = ar_none(_),
-        put_bool(5u32, yes, B2, B3)
+        wbuf_put_bool(5u32, yes, !W)
     ;
-        Response = ar_absent,
-        B3 = B2
+        Response = ar_absent
     ),
     % Field 4, the hydration block, is not written: the parser builds none.
-    rdsc_4_7_put_clip(Clip, B3, B4),
-    rfcs_19_1_frame(da_service_def, B4, Bytes).
+    rdsc_4_7_wbuf_put_clip(Clip, !W),
+    rfcs_19_1_close(Marks, !W).
 
     %@helper
-:- pred ladp_8_2_1_kwarg(service_kwarg::in, builder::in, builder::out) is det.
+:- pred ladp_8_2_1_kwarg(service_kwarg::in, wbuf::wbuf_di, wbuf::wbuf_uo)
+    is det.
 
-ladp_8_2_1_kwarg(Kwarg, !B) :-
-    put_string(1u32, Kwarg ^ sk_type, init_builder, K1),
-    put_string(2u32, Kwarg ^ sk_name, K1, K2),
-    put_bool(3u32, Kwarg ^ sk_required, K2, K3),
-    put_bool(4u32, Kwarg ^ sk_literal, K3, K4),
+ladp_8_2_1_kwarg(Kwarg, !W) :-
+    begin_message(2u32, Mark, !W),
+    wbuf_put_string(1u32, Kwarg ^ sk_type, !W),
+    wbuf_put_string(2u32, Kwarg ^ sk_name, !W),
+    wbuf_put_bool(3u32, Kwarg ^ sk_required, !W),
+    wbuf_put_bool(4u32, Kwarg ^ sk_literal, !W),
     Default = Kwarg ^ sk_default,
     (
-        Default = no_default,
-        K6 = K4
+        Default = no_default
     ;
         Default = default_unstated,
-        put_bool(5u32, yes, K4, K6)
+        wbuf_put_bool(5u32, yes, !W)
     ;
         Default = default_text(Text),
-        put_bool(5u32, yes, K4, K5),
-        put_string(6u32, Text, K5, K6)
+        wbuf_put_bool(5u32, yes, !W),
+        wbuf_put_string(6u32, Text, !W)
     ),
-    put_message(2u32, K6, !B).
+    end_message(Mark, !W).
 
 rdsc_6a_2_4_kwargs(RF, Service) =
     list.map(service_kwarg_of(RF), Service ^ asv_kwargs).
@@ -972,31 +1046,35 @@ dotted_service(Segments) =
     %@spec [RDSC.14.3.1]
     %@spec [RDSC.14.3.2]
     %@spec [RDSC.14.3.3]
-:- func rdsc_14_3_1_span(uint32, node_span) = builder.
+:- pred rdsc_14_3_1_span(uint32::in, node_span::in,
+                         wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_14_3_1_span(Clip, Span) = Bytes :-
-    put_uint32(1u32, Span ^ ns_node, init_builder, B1),
-    put_uint32(4u32, rdsc_5_7_3_line(Span ^ ns_pos), B1, B2),
-    put_uint32(5u32, rdsc_5_7_3_col(Span ^ ns_pos), B2, B3),
-    rdsc_4_7_put_clip(Clip, B3, B4),
-    rfcs_19_1_frame(da_line_span, B4, Bytes).
+rdsc_14_3_1_span(Clip, Span, !W) :-
+    rfcs_19_1_open(da_line_span, Marks, !W),
+    wbuf_put_uint32(1u32, Span ^ ns_node, !W),
+    wbuf_put_uint32(4u32, rdsc_5_7_3_line(Span ^ ns_pos), !W),
+    wbuf_put_uint32(5u32, rdsc_5_7_3_col(Span ^ ns_pos), !W),
+    rdsc_4_7_wbuf_put_clip(Clip, !W),
+    rfcs_19_1_close(Marks, !W).
 
     %@spec [RDSC.14.4.1]
     %@spec [RDSC.14.4.2]
     %@spec [RDSC.14.4.3]
-:- func rdsc_14_4_1_docs(doc_entry) = builder.
+:- pred rdsc_14_4_1_docs(doc_entry::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_14_4_1_docs(Doc) = Bytes :-
-    put_uint32(1u32, rdsc_14_4_3_target(Doc ^ de_target), init_builder, B1),
-    % `module_id` is field 2 here and 10 elsewhere, so not `rdsc_4_7_put_clip`.
-    put_uint32(2u32, Doc ^ de_clip, B1, B2),
-    put_string(3u32, Doc ^ de_schema, B2, B3),
-    put_string(4u32, Doc ^ de_slot, B3, B4),
-    put_string(5u32, Doc ^ de_rule, B4, B5),
-    put_string(6u32, Doc ^ de_text, B5, B6),
-    put_uint32(7u32, rdsc_5_7_3_line(Doc ^ de_pos), B6, B7),
-    put_uint32(8u32, rdsc_5_7_3_col(Doc ^ de_pos), B7, B8),
-    rfcs_19_1_frame(da_doc_string, B8, Bytes).
+rdsc_14_4_1_docs(Doc, !W) :-
+    rfcs_19_1_open(da_doc_string, Marks, !W),
+    wbuf_put_uint32(1u32, rdsc_14_4_3_target(Doc ^ de_target), !W),
+    % `module_id` is field 2 here and 10 elsewhere, so not
+    % `rdsc_4_7_wbuf_put_clip`.
+    wbuf_put_uint32(2u32, Doc ^ de_clip, !W),
+    wbuf_put_string(3u32, Doc ^ de_schema, !W),
+    wbuf_put_string(4u32, Doc ^ de_slot, !W),
+    wbuf_put_string(5u32, Doc ^ de_rule, !W),
+    wbuf_put_string(6u32, Doc ^ de_text, !W),
+    wbuf_put_uint32(7u32, rdsc_5_7_3_line(Doc ^ de_pos), !W),
+    wbuf_put_uint32(8u32, rdsc_5_7_3_col(Doc ^ de_pos), !W),
+    rfcs_19_1_close(Marks, !W).
 
     %@spec [RDSC.14.4.3]
 :- func rdsc_14_4_3_target(doc_target) = uint32.
@@ -1005,13 +1083,15 @@ rdsc_14_4_3_target(dt_schema) = 2u32.
 rdsc_14_4_3_target(dt_slot)   = 3u32.
 rdsc_14_4_3_target(dt_rule)   = 4u32.
 
-rdsc_14_2_1_dsrc(Module) = Bytes :-
-    put_string(1u32, Module ^ mod_file, init_builder, B1),
-    put_uint32(2u32, rdsc_4_4_compression_none, B1, B2),
-    % Field 3 is `bytes`; `put_string` writes the UTF-8 under the same wire type.
-    put_string(3u32, Module ^ mod_source, B2, B3),
-    rdsc_4_7_put_clip(Module ^ mod_clip, B3, B4),
-    rfcs_19_1_frame(da_ds_source, B4, Bytes).
+rdsc_14_2_1_dsrc(Module, !W) :-
+    rfcs_19_1_open(da_ds_source, Marks, !W),
+    wbuf_put_string(1u32, Module ^ mod_file, !W),
+    wbuf_put_uint32(2u32, rdsc_4_4_compression_none, !W),
+    % Field 3 is `bytes`; `wbuf_put_string` writes the UTF-8 under the same
+    % wire type.
+    wbuf_put_string(3u32, Module ^ mod_source, !W),
+    rdsc_4_7_wbuf_put_clip(Module ^ mod_clip, !W),
+    rfcs_19_1_close(Marks, !W).
 
     % `0` where the schema has no module, which `rdsc_4_7_put_clip` omits.
     %
@@ -1046,6 +1126,17 @@ rdsc_4_7_put_clip(Clip, !B) :-
         put_uint32(10u32, Clip, !B)
     ).
 
+    %@spec [RDSC.4.7]
+:- pred rdsc_4_7_wbuf_put_clip(uint32::in, wbuf::wbuf_di, wbuf::wbuf_uo)
+    is det.
+
+rdsc_4_7_wbuf_put_clip(Clip, !W) :-
+    ( if Clip = 0u32 then
+        true
+    else
+        wbuf_put_uint32(10u32, Clip, !W)
+    ).
+
 %-----------------------------------------------------------------------------%
 % Slot -- [RDSC.5.5]
 %-----------------------------------------------------------------------------%
@@ -1055,8 +1146,8 @@ rdsc_4_7_put_clip(Clip, !B) :-
     --->    no_identity
     ;       identity(identity_role, tolerance).
 
-    % Fields ascending ([RFCS.19.5]), so `rdsc_4_7_put_clip` (field 10) goes
-    % between the role and `nullable`.
+    % Fields ascending ([RFCS.19.5]), so `rdsc_4_7_wbuf_put_clip` (field 10)
+    % goes between the role and `nullable`.
     %
     %@spec [RDSC.5.5.1]
     %@spec [RDSC.5.5.2]
@@ -1065,97 +1156,74 @@ rdsc_4_7_put_clip(Clip, !B) :-
     %@spec [RDSC.5.5.7]
     %@spec [RDSC.5.5.9]
     %@spec [RFCS.19.5]
-:- func rdsc_5_5_1_slot_atom(intern_table, string, slot_common, identity,
-                             uint32)
-    = builder.
+:- pred rdsc_5_5_1_slot_atom(intern_table::in, string::in, slot_common::in,
+                             identity::in, uint32::in,
+                             wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_5_5_1_slot_atom(IT, SchemaName, C, Identity, Clip) = Bytes :-
-    put_string(1u32, SchemaName, init_builder, B1),
-    put_string(2u32, interned_text(IT, C ^ sc_name), B1, B2),
+rdsc_5_5_1_slot_atom(IT, SchemaName, C, Identity, Clip, !W) :-
+    rfcs_19_1_open(da_slot, Marks, !W),
+    wbuf_put_string(1u32, SchemaName, !W),
+    wbuf_put_string(2u32, interned_text(IT, C ^ sc_name), !W),
     Kind = C ^ sc_kind,
-    put_uint32(3u32, rdsc_5_5_4_slot_kind(Kind), B2, B3),
+    wbuf_put_uint32(3u32, rdsc_5_5_4_slot_kind(Kind), !W),
     (
         Kind = k_schema(Ref),
-        put_string(4u32, interned_text(IT, schema_name_ref(Ref)), B3, B4)
+        wbuf_put_string(4u32, interned_text(IT, schema_name_ref(Ref)), !W)
     ;
-        Kind = k_int,
-        B4 = B3
-    ;
-        Kind = k_float,
-        B4 = B3
-    ;
-        Kind = k_string,
-        B4 = B3
-    ;
-        Kind = k_bool,
-        B4 = B3
-    ;
-        Kind = k_json,
-        B4 = B3
-    ;
-        Kind = k_bytes,
-        B4 = B3
-    ;
-        Kind = k_time,
-        B4 = B3
-    ;
-        Kind = k_date,
-        B4 = B3
-    ;
-        Kind = k_duration,
-        B4 = B3
+        ( Kind = k_int
+        ; Kind = k_float
+        ; Kind = k_string
+        ; Kind = k_bool
+        ; Kind = k_json
+        ; Kind = k_bytes
+        ; Kind = k_time
+        ; Kind = k_date
+        ; Kind = k_duration
+        )
     ),
-    put_bool(5u32, C ^ sc_sampled, B4, B5),
-    put_bool(6u32, C ^ sc_retained, B5, B6),
+    wbuf_put_bool(5u32, C ^ sc_sampled, !W),
+    wbuf_put_bool(6u32, C ^ sc_retained, !W),
     (
-        Identity = no_identity,
-        B8 = B6
+        Identity = no_identity
     ;
         Identity = identity(Role, Tolerance),
-        put_tolerance(Tolerance, B6, B7),
-        put_uint32(9u32, rdsc_5_5_7_identity_role(Role), B7, B8)
+        put_tolerance(Tolerance, !W),
+        wbuf_put_uint32(9u32, rdsc_5_5_7_identity_role(Role), !W)
     ),
-    rdsc_4_7_put_clip(Clip, B8, B9),
+    rdsc_4_7_wbuf_put_clip(Clip, !W),
     Nullable = C ^ sc_nullable,
     (
         Nullable = nullable,
-        put_bool(11u32, yes, B9, B10)
+        wbuf_put_bool(11u32, yes, !W)
     ;
-        Nullable = non_null,
-        B10 = B9
+        Nullable = non_null
     ),
     Capacity = C ^ sc_capacity,
     (
-        Capacity = unbounded,
-        B11 = B10
+        Capacity = unbounded
     ;
         Capacity = at_most(N),
-        put_uint32(12u32, N, B10, B11)
+        wbuf_put_uint32(12u32, N, !W)
     ),
     Units = C ^ sc_units,
     (
-        Units = no,
-        B13 = B11
+        Units = no
     ;
         Units = yes(unit_conversion(To, From)),
-        put_message(13u32, rdsc_4a_9_1_expr(IT, To), B11, B12),
-        put_message(14u32, rdsc_4a_9_1_expr(IT, From), B12, B13)
+        put_expr_field(IT, 13u32, To, !W),
+        put_expr_field(IT, 14u32, From, !W)
     ),
-    rfcs_19_1_frame(da_slot, B13, Bytes).
+    rfcs_19_1_close(Marks, !W).
 
     % `within(0.0)` writes nothing and decodes as `exact`, so the round trip is
     % not the identity there.
     %
     %@helper
-:- pred put_tolerance(tolerance::in, builder::in, builder::out) is det.
+:- pred put_tolerance(tolerance::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-put_tolerance(exact, !B).
-put_tolerance(within(F), !B) :-
-    ( if put_double(7u32, F, !.B, Next) then
-        !:B = Next
-    else
-        unexpected($pred, "tolerance is not representable as a double")
-    ).
+put_tolerance(exact, !W).
+put_tolerance(within(F), !W) :-
+    wbuf_put_double(7u32, F, !W).
 
     %@spec [RDSC.5.5.4]
 :- func rdsc_5_5_4_slot_kind(slot_kind) = uint32.
@@ -1542,19 +1610,23 @@ window_atom(Atom, Name, yes(Ns), Clip) = Bytes :-
 
     %@spec [RDSC.4a.6]
     %@spec [RDSC.4a.2]
-:- func rdsc_4a_6_alfa(intern_table, raw_alpha) = builder.
+:- pred rdsc_4a_6_alfa(intern_table::in, raw_alpha::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_4a_6_alfa(IT, raw_alpha(Id, Schema, Tests)) = Bytes :-
-    put_uint32(1u32, node_id_value(Id), init_builder, B1),
-    put_string(2u32, interned_text(IT, schema_name_ref(Schema)), B1, B2),
-    list.foldl(put_alpha_test(IT), Tests, B2, B3),
-    rfcs_19_1_frame(da_alpha_node, B3, Bytes).
+rdsc_4a_6_alfa(IT, raw_alpha(Id, Schema, Tests), !W) :-
+    rfcs_19_1_open(da_alpha_node, Marks, !W),
+    wbuf_put_uint32(1u32, node_id_value(Id), !W),
+    wbuf_put_string(2u32, interned_text(IT, schema_name_ref(Schema)), !W),
+    list.foldl(put_alpha_test(IT), Tests, !W),
+    rfcs_19_1_close(Marks, !W).
 
+    % One `AlphaTest`, as the message field 3 of its `AlphaNode`.
+    %
     %@helper
 :- pred put_alpha_test(intern_table::in, alpha_test::in,
-                       builder::in, builder::out) is det.
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-put_alpha_test(IT, Test, !B) :-
+put_alpha_test(IT, Test, !W) :-
     (
         Test = at_eq(Slot, Lit),
         Kind = 0u32, Op = 0u32, MaybeLit = yes(Lit), Pattern = ""
@@ -1565,18 +1637,20 @@ put_alpha_test(IT, Test, !B) :-
         Test = at_regex(Slot, Pattern),
         Kind = 2u32, Op = 0u32, MaybeLit = no
     ),
-    put_uint32(1u32, Kind, init_builder, T1),
-    put_uint32(2u32, slot_wire(Slot), T1, T2),
-    put_uint32(3u32, Op, T2, T3),
+    begin_message(3u32, Mark, !W),
+    wbuf_put_uint32(1u32, Kind, !W),
+    wbuf_put_uint32(2u32, slot_wire(Slot), !W),
+    wbuf_put_uint32(3u32, Op, !W),
     (
         MaybeLit = yes(L),
-        put_message(4u32, alpha_literal_body(IT, L), T3, T4)
+        begin_message(4u32, LitMark, !W),
+        put_alpha_literal(IT, L, !W),
+        end_message(LitMark, !W)
     ;
-        MaybeLit = no,
-        T4 = T3
+        MaybeLit = no
     ),
-    put_string(5u32, Pattern, T4, T5),
-    put_message(3u32, T5, !B).
+    wbuf_put_string(5u32, Pattern, !W),
+    end_message(Mark, !W).
 
     %@helper
 :- func alpha_cmp_op(binop) = uint32.
@@ -1591,51 +1665,67 @@ alpha_cmp_op(Op) = N :-
     else unexpected($pred, "an alpha test carries only a comparison")
     ).
 
-    % A oneof, so the set member is written even at its zero.
+    % A oneof, so the set member is written even at its zero:
+    % `wbuf_put_double_always` writes +0.0's eight zero bytes, as
+    % `double_present` does.
     %
     %@helper
-:- func alpha_literal_body(intern_table, alpha_literal) = builder.
+:- pred put_alpha_literal(intern_table::in, alpha_literal::in,
+                          wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-alpha_literal_body(_, al_int(I)) = int_present(1u32, I, init_builder).
-alpha_literal_body(_, al_float(F)) = double_present(2u32, F, init_builder).
-alpha_literal_body(IT, al_string(Ref)) = B :-
-    put_string_always(3u32, interned_text(IT, Ref), init_builder, B).
-alpha_literal_body(_, al_bool(V)) = B :-
-    put_uint64_always(4u32, bool_bit(V), init_builder, B).
+put_alpha_literal(_, al_int(I), !W) :-
+    wbuf_put_int64_always(1u32, I, !W).
+put_alpha_literal(_, al_float(F), !W) :-
+    wbuf_put_double_always(2u32, F, !W).
+put_alpha_literal(IT, al_string(Ref), !W) :-
+    wbuf_put_string_always(3u32, interned_text(IT, Ref), !W).
+put_alpha_literal(_, al_bool(V), !W) :-
+    wbuf_put_uint64_always(4u32, bool_bit(V), !W).
 
     %@spec [RDSC.4a.7]
-:- func rdsc_4a_7_beta(intern_table, raw_beta) = builder.
+:- pred rdsc_4a_7_beta(intern_table::in, raw_beta::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_4a_7_beta(IT, raw_beta(Id, Right, Parent, Tests, Negative)) = Bytes :-
-    put_uint32(1u32, node_id_value(Id), init_builder, B1),
-    put_uint32(2u32, Right, B1, B2),
-    put_uint32(3u32, Parent, B2, B3),
-    list.foldl((pred(E::in, BIn::in, BOut::out) is det :-
-        put_message(4u32, rdsc_4a_9_1_expr(IT, E), BIn, BOut)), Tests, B3, B4),
-    put_bool(5u32, Negative, B4, B5),
-    rfcs_19_1_frame(da_beta_node, B5, Bytes).
+rdsc_4a_7_beta(IT, raw_beta(Id, Right, Parent, Tests, Negative), !W) :-
+    rfcs_19_1_open(da_beta_node, Marks, !W),
+    wbuf_put_uint32(1u32, node_id_value(Id), !W),
+    wbuf_put_uint32(2u32, Right, !W),
+    wbuf_put_uint32(3u32, Parent, !W),
+    list.foldl(put_expr_field(IT, 4u32), Tests, !W),
+    wbuf_put_bool(5u32, Negative, !W),
+    rfcs_19_1_close(Marks, !W).
 
     %@spec [RDSC.4a.8]
-:- func rdsc_4a_8_term(intern_table, raw_terminal) = builder.
+:- pred rdsc_4a_8_term(intern_table::in, raw_terminal::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_4a_8_term(IT, Term) = Bytes :-
+rdsc_4a_8_term(IT, Term, !W) :-
     Term = raw_terminal(Id, Parent, RuleRef, Binds, Guard, _, Actions),
     Rule = interned_text(IT, RuleRef),
-    put_uint32(1u32, node_id_value(Id), init_builder, B1),
-    put_uint32(2u32, Parent, B1, B2),
-    put_string(3u32, Rule, B2, B3),
-    put_uint32(4u32, uint32.det_from_int(Binds), B3, B4),
-    list.foldl((pred(A::in, BIn::in, BOut::out) is det :-
-        put_message(6u32, rdsc_4a_8_action(IT, Rule, A), BIn, BOut)),
-        Actions, B4, B5),
+    rfcs_19_1_open(da_terminal_node, Marks, !W),
+    wbuf_put_uint32(1u32, node_id_value(Id), !W),
+    wbuf_put_uint32(2u32, Parent, !W),
+    wbuf_put_string(3u32, Rule, !W),
+    wbuf_put_uint32(4u32, uint32.det_from_int(Binds), !W),
+    list.foldl(put_action_field(IT, Rule), Actions, !W),
     (
         Guard = yes(G),
-        put_message(7u32, rdsc_4a_9_1_expr(IT, G), B5, B6)
+        put_expr_field(IT, 7u32, G, !W)
     ;
-        Guard = no,
-        B6 = B5
+        Guard = no
     ),
-    rfcs_19_1_frame(da_terminal_node, B6, Bytes).
+    rfcs_19_1_close(Marks, !W).
+
+    % One action, as the message field 6 of its terminal.
+    %
+    %@helper
+:- pred put_action_field(intern_table::in, string::in, inline_action::in,
+                         wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+put_action_field(IT, Rule, A, !W) :-
+    begin_message(6u32, Mark, !W),
+    rdsc_4a_8_action(IT, Rule, A, !W),
+    end_message(Mark, !W).
 
 %-----------------------------------------------------------------------------%
 % Actions -- the inverse of `ds.dsc_action.verb/5`
@@ -1645,130 +1735,202 @@ rdsc_4a_8_term(IT, Term) = Bytes :-
     % `ACTION_CALL`, kind 0, whose expression is a call to the verb's builtin.
     %
     %@spec [RDSC.4a.8]
-:- func rdsc_4a_8_action(intern_table, string, inline_action) = builder.
+:- pred rdsc_4a_8_action(intern_table::in, string::in, inline_action::in,
+                         wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_4a_8_action(IT, Rule, IA) = B :-
+rdsc_4a_8_action(IT, Rule, IA, !W) :-
     (
         IA = ia_log(Level, Msg),
-        B = call_action(call_expr(fn_log,
-            [int_lit(log_level_number(Level)), str_lit(Rule),
-             rdsc_4a_9_1_expr(IT, Msg)]), no, IT)
+        call_action(IT, ax_call(fn_log,
+            [ca_int(log_level_number(Level)), ca_str(Rule), ca_expr(Msg)]),
+            no, !W)
     ;
         IA = ia_assert(Mode, Schema, Slots, Ttl),
         Kind = ( if Mode = logical then 2u32 else 1u32 ),
-        put_uint32(1u32, Kind, init_builder, A1),
-        put_string(3u32, interned_text(IT, Schema), A1, A2),
-        list.foldl(put_assign(IT), Slots, A2, A3),
-        put_ttl(IT, Ttl, A3, B)
+        wbuf_put_uint32(1u32, Kind, !W),
+        wbuf_put_string(3u32, interned_text(IT, Schema), !W),
+        list.foldl(put_assign(IT), Slots, !W),
+        put_ttl(IT, Ttl, !W)
     ;
         IA = ia_publish(Schema, Args, Ttl),
-        B = call_action(call_expr(fn_publish,
-            [str_lit(interned_text(IT, Schema)) |
-             list.map(rdsc_4a_9_1_expr(IT), Args)]), Ttl, IT)
+        call_action(IT, ax_call(fn_publish,
+            [ca_str(interned_text(IT, Schema)) | list.map(arg_expr, Args)]),
+            Ttl, !W)
     ;
         IA = ia_call(Service, Corr, Kwargs, Gate),
-        Call = call_expr(fn_call,
-            [str_lit(interned_text(IT, Service)), rdsc_4a_9_1_expr(IT, Corr) |
-             kwarg_operands(IT, Kwargs)]),
-        B = call_action(gated(IT, Gate, Call), no, IT)
+        call_action(IT, gated(Gate, fn_call,
+            [ca_str(interned_text(IT, Service)), ca_expr(Corr) |
+             kwarg_operands(Kwargs)]), no, !W)
     ;
         IA = ia_cache_set(Key, Value, MaybeTtl),
         (
             MaybeTtl = yes(Ttl),
-            Args = [rdsc_4a_9_1_expr(IT, Key), rdsc_4a_9_1_expr(IT, Value),
-                rdsc_4a_9_1_expr(IT, Ttl)]
+            Args = [ca_expr(Key), ca_expr(Value), ca_expr(Ttl)]
         ;
             MaybeTtl = no,
-            Args = [rdsc_4a_9_1_expr(IT, Key), rdsc_4a_9_1_expr(IT, Value)]
+            Args = [ca_expr(Key), ca_expr(Value)]
         ),
-        B = call_action(call_expr(fn_cache_set, Args), no, IT)
+        call_action(IT, ax_call(fn_cache_set, Args), no, !W)
     ;
         IA = ia_cache_delete(Key),
-        B = call_action(call_expr(fn_cache_delete, [rdsc_4a_9_1_expr(IT, Key)]), no,
-            IT)
+        call_action(IT, ax_call(fn_cache_delete, [ca_expr(Key)]), no, !W)
     ;
         IA = ia_bind(Ix, Bound),
-        B = call_action(rdsc_4a_9_1_expr(IT, e_bind(Ix, Bound)), no, IT)
+        call_action(IT, ax_expr(e_bind(Ix, Bound)), no, !W)
     ;
         IA = ia_hydration_call(Target, Corr, Service, Body, Gate),
-        Call = call_expr(fn_hydration_call,
-            [str_lit(interned_text(IT, Target)), rdsc_4a_9_1_expr(IT, Corr),
-             str_lit(interned_text(IT, Service)), json_build(IT, Body)]),
-        B = call_action(gated(IT, Gate, Call), no, IT)
+        call_action(IT, gated(Gate, fn_hydration_call,
+            [ca_str(interned_text(IT, Target)), ca_expr(Corr),
+             ca_str(interned_text(IT, Service)), ca_json_build(Body)]),
+            no, !W)
     ;
         IA = ia_withdraw(Position),
         % `ACTION_WITHDRAW`. Position 0 is omitted; a decoder reads absent as 0.
-        put_uint32(1u32, 3u32, init_builder, W1),
-        put_uint32(6u32, fact_index_wire(token_fact(Position)), W1, B)
+        wbuf_put_uint32(1u32, 3u32, !W),
+        wbuf_put_uint32(6u32, fact_index_wire(token_fact(Position)), !W)
     ;
         IA = ia_withdraw_by_id(Fact),
         % `ACTION_WITHDRAW_BY_ID`.
-        put_uint32(1u32, 4u32, init_builder, W1),
-        put_message(7u32, rdsc_4a_9_1_expr(IT, Fact), W1, B)
+        wbuf_put_uint32(1u32, 4u32, !W),
+        put_expr_field(IT, 7u32, Fact, !W)
     ;
         IA = ia_internal(Fn, Args),
-        B = call_action(call_expr(Fn, list.map(rdsc_4a_9_1_expr(IT), Args)), no, IT)
+        call_action(IT, ax_call(Fn, list.map(arg_expr, Args)), no, !W)
     ;
         IA = ia_operands_not_admitted(Fn, Args, Gate),
         % No lowering builds it. Written back as the call it was decoded from, so
         % the encoder stays the decoder's inverse.
-        B = call_action(gated(IT, Gate,
-            call_expr(Fn, list.map(rdsc_4a_9_1_expr(IT), Args))), no, IT)
+        call_action(IT, gated(Gate, Fn, list.map(arg_expr, Args)), no, !W)
     ).
+
+    % An `ACTION_CALL`'s expression: a call to a builtin, the call behind a
+    % rate gate, or an expression.
+    %
+    %@helper
+:- type action_expr
+    --->    ax_call(builtin_fn, list(call_arg))
+    ;       ax_gated(list(expr), builtin_fn, list(call_arg))
+            % The gate's arguments, then the call.
+    ;       ax_expr(expr).
+
+    % One argument of a call an action writes: an expression, or a literal or
+    % `ds_json_build` call the encoder supplies.
+    %
+    %@helper
+:- type call_arg
+    --->    ca_expr(expr)
+    ;       ca_int(int64)
+    ;       ca_str(string)
+    ;       ca_json_build(kwargs).
+
+    %@helper
+:- func arg_expr(expr) = call_arg.
+
+arg_expr(E) = ca_expr(E).
 
     % `IF(FN_RATE_ALLOW(<gate>), <call>, null)`: the shape
     % `ds.dsc_action.classify` reads back.
     %
     %@helper
-:- func gated(intern_table, maybe(list(expr)), builder) = builder.
+:- func gated(maybe(list(expr)), builtin_fn, list(call_arg)) = action_expr.
 
-gated(_, no, Call) = Call.
-gated(IT, yes(GateArgs), Call) = If :-
-    put_message(1u32, call_expr(fn_rate_allow,
-        list.map(rdsc_4a_9_1_expr(IT), GateArgs)), init_builder, G1),
-    put_message(2u32, Call, G1, G2),
-    put_message(3u32, lit_body(IT, null), G2, G3),
-    put_message(12u32, G3, init_builder, If).
+gated(no, Fn, Args) = ax_call(Fn, Args).
+gated(yes(GateArgs), Fn, Args) = ax_gated(GateArgs, Fn, Args).
 
     %@helper
-:- func call_action(builder, maybe(expr), intern_table) = builder.
+:- pred call_action(intern_table::in, action_expr::in, maybe(expr)::in,
+                    wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-call_action(Expr, Ttl, IT) = B :-
-    put_message(2u32, Expr, init_builder, A1),
-    put_ttl(IT, Ttl, A1, B).
+call_action(IT, AX, Ttl, !W) :-
+    begin_message(2u32, Mark, !W),
+    put_action_expr(IT, AX, !W),
+    end_message(Mark, !W),
+    put_ttl(IT, Ttl, !W).
+
+    % An `action_expr` as the fields of one `Expr`.
+    %
+    %@helper
+:- pred put_action_expr(intern_table::in, action_expr::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+put_action_expr(IT, ax_call(Fn, Args), !W) :-
+    put_call(IT, Fn, Args, !W).
+put_action_expr(IT, ax_gated(GateArgs, Fn, Args), !W) :-
+    begin_message(12u32, If, !W),
+    begin_message(1u32, Cond, !W),
+    put_call_exprs(IT, fn_rate_allow, GateArgs, !W),
+    end_message(Cond, !W),
+    begin_message(2u32, Then, !W),
+    put_call(IT, Fn, Args, !W),
+    end_message(Then, !W),
+    begin_message(3u32, Else, !W),
+    put_lit(IT, null, !W),
+    end_message(Else, !W),
+    end_message(If, !W).
+put_action_expr(IT, ax_expr(E), !W) :-
+    rdsc_4a_9_1_expr(IT, E, !W).
+
+    % A `CallExpr` as an `Expr`'s field 8: each argument, then the op.
+    %
+    %@helper
+:- pred put_call(intern_table::in, builtin_fn::in, list(call_arg)::in,
+                 wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+put_call(IT, Fn, Args, !W) :-
+    begin_message(8u32, Mark, !W),
+    list.foldl(put_call_arg(IT), Args, !W),
+    wbuf_put_uint32(3u32, builtin_fn_wire(Fn), !W),
+    end_message(Mark, !W).
 
     %@helper
-:- pred put_ttl(intern_table::in, maybe(expr)::in, builder::in, builder::out)
-    is det.
+:- pred put_call_arg(intern_table::in, call_arg::in,
+                     wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-put_ttl(_, no, !B).
-put_ttl(IT, yes(Ttl), !B) :-
-    put_message(5u32, rdsc_4a_9_1_expr(IT, Ttl), !B).
+put_call_arg(IT, Arg, !W) :-
+    begin_message(2u32, Mark, !W),
+    (
+        Arg = ca_expr(E),
+        rdsc_4a_9_1_expr(IT, E, !W)
+    ;
+        Arg = ca_int(I),
+        wbuf_put_int64_always(1u32, I, !W)
+    ;
+        Arg = ca_str(S),
+        wbuf_put_string_always(3u32, S, !W)
+    ;
+        Arg = ca_json_build(Kwargs),
+        put_call(IT, fn_json_build, kwarg_operands(Kwargs), !W)
+    ),
+    end_message(Mark, !W).
+
+    %@helper
+:- pred put_ttl(intern_table::in, maybe(expr)::in,
+                wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+put_ttl(_, no, !W).
+put_ttl(IT, yes(Ttl), !W) :-
+    put_expr_field(IT, 5u32, Ttl, !W).
 
     %@helper
 :- pred put_assign(intern_table::in, slot_assign::in,
-                   builder::in, builder::out) is det.
+                   wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-put_assign(IT, slot_assign(Slot, Value), !B) :-
-    put_uint32(1u32, slot_wire(Slot), init_builder, S1),
-    put_message(2u32, rdsc_4a_9_1_expr(IT, Value), S1, S2),
-    put_message(4u32, S2, !B).
-
-    %@helper
-:- func json_build(intern_table, kwargs) = builder.
-
-json_build(IT, Kwargs) = call_expr(fn_json_build, kwarg_operands(IT, Kwargs)).
+put_assign(IT, slot_assign(Slot, Value), !W) :-
+    begin_message(4u32, Mark, !W),
+    wbuf_put_uint32(1u32, slot_wire(Slot), !W),
+    put_expr_field(IT, 2u32, Value, !W),
+    end_message(Mark, !W).
 
     %@helper
-:- func kwarg_operands(intern_table, kwargs) = list(builder).
+:- func kwarg_operands(kwargs) = list(call_arg).
 
-kwarg_operands(IT, Kwargs) =
-    list.condense(list.map(kwarg_args(IT), kwarg_list(Kwargs))).
+kwarg_operands(Kwargs) =
+    list.condense(list.map(kwarg_args, kwarg_list(Kwargs))).
 
     %@helper
-:- func kwarg_args(intern_table, pair(string, expr)) = list(builder).
+:- func kwarg_args(pair(string, expr)) = list(call_arg).
 
-kwarg_args(IT, K - V) = [str_lit(K), rdsc_4a_9_1_expr(IT, V)].
+kwarg_args(K - V) = [ca_str(K), ca_expr(V)].
 
     %@helper
 :- func log_level_number(log_level) = int64.
@@ -1788,88 +1950,94 @@ log_level_number(log_critical) = 4i64.
     %
     %@spec [RDSC.4a.9.1]
     %@spec [RDSC.4a.9.3]
-:- func rdsc_4a_9_1_expr(intern_table, expr) = builder.
+:- pred rdsc_4a_9_1_expr(intern_table::in, expr::in,
+                         wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rdsc_4a_9_1_expr(IT, E) = B :-
+rdsc_4a_9_1_expr(IT, E, !W) :-
     (
         E = e_lit(V),
-        B = lit_body(IT, V)
+        put_lit(IT, V, !W)
     ;
         E = e_slot(Fact, Read),
-        put_uint32(1u32, fact_index_wire(Fact), init_builder, V1),
-        put_uint32(2u32, slot_read_wire(Read), V1, V2),
-        put_message(5u32, V2, init_builder, B)
+        begin_message(5u32, Mark, !W),
+        wbuf_put_uint32(1u32, fact_index_wire(Fact), !W),
+        wbuf_put_uint32(2u32, slot_read_wire(Read), !W),
+        end_message(Mark, !W)
     ;
         E = e_binop(Op, L, R),
-        put_uint32(1u32, rete_binop(Op), init_builder, O1),
-        put_message(2u32, rdsc_4a_9_1_expr(IT, L), O1, O2),
-        put_message(3u32, rdsc_4a_9_1_expr(IT, R), O2, O3),
-        put_message(6u32, O3, init_builder, B)
+        begin_message(6u32, Mark, !W),
+        wbuf_put_uint32(1u32, rete_binop(Op), !W),
+        put_expr_field(IT, 2u32, L, !W),
+        put_expr_field(IT, 3u32, R, !W),
+        end_message(Mark, !W)
     ;
         E = e_unop(Op, X),
-        put_uint32(1u32, rete_unop(Op), init_builder, U1),
-        put_message(2u32, rdsc_4a_9_1_expr(IT, X), U1, U2),
-        put_message(7u32, U2, init_builder, B)
+        begin_message(7u32, Mark, !W),
+        wbuf_put_uint32(1u32, rete_unop(Op), !W),
+        put_expr_field(IT, 2u32, X, !W),
+        end_message(Mark, !W)
     ;
         E = e_call(Fn, Args),
-        B = call_expr(Fn, list.map(rdsc_4a_9_1_expr(IT), Args))
+        put_call_exprs(IT, Fn, Args, !W)
     ;
         E = e_interp(Prims),
-        list.foldl((pred(P::in, CIn::in, COut::out) is det :-
-            put_message(1u32, rlow_6_4_format_prim(IT, P), CIn, COut)),
-            Prims, init_builder, C1),
-        put_message(20u32, C1, init_builder, B)
+        begin_message(20u32, Mark, !W),
+        list.foldl(rlow_6_4_format_prim(IT), Prims, !W),
+        end_message(Mark, !W)
     ;
         E = e_now,
-        put_uint64_always(11u32, 1u64, init_builder, B)
+        wbuf_put_uint64_always(11u32, 1u64, !W)
     ;
         E = e_entry_stamp(Fact),
-        put_uint64_always(21u32, u32_64(fact_index_wire(Fact)), init_builder,
-            B)
+        wbuf_put_uint64_always(21u32, u32_64(fact_index_wire(Fact)), !W)
     ;
         E = e_if(Cond, Then, Else),
-        put_message(1u32, rdsc_4a_9_1_expr(IT, Cond), init_builder, I1),
-        put_message(2u32, rdsc_4a_9_1_expr(IT, Then), I1, I2),
-        put_message(3u32, rdsc_4a_9_1_expr(IT, Else), I2, I3),
-        put_message(12u32, I3, init_builder, B)
+        begin_message(12u32, Mark, !W),
+        put_expr_field(IT, 1u32, Cond, !W),
+        put_expr_field(IT, 2u32, Then, !W),
+        put_expr_field(IT, 3u32, Else, !W),
+        end_message(Mark, !W)
     ;
         E = e_bind(Ix, Bound),
-        put_uint32(1u32, uint32.det_from_int(bind_index_int(Ix)), init_builder,
-            D1),
-        put_message(2u32, rdsc_4a_9_1_expr(IT, Bound), D1, D2),
-        put_message(13u32, D2, init_builder, B)
+        begin_message(13u32, Mark, !W),
+        wbuf_put_uint32(1u32, uint32.det_from_int(bind_index_int(Ix)), !W),
+        put_expr_field(IT, 2u32, Bound, !W),
+        end_message(Mark, !W)
     ;
         E = e_bind_ref(Ix),
-        put_uint64_always(14u32, uint64.det_from_int(bind_index_int(Ix)),
-            init_builder, B)
+        wbuf_put_uint64_always(14u32, uint64.det_from_int(bind_index_int(Ix)),
+            !W)
     ;
         E = e_json_path_expr(Val, Path),
-        put_message(1u32, rdsc_4a_9_1_expr(IT, Val), init_builder, J1),
-        put_message(2u32, rdsc_4a_9_1_expr(IT, Path), J1, J2),
-        put_message(15u32, J2, init_builder, B)
+        begin_message(15u32, Mark, !W),
+        put_expr_field(IT, 1u32, Val, !W),
+        put_expr_field(IT, 2u32, Path, !W),
+        end_message(Mark, !W)
     ;
         E = e_coalesce(L, R),
-        put_message(1u32, rdsc_4a_9_1_expr(IT, L), init_builder, K1),
-        put_message(2u32, rdsc_4a_9_1_expr(IT, R), K1, K2),
-        put_message(17u32, K2, init_builder, B)
+        begin_message(17u32, Mark, !W),
+        put_expr_field(IT, 1u32, L, !W),
+        put_expr_field(IT, 2u32, R, !W),
+        end_message(Mark, !W)
     ;
         E = e_is_test(Operand, Subject, Negated),
-        put_message(1u32, rdsc_4a_9_1_expr(IT, Operand), init_builder, T1),
-        put_uint32(2u32, is_subject_number(Subject), T1, T2),
-        put_bool(3u32, Negated, T2, T3),
-        put_message(18u32, T3, init_builder, B)
+        begin_message(18u32, Mark, !W),
+        put_expr_field(IT, 1u32, Operand, !W),
+        wbuf_put_uint32(2u32, is_subject_number(Subject), !W),
+        wbuf_put_bool(3u32, Negated, !W),
+        end_message(Mark, !W)
     ;
         E = e_tainted(Inner),
         % A wrapper, not a node: the inner message carries `json_tainted` (19),
         % once however many wrappers are stacked, and in field order: before a
         % member numbered above 19, after one below ([RFCS.19.5]).
         Core = untainted(Inner),
-        Member = rdsc_4a_9_1_expr(IT, Core),
         ( if rdsc_4a_9_1_member(Core) < 19u32 then
-            put_bool(19u32, yes, Member, B)
+            rdsc_4a_9_1_expr(IT, Core, !W),
+            wbuf_put_bool(19u32, yes, !W)
         else
-            put_bool(19u32, yes, init_builder, Flag),
-            B = append_builder(Flag, Member)
+            wbuf_put_bool(19u32, yes, !W),
+            rdsc_4a_9_1_expr(IT, Core, !W)
         )
     ;
         ( E = e_slot_named(_, _)
@@ -1949,43 +2117,84 @@ rdsc_4a_9_1_member(E) = Field :-
         unexpected($pred, "an expression with no Rete wire form")
     ).
 
-    % The text member is written even when empty, as a oneof member is. A
-    % `ValuePrim`'s scalars are omitted at zero.
+    % One `Expr`, as the message field `Field` of the message being written.
     %
     %@helper
-:- func rlow_6_4_format_prim(intern_table, format_prim) = builder.
+:- pred put_expr_field(intern_table::in, uint32::in, expr::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-rlow_6_4_format_prim(_, fp_text(Text)) = B :-
-    put_string_always(1u32, Text, init_builder, B).
-rlow_6_4_format_prim(IT, fp_value(VP)) = B :-
-    put_message(1u32, rdsc_4a_9_1_expr(IT, VP ^ vp_value), init_builder, V1),
-    put_uint32(2u32, format_align_number(VP ^ vp_align), V1, V2),
-    put_bool(3u32, VP ^ vp_plus, V2, V3),
-    put_bool(4u32, VP ^ vp_zero, V3, V4),
-    put_uint32(5u32, VP ^ vp_width, V4, V5),
-    (
-        VP ^ vp_precision = yes(Precision),
-        put_bool(6u32, yes, V5, V6),
-        put_uint32(7u32, Precision, V6, V7)
-    ;
-        VP ^ vp_precision = no,
-        V7 = V5
-    ),
-    put_uint32(8u32, format_type_number(VP ^ vp_type), V7, V8),
-    put_message(2u32, V8, init_builder, B).
-rlow_6_4_format_prim(IT, fp_time(Value, Items)) = B :-
-    put_message(1u32, rdsc_4a_9_1_expr(IT, Value), init_builder, T1),
-    list.foldl((pred(I::in, TIn::in, TOut::out) is det :-
-        put_message(2u32, time_item_body(I), TIn, TOut)), Items, T1, T2),
-    put_message(3u32, T2, init_builder, B).
+put_expr_field(IT, Field, E, !W) :-
+    begin_message(Field, Mark, !W),
+    rdsc_4a_9_1_expr(IT, E, !W),
+    end_message(Mark, !W).
 
+    % A `CallExpr` over expressions, as an `Expr`'s field 8: each argument,
+    % then the op.
+    %
     %@helper
-:- func time_item_body(time_item) = builder.
+:- pred put_call_exprs(intern_table::in, builtin_fn::in, list(expr)::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-time_item_body(ti_text(Text)) = B :-
-    put_string_always(1u32, Text, init_builder, B).
-time_item_body(ti_field(Field)) = B :-
-    put_uint32(2u32, time_field_number(Field), init_builder, B).
+put_call_exprs(IT, Fn, Args, !W) :-
+    begin_message(8u32, Mark, !W),
+    list.foldl(put_expr_field(IT, 2u32), Args, !W),
+    wbuf_put_uint32(3u32, builtin_fn_wire(Fn), !W),
+    end_message(Mark, !W).
+
+    % One `FormatPrim`, as the message field 1 of its `InterpExpr`. The text
+    % member is written even when empty, as a oneof member is. A `ValuePrim`'s
+    % scalars are omitted at zero.
+    %
+    %@helper
+:- pred rlow_6_4_format_prim(intern_table::in, format_prim::in,
+                             wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+rlow_6_4_format_prim(IT, Prim, !W) :-
+    begin_message(1u32, Mark, !W),
+    (
+        Prim = fp_text(Text),
+        wbuf_put_string_always(1u32, Text, !W)
+    ;
+        Prim = fp_value(VP),
+        begin_message(2u32, Value, !W),
+        put_expr_field(IT, 1u32, VP ^ vp_value, !W),
+        wbuf_put_uint32(2u32, format_align_number(VP ^ vp_align), !W),
+        wbuf_put_bool(3u32, VP ^ vp_plus, !W),
+        wbuf_put_bool(4u32, VP ^ vp_zero, !W),
+        wbuf_put_uint32(5u32, VP ^ vp_width, !W),
+        (
+            VP ^ vp_precision = yes(Precision),
+            wbuf_put_bool(6u32, yes, !W),
+            wbuf_put_uint32(7u32, Precision, !W)
+        ;
+            VP ^ vp_precision = no
+        ),
+        wbuf_put_uint32(8u32, format_type_number(VP ^ vp_type), !W),
+        end_message(Value, !W)
+    ;
+        Prim = fp_time(TimeValue, Items),
+        begin_message(3u32, Time, !W),
+        put_expr_field(IT, 1u32, TimeValue, !W),
+        list.foldl(put_time_item, Items, !W),
+        end_message(Time, !W)
+    ),
+    end_message(Mark, !W).
+
+    % One `TimeItem`, as the message field 2 of its `TimePrim`.
+    %
+    %@helper
+:- pred put_time_item(time_item::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+put_time_item(Item, !W) :-
+    begin_message(2u32, Mark, !W),
+    (
+        Item = ti_text(Text),
+        wbuf_put_string_always(1u32, Text, !W)
+    ;
+        Item = ti_field(Field),
+        wbuf_put_uint32(2u32, time_field_number(Field), !W)
+    ),
+    end_message(Mark, !W).
 
     %@helper
 :- func format_align_number(format_align) = uint32.
@@ -2017,45 +2226,30 @@ time_field_number(tf_second) = 6u32.
 time_field_number(tf_microsecond) = 7u32.
 time_field_number(tf_utc_offset) = 8u32.
 
+    % A literal as the fields of its `Expr`: the member is written even at its
+    % zero. `wbuf_put_double_always` writes +0.0's eight zero bytes, as
+    % `double_present` does.
+    %
     %@helper
-:- func call_expr(builtin_fn, list(builder)) = builder.
+:- pred put_lit(intern_table::in, ds_value::in,
+                wbuf::wbuf_di, wbuf::wbuf_uo) is det.
 
-call_expr(Fn, Args) = B :-
-    list.foldl((pred(A::in, CIn::in, COut::out) is det :-
-        put_message(2u32, A, CIn, COut)), Args, init_builder, C1),
-    put_uint32(3u32, builtin_fn_wire(Fn), C1, C2),
-    put_message(8u32, C2, init_builder, B).
-
-    %@helper
-:- func lit_body(intern_table, ds_value) = builder.
-
-lit_body(IT, V) = B :-
+put_lit(IT, V, !W) :-
     ( if V = int(I) then
-        B = int_lit(I)
+        wbuf_put_int64_always(1u32, I, !W)
     else if V = float(F) then
-        B = double_present(2u32, F, init_builder)
+        wbuf_put_double_always(2u32, F, !W)
     else if V = str(Ref) then
-        B = str_lit(interned_text(IT, Ref))
+        wbuf_put_string_always(3u32, interned_text(IT, Ref), !W)
     else if V = bool(Bool) then
-        put_uint64_always(4u32, bool_bit(Bool), init_builder, B)
+        wbuf_put_uint64_always(4u32, bool_bit(Bool), !W)
     else if V = null then
-        put_uint64_always(16u32, 1u64, init_builder, B)
+        wbuf_put_uint64_always(16u32, 1u64, !W)
     else if V = time(T) then
-        B = int_present(22u32, utc_ns(T), init_builder)
+        wbuf_put_int64_always(22u32, utc_ns(T), !W)
     else
         unexpected($pred, "a literal kind with no Rete wire form")
     ).
-
-    %@helper
-:- func int_lit(int64) = builder.
-
-int_lit(I) = int_present(1u32, I, init_builder).
-
-    %@helper
-:- func str_lit(string) = builder.
-
-str_lit(S) = B :-
-    put_string_always(3u32, S, init_builder, B).
 
     % An `int64` written even at zero: the varint of the two's-complement
     % value, not zigzag.

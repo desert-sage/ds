@@ -1,0 +1,20 @@
+{
+    "id": "LDET.1.12_a_join_under_linear_scan_false",
+    "category": "logical",
+    "scenario": "[LDET.1.12]: a program's capability settings may restrict which constructs it uses and choose how the engine executes it, and must not change what it computes. This fixture and `LDET.1.12_the_same_join_under_linear_scan_true` are one source but for the `linear_scan` setting ([LCAP.2.2]), one event trace, and one expected output; neither run meets a capacity fault or a deadline halt. Here `linear_scan: false`: the join of `B` to `A` pins B's whole key, so the program compiles under it ([LNLS.3.3]). A(1), B(1) and a pump: \"1 10 20\"; A(2), B(2) and a pump: \"2 11 21\"; B(1) updated to w 30 and a pump: \"1 10 30\". Exactly those three. What it discriminates: an engine whose behaviour under `linear_scan: false` differs from its behaviour under `true` in any of these observables fails one of the pair. PATH PINNED: each runtime's join and agenda under the setting the artefact's `CapabilityInfo` carries (libds's `handle_capb` and its rete; the Mercury runtime's `rdsc_16_2_capb` and `ds.match`).",
+    "rules_ds": "use default:\n    linear_scan: false\n\nschema A scope logical:\n    k: Int key\n    v: Int mutable\n\nschema B scope logical:\n    k: Int key\n    w: Int mutable\n\nrule j:\n    A a\n    B b where b.k == a.k\n->\n    log info \"{a.k} {a.v} {b.w}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "A", "slots": { "k": 1, "v": 10 } },
+            { "op": "assert", "schema": "B", "slots": { "k": 1, "w": 20 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "A", "slots": { "k": 2, "v": 11 } },
+            { "op": "assert", "schema": "B", "slots": { "k": 2, "w": 21 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "B", "slots": { "k": 1, "w": 30 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["1 10 20", "2 11 21", "1 10 30"]
+    }
+}

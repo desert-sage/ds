@@ -38,6 +38,7 @@ struct ds_rete_alpha_node;
 struct ds_rete_beta_node;
 struct ds_rete_terminal;
 struct ds_rete_fact;
+struct ds_rete_lawful;
 
 /* ---- Per-schema alpha dispatch entry (IRET.1.7) ---- */
 
@@ -158,6 +159,10 @@ typedef struct ds_rete_engine {
     uint32_t                    fault_latch_n;
     uint32_t                    fault_latch_cap;
     bool                        fault_draining;
+    /* [LERR.9.5] The pump in progress, numbered from 1; 0 between pumps. A
+       latch entry stamped with it has asserted in this pump. */
+    uint64_t                    fault_pump;
+    uint64_t                    fault_pump_count;
     /* RDSC.3.10: `DscHeader.fault_fact_sites`. Under `realtime` or `constspace`
        the fault-fact pool is this many slots ([LERR.9.10]). */
     uint32_t                    fault_fact_sites;
@@ -337,6 +342,10 @@ typedef struct ds_rete_engine {
      * which is read after further calls: this buffer would be overwritten under
      * it. */
     char detail_scratch[256];
+
+    /* The step check's state (rete/lawful.h). NULL unless the check was
+     * switched on for this engine, which only a build with DS_DEBUG can do. */
+    struct ds_rete_lawful *lawful;
 
 } ds_rete_engine_t;
 

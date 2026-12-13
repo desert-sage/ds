@@ -1,0 +1,14 @@
+{
+    "id": "RDSC.11.4_a_join_test_100000_deep_is_semantic",
+    "category": "runtime",
+    "scenario": "[RDSC.11.4]: no loader reads past [RDSC.11.3]'s depth of 48, so a body whose bytes decode down to that limit and nest deeper is DS_ERR_DSC_SEMANTIC (-504), and the load returns however deep the bytes nest ([RDSC.9.9]). The harness compiles the two-pattern rule `pair`, then `runtime_error`'s `tamper` list ([RCTS.1.2.21]) edits the first `BetaNode` (atom 269) and re-seals `dsc_sha256` once ([RDSC.3.6]): `set_field` with `raw` writes its join test (field 4) as 22 02 20 01, a `lit_bool true`, and `nest_expr` wraps it in 100 000 `not`s, so the body holds about 800 KB of well-formed frames. Fails on: a loader that recurses through the whole chain overflows its stack or does not return, and the fixture fails as a crash or a timeout; one that refuses the frames as undecodable gives -503. PATHS: libds's `rdsc_11_4_gate` (`ds_pb_rdsc_11_4_judge`) in `dsc/rete_loader.c`, which stops reading at depth 48; the Mercury runtime's `ds.dsc_judge.rdsc_11_4_judge`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nschema Sensor scope logical:\n    id: String key\n\nrule pair:\n    Reading r\n    Sensor s where s.id == r.id\n->\n    log info \"p\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": [
+            {"set_field": {"atom": [269, 0], "path": [4], "value": {"raw": "22022001"}}},
+            {"nest_expr": {"atom": [269, 0], "path": [4], "levels": 100000}}
+        ],
+        "code": "-504"
+    }
+}

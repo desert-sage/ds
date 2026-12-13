@@ -1,0 +1,27 @@
+{
+    "id": "RFCS.23.3_keys_slot_order_and_units_are_outside_the_hash",
+    "category": "cross-tier",
+    "scenario": "[RFCS.23.3]: `schema_hash` is the SHA-256 of the schema's `SchemaShape`, which holds its own name and, for each slot in byte order of slot name, the slot's name, `Kind`, nullability, referenced schema and, for a temporal slot, its `SlotKind`. Identity keys, slot order and units are outside it, and the receiving program applies its own. `pub` declares `Ref` as `a: Int key`, `s: meter mutable`, `b: String mutable`, in that order; `hub` declares it as `b: String key`, `s: Float mutable`, `a: Int mutable`. So the key is another slot, the order is reversed, and `s` carries a unit on one side and none on the other. A `meter` slot stores its dimension's base unit as a `Float` ([LUNI.7.2]), so both sides' `s` is `KIND_FLOAT`, and the two shapes are equal. `pub`'s rule publishes `Ref a: 7 s: 2.5_meter b: \"x\"` for its Trig. `hub` receives the FactExternal (the harness's `forward_external` step, [RCTS.1.2.29]) through its own `assert_external` ([NCBK.10.4]), and its rule `seen` matches `Ref r where r.a == 7 and r.b == \"x\" and r.s == 2.5` and emits a Seen. `pub` holds its Trig alone, since a `publish` asserts nothing there ([LTIE.4.3]): 1 fact. `hub` holds the Ref and the Seen: 2. What it discriminates: a receiver whose hash took in the key, the slot order or the unit refuses the record, and `forward_external` fails the fixture on a refusal; one that decoded the slots by position rather than by name reads `a` as `\"x\"` and `b` as 7, so `seen` does not fire and `hub` holds 1. The lifecycle, the fourth thing outside the hash, is `RFCS.23.6_no_lifetime_travels`'s. PATH PINNED: each runtime's `schema_hash` over the receiving schema (libds's through `ds_engine_assert_external`, pyds `Engine.assert_external`, runner.py; the Mercury runtime's `ds.fact_receive.assert_external`, test_behave.m's `receive_on_tier`) against the one the sender's publish view wrote.",
+    "rules_ds": "",
+    "expect": {
+        "kind": "cross_tier_fact_counts",
+        "engines": {
+            "pub": {
+                "rules_ds": "schema Ref scope logical:\n    a: Int key\n    s: meter mutable\n    b: String mutable\n\nschema Trig scope logical:\n    v: Int key\n\nrule up:\n    Trig t\n->\n    publish Ref a: t.v s: 2.5_meter b: \"x\"\n"
+            },
+            "hub": {
+                "rules_ds": "schema Ref scope logical:\n    b: String key\n    s: Float mutable\n    a: Int mutable\n\nschema Seen scope logical:\n    a: Int key\n\nrule seen:\n    Ref r where r.a == 7 and r.b == \"x\" and r.s == 2.5\n->\n    emit Seen logical a: r.a\n"
+            }
+        },
+        "steps": [
+            { "engine": "pub", "op": "assert", "schema": "Trig", "slots": { "v": 7 } },
+            { "engine": "pub", "op": "pump" },
+            { "engine": "hub", "op": "forward_external", "from": "pub" },
+            { "engine": "hub", "op": "pump" }
+        ],
+        "engine_fact_counts_after": {
+            "pub": 1,
+            "hub": 2
+        }
+    }
+}

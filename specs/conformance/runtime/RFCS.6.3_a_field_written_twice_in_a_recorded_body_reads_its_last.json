@@ -1,0 +1,17 @@
+{
+    "id": "RFCS.6.3_a_field_written_twice_in_a_recorded_body_reads_its_last",
+    "clauses": ["RFCS.6.3"],
+    "category": "runtime",
+    "scenario": "[RFCS.6.3]: a reader decodes `fact` with the schema's descriptor, and a singular field written more than once decodes as its last occurrence, as protobuf decodes one. The harness ([RCTS.1.2.18]) records the session: one In is asserted with k 1, a 7 and b 9 (`08 01 10 07 18 09`) and pumped, and rule `r` emits an Out copying a. `renumber_field` then gives b's field (3) the number 2, a's, every length kept (`08 01 10 07 10 09`), so a is written twice, 7 then 9, and b, a nullable slot, is absent, which a reader decodes as `null`. A `replay_refused` fixture passes only on a refusal, so the last-occurrence reading is shown by the replay's check, as runtime/RFCS.6.3_an_infinite_float_in_a_recorded_body_is_read shows its reading: the reader reads a as 9, the replay asserts it, `r` re-derives an Out with a 9, and the recorded FactEmit carries a 7, so the replay ends with DS_ERR_FS_DIVERGENCE (-725) ([LFST.9.3.1]). The unaltered recording must replay. What it discriminates: a reader that takes a field's first occurrence reads a as 7, re-derives the recorded Out, and replays with no refusal, which fails the fixture; one that refuses a repeated field refuses with DS_ERR_PARSE (-100). PATHS: libds's `decode_body` (rfcs/codec.c), which overwrites a slot's value with each occurrence; the Mercury runtime's `ds.rfcs.decode_fact_body`, whose `rebuild` reads each field number's last occurrence; then each runtime's replay compare of the FactEmit.",
+    "rules_ds": "schema In scope logical:\n    k: Int key\n    a: Int mutable\n    b: Int? mutable\n\nschema Out scope logical:\n    k: Int key\n    a: Int mutable\n\nrule r:\n    In i\n->\n    emit Out logical k: i.k a: i.a\n",
+    "expect": {
+        "kind": "replay_refused",
+        "steps": [
+            { "op": "set", "now_ns": 0 },
+            { "op": "assert", "schema": "In", "slots": { "k": 1, "a": 7, "b": 9 } },
+            { "op": "pump" }
+        ],
+        "mutation": { "op": "renumber_field", "index": 0, "field": 3, "to": 2 },
+        "code": "-725"
+    }
+}

@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.5.7a.4_self_reference_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.5.7a.4]: \"no schema reaches itself through its fact-reference slots, directly or through other schemas\". `Node`'s slot `next` is typed `Node?`, a fact-reference slot ([LGRA.5.7a.1]) naming its own schema; a nullable one counts like any other, since the bound is on the schemas and not on the values a fact holds. The compiler refuses the program with DS_VALIDATE_FACT_REF_UNBOUNDED, at `Node`, naming it. A compiler without the check compiles it, and the vector fails as compiled. PATH PINNED: dsc.driver's `after_resolve`, which runs dsc.cycle's `lgra_5_7a_4_fact_refs` over the file and every library the artefact carries; its `ref_reachable` finds `Node` in its own reach, and `lgra_5_7a_4_cycle` reports it.",
+    "rules_ds": "schema Node scope logical:\n    id: Int key\n    next: Node? mutable\n\nrule r:\n    Node\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_FACT_REF_UNBOUNDED",
+        "message_contains": "Node"
+    }
+}

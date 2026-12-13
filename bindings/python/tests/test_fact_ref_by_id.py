@@ -44,6 +44,7 @@ def _engine_with_trace_sink():
     return eng, traces
 
 
+# @spec [NFCT.2.3]
 def test_a_retracted_target_keeps_its_id():
     eng, traces = _engine_with_trace_sink()
     motion = eng.assert_("Motion", entity_id="kitchen", state=1)
@@ -66,6 +67,7 @@ def test_a_retracted_target_keeps_its_id():
         eng.facts[motion]
 
 
+# @spec [NFCT.2.3]
 def test_a_superseded_target_does_not_name_its_successor():
     """A Trace that referred to a superseded Motion does not name its successor.
 

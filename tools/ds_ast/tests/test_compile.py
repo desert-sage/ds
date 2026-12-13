@@ -119,7 +119,7 @@ def test_the_map_holds_over_the_corpus(dsc):
         try:
             tree = ds_ast.parse(source, name, dsc=dsc)
             text, lines = ds_ast.unparse(tree, line_map=True)
-        except (DSSyntaxError, NotImplementedError, ValueError):
+        except (DSSyntaxError, ValueError):
             continue
         if len(lines) != text.count("\n"):
             failures.append(f"{name}: {len(lines)} entries for "

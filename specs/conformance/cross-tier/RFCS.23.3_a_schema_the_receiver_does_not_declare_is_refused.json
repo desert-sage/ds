@@ -1,0 +1,35 @@
+{
+    "id": "RFCS.23.3_a_schema_the_receiver_does_not_declare_is_refused",
+    "clauses": ["LIMP.13.3"],
+    "category": "cross-tier",
+    "scenario": "[RFCS.23.3]: a program must refuse a `FactExternal` naming a schema it does not declare ([LIMP.13.3]). `pub`'s rule publishes `Ref k: t.v` for its Trig. Two receivers take the record through their own `assert_external` ([NCBK.10.4], the harness's `forward_external` step): `hub_ref` declares `Ref` as `pub` does, and `hub_none` declares only `Other`. `expected_external_statuses` ([RCTS.1.2.29]) is `[0, -101]`: `hub_ref` asserts the record, and `hub_none` refuses it whole with DS_ERR_SCHEMA_UNKNOWN. So `pub` holds its Trig alone, since a `publish` asserts nothing there ([LTIE.4.3]): 1 fact; `hub_ref` holds the Ref: 1; `hub_none` holds nothing: 0. What it discriminates: a receiver that drops a record it cannot place, and reports nothing, gives `[0, 0]`; one that refuses it as a hash mismatch, having no schema to compare against, gives -219; one that asserts it under a schema it builds from the record holds 1. PATH PINNED: the receiving side's schema lookup by own name ([LIMP.13.1]), libds's `ds_engine_assert_external` (pyds `Engine.assert_external`, runner.py) and the Mercury runtime's `ds.fact_receive.assert_external` (`xr_schema_unknown`, test_behave.m's `receive_on_tier`).",
+    "rules_ds": "",
+    "expect": {
+        "kind": "cross_tier_fact_counts",
+        "engines": {
+            "pub": {
+                "rules_ds": "schema Ref scope logical:\n    k: Int key\n\nschema Trig scope logical:\n    v: Int key\n\nrule up:\n    Trig t\n->\n    publish Ref k: t.v\n"
+            },
+            "hub_ref": {
+                "rules_ds": "schema Ref scope logical:\n    k: Int key\n"
+            },
+            "hub_none": {
+                "rules_ds": "schema Other scope logical:\n    k: Int key\n"
+            }
+        },
+        "steps": [
+            { "engine": "pub", "op": "assert", "schema": "Trig", "slots": { "v": 7 } },
+            { "engine": "pub", "op": "pump" },
+            { "engine": "hub_ref", "op": "forward_external", "from": "pub" },
+            { "engine": "hub_none", "op": "forward_external", "from": "pub" },
+            { "engine": "hub_ref", "op": "pump" },
+            { "engine": "hub_none", "op": "pump" }
+        ],
+        "expected_external_statuses": [0, -101],
+        "engine_fact_counts_after": {
+            "pub": 1,
+            "hub_ref": 1,
+            "hub_none": 0
+        }
+    }
+}

@@ -29,7 +29,9 @@
 import { readFileSync } from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
 
+import { replaceFile } from "../cli/replace.js";
 import { rowSlots } from "../core/facts.js";
+import { fileProblem } from "../core/files.js";
 import { durationNs } from "../core/grammar.js";
 import { RecordedRef } from "../core/ref.js";
 import { splitPattern } from "../core/rete.js";
@@ -1638,6 +1640,30 @@ export class Adapter {
             if (e !== undefined && e.type === "error") throw new Refused(e.text);
         }
         return gone.map((m) => `%${m}`);
+    }
+
+    /**
+     * `ds/saveTrace` ([NDBG.14.21.1]): a timeline's whole recording, written
+     * to `path` as a trace whatever the session's position; a fork's is its
+     * own run from its start. A relative path, an unknown timeline and a path
+     * that cannot be written are refused, and nothing is written: the file
+     * goes in whole or `path` is left as it was (replaceFile).
+     * @param {any} args  `{ path, timeline? }`
+     * @returns {{ bytes: number }}
+     */
+    saveTrace(args) {
+        const path = args?.path;
+        if (typeof path !== "string" || !isAbsolute(path))
+            throw new Refused(`\`path\` is ${JSON.stringify(path ?? null)}: an absolute path names the file to write`);
+        const n = args?.timeline === undefined || args?.timeline === null ? this.#s.cur : this.#timeline(args.timeline);
+        const got = this.#session.trace(n);
+        if ("refused" in got) throw new Refused(got.refused);
+        try {
+            replaceFile(path, got.data);
+        } catch (err) {
+            throw new Refused(`${path}: ${fileProblem(err)}`);
+        }
+        return { bytes: got.data.length };
     }
 
     /**

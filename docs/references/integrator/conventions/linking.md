@@ -94,4 +94,24 @@ The generated `runtime/src/libds/Makefile` builds `runtime/src/libds/libds.a`, t
 
 Run it from that directory, with a C compiler, a C++17 compiler, and `protoc` with protobuf-c's `protoc-gen-c` plugin on the path, and RE2's headers available. `PROTOC_GEN_C` names the plugin by absolute path; unset, `protoc` finds it on the path. It takes its version from the tree's `VERSION` file, and the archive loads artefacts compiled by the same release.
 
-*(Spec: [NGST.1.2])*
+At the tree's root, `make libds` runs this `Makefile`, as [Building from the root](#building-from-the-root) states.
+
+*(Spec: [NGST.1.2], [NGST.1.5])*
+
+## Building from the root
+
+**`make`, `make libds`, `make dsc`**
+
+The generated `Makefile` at the tree's root, committed with the tree, builds libds and `dsc` with GNU make, run from the root.
+
+| Target | Builds |
+|---|---|
+| `make` | both of the below |
+| `make libds` | `runtime/src/libds/libds.a`, by running the [`Makefile` in `runtime/src/libds/`](#building-libdsa-from-source) |
+| `make dsc` | `dsc`, as `.build/mdsc/dsc_cli`, with the bundled library at `.build/share/ds/stdlib`, where the compiler finds it ([RCLI.1.11]) |
+
+A variable given on the command line reaches both builds: each one's settings (`PROTOC`, `PROTOC_GEN_C`, `HARDEN`, `HARDEN_CFI` and the rest) are given at the root as in its own directory.
+
+`make libds` needs what [Building `libds.a` from source](#building-libdsa-from-source) lists. `make dsc` needs Mercury 22.01.8 with `hlc.gc` as its default grade, a C99 and a C++17 compiler as `cc` and `g++`, binutils' `ld`, RE2 and libstdc++ to link against, and `python3`.
+
+*(Spec: [NGST.1.5])*

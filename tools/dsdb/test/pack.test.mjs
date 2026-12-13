@@ -11,12 +11,14 @@
 import { test, describe, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { NOT_PACKED, PackError, ROOT, TOOLS_NAME, pack, packBinding, stripSections } from "../../../scripts/dsdb/pack.mjs";
+import {
+    NOT_PACKED, PLATFORMS, PackError, ROOT, TOOLS_NAME, pack, packBinding, packPlatform, platformName, stripSections,
+} from "../../../scripts/dsdb/pack.mjs";
 
 const VERSION = "1.2.3";
 
@@ -257,6 +259,14 @@ describe("pack.mjs --binding: @ds-lang/ds alone", () => {
         assert.equal(member(file, "package/node_modules/tslib/index.js").toString(), "// tslib\n");
     });
 
+    test("it lists every platform package, at its own version, for npm to install the one that fits", () => {
+        const pkg = JSON.parse(member(bindingPacked(), "package/package.json").toString("utf8"));
+        assert.deepEqual(pkg.optionalDependencies,
+                         { "@ds-lang/ds-linux-x64": VERSION, "@ds-lang/ds-linux-arm64": VERSION });
+        const tools = JSON.parse(member(packed(), "package/node_modules/@ds-lang/ds/package.json").toString("utf8"));
+        assert.ok(!("optionalDependencies" in tools), "the tools package's @ds-lang/ds runs dsdb on wasm");
+    });
+
     test("deterministic, and refused as the tools package is", () => {
         assert.ok(readFileSync(bindingPacked()).equals(readFileSync(bindingPacked())));
         const other = tgz(join(DIR, "ds_dsc-9.9.9.tgz"), join(DIR, "dsc"), "ds_dsc");
@@ -272,6 +282,74 @@ describe("pack.mjs --binding: @ds-lang/ds alone", () => {
             "--bundle", INPUTS.bundles[0], "--bundle", INPUTS.bundles[1], "--stdlib", INPUTS.stdlib, "--out", out],
             { encoding: "utf8", env: { ...process.env, SOURCE_DATE_EPOCH: "1700000000" } });
         assert.ok(readFileSync(join(out, `ds-lang-ds-${VERSION}.tgz`)).equals(readFileSync(bindingPacked())));
+    });
+});
+
+/** The platform package's inputs: a glue and an executable compiler. */
+function platformInputs() {
+    const d = mkdtempSync(join(DIR, "native-"));
+    tree(d, { "ds.node": "\x7fELF glue", "dsc": "#!/bin/false\n" });
+    chmodSync(join(d, "dsc"), 0o755);
+    return { node: join(d, "ds.node"), dsc: join(d, "dsc") };
+}
+
+/** Pack the linux-x64 platform package from the fixtures, with `more` over them. */
+function platformPacked(more = {}) {
+    return packPlatform({ version: VERSION, platform: "linux-x64", ...platformInputs(), stdlib: INPUTS.stdlib,
+                          out: mkdtempSync(join(DIR, "out-")), epoch: 1_700_000_000, ...more });
+}
+
+describe("pack.mjs --platform: a native build of @ds-lang/ds", () => {
+    test("every platform is linux on glibc, named as npm names a scoped package", () => {
+        assert.deepEqual(PLATFORMS.map(platformName), ["@ds-lang/ds-linux-x64", "@ds-lang/ds-linux-arm64"]);
+        assert.equal(platformPacked().split("/").pop(), `ds-lang-ds-linux-x64-${VERSION}.tgz`);
+    });
+
+    test("it holds ds.node, an executable bin/dsc with the library beside it, and its page and notices", () => {
+        const file = platformPacked();
+        assert.deepEqual(listing(file), [
+            "package/LICENSE", "package/README.md", "package/THIRD_PARTY_NOTICES.md", "package/bin/dsc",
+            "package/ds.node", "package/package.json",
+            "package/share/ds/stdlib/math.ds", "package/share/ds/stdlib/units/si.ds",
+        ]);
+        assert.equal(member(file, "package/ds.node").toString(), "\x7fELF glue");
+        const modes = execFileSync("tar", ["-tvzf", file], { encoding: "utf8" });
+        assert.match(modes, /^-rwxr-xr-x .* package\/bin\/dsc$/m, "the compiler runs where npm puts it");
+        assert.ok(member(file, "package/README.md").equals(readFileSync(join(ROOT, "bindings", "js", "npm", "README.md"))));
+    });
+
+    test("its manifest names the machine it is for, and is publishable", () => {
+        const pkg = JSON.parse(member(platformPacked(), "package/package.json").toString("utf8"));
+        assert.equal(pkg.name, "@ds-lang/ds-linux-x64");
+        assert.equal(pkg.version, VERSION);
+        assert.deepEqual([pkg.os, pkg.cpu, pkg.libc], [["linux"], ["x64"], ["glibc"]]);
+        assert.equal(pkg.main, "ds.node");
+        assert.ok(!("private" in pkg));
+        assert.deepEqual(pkg.publishConfig, { access: "public" });
+        for (const k of ["license", "homepage", "repository", "bugs", "description"]) assert.ok(pkg[k], k);
+    });
+
+    test("deterministic, and refused for an unknown platform, a compiler that cannot run, or another glue", () => {
+        assert.ok(readFileSync(platformPacked()).equals(readFileSync(platformPacked())));
+        assert.throws(() => platformPacked({ platform: "darwin-arm64" }),
+                      (e) => e instanceof PackError && /darwin-arm64 is none of linux-x64, linux-arm64/.test(e.message));
+        const { node, dsc } = platformInputs();
+        chmodSync(dsc, 0o644);
+        assert.throws(() => platformPacked({ node, dsc }), (e) => e instanceof PackError && /not executable/.test(e.message));
+        const other = join(dirname(node), "ds_wasm.mjs");
+        writeFileSync(other, "");
+        assert.throws(() => platformPacked({ node: other }), (e) => e instanceof PackError && /the glue is ds\.node/.test(e.message));
+    });
+
+    test("the command line's --platform packs as packPlatform() does", () => {
+        const out = mkdtempSync(join(DIR, "cli-"));
+        const { node, dsc } = platformInputs();
+        execFileSync(process.execPath, [fileURLToPath(new URL("../../../scripts/dsdb/pack.mjs", import.meta.url)),
+            "--platform", "linux-x64", "--version", VERSION, "--node", node, "--dsc", dsc,
+            "--stdlib", INPUTS.stdlib, "--out", out],
+            { encoding: "utf8", env: { ...process.env, SOURCE_DATE_EPOCH: "1700000000" } });
+        assert.ok(readFileSync(join(out, `ds-lang-ds-linux-x64-${VERSION}.tgz`))
+            .equals(readFileSync(platformPacked({ node, dsc }))));
     });
 });
 

@@ -73,10 +73,8 @@
 :- type tally
     --->    tally(
                 tl_passed  :: int,
-                tl_failed  :: int,
-                tl_skipped :: int
-                            % How many checks passed, failed and were
-                            % skipped.
+                tl_failed  :: int
+                            % How many checks passed and failed.
             ).
 
 main(!IO) :-
@@ -139,7 +137,7 @@ named_fixture(Name, Name - _).
 
 run_all(F, !IO) :-
     some [!T] (
-        !:T = tally(0, 0, 0),
+        !:T = tally(0, 0),
         test_loading(fixture(F, "verbs"), !T, !IO),
         test_load_reports(fixture(F, "verbs"), !T, !IO),
         test_run_and_tier(fixture(F, "verbs"), !T, !IO),
@@ -172,11 +170,10 @@ run_all(F, !IO) :-
             !T, !IO),
         test_local_tz(fixture(F, "local_tz"), !T, !IO),
         test_fault_payload(fixture(F, "div_zero"), !T, !IO),
-        test_deferred(!T, !IO),
         T = !.T
     ),
-    io.format("%d passed, %d failed, %d skipped\n",
-        [i(T ^ tl_passed), i(T ^ tl_failed), i(T ^ tl_skipped)], !IO),
+    io.format("%d passed, %d failed\n",
+        [i(T ^ tl_passed), i(T ^ tl_failed)], !IO),
     ( if T ^ tl_failed > 0 then
         io.set_exit_status(1, !IO)
     else
@@ -2477,17 +2474,6 @@ divide_by_zero_fault(Ev, Info) :-
     Ev ^ integrator_event_kind = computation_error(divide_by_zero, Info).
 
 %---------------------------------------------------------------------------%
-% What 1.0.0 defers
-%---------------------------------------------------------------------------%
-
-:- pred test_deferred(tally::in, tally::out, io::di, io::uo) is det.
-
-test_deferred(!T, !IO) :-
-    skip("a realtime artefact binds its contract",
-        "realtime is not in 1.0.0: no v1 source compiles to a contract",
-        !T, !IO).
-
-%---------------------------------------------------------------------------%
 % Pieces
 %---------------------------------------------------------------------------%
 
@@ -2676,14 +2662,5 @@ session_text(Outcome, S, Served) =
     string.format("%s; facts %s; served %s",
         [s(string.string(Outcome)), s(facts_text(S)),
         s(string.join_list(" | ", Served))]).
-
-    % A check that cannot run in this release, and why.
-    %
-:- pred skip(string::in, string::in, tally::in, tally::out, io::di, io::uo)
-    is det.
-
-skip(Name, Why, !T, !IO) :-
-    io.format("SKIP %s (%s)\n", [s(Name), s(Why)], !IO),
-    !T ^ tl_skipped := !.T ^ tl_skipped + 1.
 
 %---------------------------------------------------------------------------%

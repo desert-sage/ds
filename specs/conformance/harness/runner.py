@@ -6,12 +6,13 @@ Walks `specs/conformance/<category>/*.json`, loads each
 test, and dispatches to a category-specific driver. Every executing
 driver compiles its fixture with the Mercury `dsc`, through
 `pyds.compile`, and runs the artefact on libds. The compiler
-category has no driver here: the compiler's own suite judges it
-(the `compiler` lane).
+category has no driver here and is not read: the compiler's own suite
+judges it (the `compiler` lane).
 
 Public entry points:
 
-- `discover_tests()` — yields every test file as a `ConformanceTest` record.
+- `discover_tests()` — yields every test file of the categories this harness
+  drives as a `ConformanceTest` record.
 - `run_test(t)` — runs one test, returns a `Result`.
 
 The pytest integration at `test_conformance.py` parameterises
@@ -21,12 +22,72 @@ id in the test report.
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import re
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
+
+
+# libds's step check (rete/lawful.h), opted into by naming a directory in this
+# variable. Every engine a fixture's run makes then runs the check, through
+# `_pyds.lawful_default`, which only a pyds built with DS_DEBUG has; without
+# it the run refuses. Each record the check hands over is appended to
+# `<directory>/<the fixture's path under specs/conformance>.lawful`, under a
+# line naming its kind, and one handed over outside a fixture's run to
+# `<directory>/(no fixture).lawful`.
+LAWFUL_ENV = "DS_CONFORMANCE_LAWFUL"
+
+_CONFORMANCE_ROOT = Path(__file__).resolve().parents[1]
+
+
+class LawfulRecords:
+    """The sink `_pyds.lawful_default` hands each record to, writing it beside
+    the fixture whose run is in progress."""
+
+    def __init__(self, out: Path) -> None:
+        self.out = out
+        self.fixture: Path | None = None
+
+    def path_for(self, fixture: Path | None) -> Path:
+        if fixture is None:
+            return self.out / "(no fixture).lawful"
+        try:
+            rel = fixture.resolve().relative_to(_CONFORMANCE_ROOT)
+        except ValueError:
+            rel = Path(fixture.name)
+        return self.out / rel.parent / (rel.name + ".lawful")
+
+    def __call__(self, kind: str, text: str) -> None:
+        path = self.path_for(self.fixture)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(f"=== {kind}\n{text}")
+
+
+_lawful: LawfulRecords | None = None
+
+
+def _lawful_records() -> LawfulRecords | None:
+    """The opt-in's sink, set as libds's default on the first call when
+    `LAWFUL_ENV` names a directory; None when it names none."""
+    global _lawful
+    out = os.environ.get(LAWFUL_ENV)
+    if not out:
+        return None
+    if _lawful is None:
+        from pyds import _pyds
+        door = getattr(_pyds, "lawful_default", None)
+        if door is None:
+            raise RuntimeError(
+                f"{LAWFUL_ENV} is set, and this pyds has no lawful_default: "
+                "build it with meson.options' debug_checks, against a libds.a "
+                "built with DS_DEBUG")
+        _lawful = LawfulRecords(Path(out))
+        door(_lawful)
+    return _lawful
 
 
 # A `use` line, at column 0 as [LGRA.3.1] places it.
@@ -214,7 +275,8 @@ _ACTIVE_CATEGORIES: frozenset[str] = frozenset(
 )
 
 # The one category [RCTS.1.1.4] names that this harness does not drive, and
-# who does. Its fixtures are reported as skipped here, with this reason.
+# who does. `discover_tests` does not read it; a fixture of it handed to
+# `run_test` is skipped, with this reason.
 _CATEGORY_BLOCK_REASONS: dict[str, str] = {
     "compiler": "judged by the compiler's own suite (the `compiler` lane, "
                 "compiler/mercury/test/test_conformance.m)",
@@ -237,14 +299,19 @@ class ConformanceTest:
     path: Path
     # RCTS.1.2.9: reported in the test record; changes no verdict.
     platform_dependent: bool = False
-    # [RCTS.1.2.12]: a deprecated test is not run; it skips with the
-    # recorded reason.
-    deprecated: str | None = None
+    # [RCTS.1.2.12] — whether the fixture carries `deprecated`, whatever its
+    # value: one that does is malformed, since a fixture that does not apply
+    # is deleted, and every fixture is run.
+    has_deprecated_key: bool = False
     # [RCTS.1.2.13] — optional library map, a dotted name to its DS source.
     # Each entry is the module [LIMP.3.1.4] resolves its name to, and the
     # program's imports resolve against these, then against the standard
     # library ([RCTS.1.2.14]), and against nothing else.
     libraries: dict[str, str] | None = None
+    # [RCTS.1.2.13] — why `libraries` is in no form the clause admits, or
+    # None; `libraries` is then None. `_format_refusal` refuses the fixture
+    # on it.
+    libraries_malformed: str | None = None
     # [RCTS.1.2.14] — whether the fixture carries the retired `stdlib` key,
     # whatever its value: one that does is malformed (`_rcts_1_2_14_malformed`).
     has_stdlib_key: bool = False
@@ -301,15 +368,19 @@ def _expand_repeats(value):
     A `Bytes` slot value is written `{"$bytes": "<hex>"}`: an even number of
     hex digits, two per octet, and the value is those octets, which pyds hands
     the engine as a `Bytes` value. JSON has no binary type, and a bare string
-    would be a `String`. An object with exactly that one key is the form, and
-    `test_behave.m`'s `slot_value` reads the same form for the Mercury runtime
-    (LEXP.7.19)."""
+    would be a `String`. An object with exactly that one key, its digits as
+    `_is_bytes_form` admits them, is the form, and `test_behave.m`'s
+    `slot_value` reads the same form for the Mercury runtime (LEXP.7.19). An
+    object off the form stays as written, so [RCTS.1.2.28]'s step check
+    (`_steps_refusal`) sees it and refuses the fixture: `bytes.fromhex` alone
+    would take digits spaced apart, which `test_behave.m` refuses, and would
+    raise on an odd count, which `load_fixture` never does."""
     if isinstance(value, dict):
         if (set(value) == {"$repeat", "count"}
                 and isinstance(value["$repeat"], str)
                 and isinstance(value["count"], int) and value["count"] >= 0):
             return value["$repeat"] * value["count"]
-        if set(value) == {"$bytes"} and isinstance(value["$bytes"], str):
+        if _is_bytes_form(value):
             return bytes.fromhex(value["$bytes"])
         return {k: _expand_repeats(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -338,14 +409,22 @@ def load_fixture_json(text: str) -> tuple[dict, tuple[str, ...]]:
 
 
 def discover_tests() -> Iterator[ConformanceTest]:
-    """Yield every JSON test file under the conformance tree.
+    """Yield every JSON test file in the categories this harness drives.
+
+    It opens no fixture it does not run. The `compiler` category is
+    `_CATEGORY_BLOCK_REASONS`'s: the compiler's own suite reads and judges it
+    whole, its file rules and its `malformed_fixture` vectors included
+    (`test_conformance.m`), so this gate's verdict does not depend on it, and
+    `conformance.stamp` does not read it. Any other directory is read, so a
+    fixture filed outside [RCTS.1.1.4]'s categories still fails here
+    ([RCTS.1.2.3]).
 
     Sorted by (category, id) so test order is deterministic across
-    machines / filesystems."""
-    if not CONFORMANCE_ROOT.is_dir():
-        return
+    machines / filesystems. With no corpus at `CONFORMANCE_ROOT` it raises,
+    rather than yield no fixture and leave a run with nothing in it green."""
     for category_dir in sorted(CONFORMANCE_ROOT.iterdir()):
-        if not category_dir.is_dir() or category_dir.resolve() == HARNESS_DIR:
+        if (not category_dir.is_dir() or category_dir.resolve() == HARNESS_DIR
+                or category_dir.name in _CATEGORY_BLOCK_REASONS):
             continue
         for json_path in sorted(category_dir.glob("*.json")):
             yield load_fixture(json_path, json_path.read_text(encoding="utf-8"))
@@ -369,6 +448,40 @@ def _rcts_1_2_1_shape(data: object) -> str | None:
         return "`rules_ds` is not a string"
     if not isinstance(data["expect"], dict):
         return "`expect` is not an object"
+    return None
+
+
+def _rcts_1_2_13_malformed(data: dict[str, object], category: str) -> str | None:
+    """Why [RCTS.1.2.13]'s `libraries` makes the fixture `data` malformed, or
+    None: it is not an object, or maps a name to neither a source nor an array
+    of two or more sources, or to an array outside a `compiler` fixture's
+    `compile_ok` or `compile_error`. No fixture this harness judges is a
+    `compiler` one, so here every array is refused. The texts are
+    `test_conformance.m`'s `rcts_1_2_13_why`'s, so a refusal reads alike in
+    the two harnesses."""
+    if "libraries" not in data:
+        return None
+    libraries = data["libraries"]
+    if not isinstance(libraries, dict):
+        return "`libraries` is not an object"
+    expect = data.get("expect")
+    kind = expect.get("kind") if isinstance(expect, dict) else None
+    for name, value in libraries.items():
+        if isinstance(value, str):
+            continue
+        if not (isinstance(value, list) and len(value) >= 2
+                and all(isinstance(v, str) for v in value)):
+            return (f"`libraries` maps `{name}` to neither a source nor an "
+                    f"array of two or more sources")
+        if category != "compiler":
+            return (f"`libraries` maps `{name}` to an array, which is the "
+                    f"`compiler` category's alone; this fixture's category "
+                    f"is `{category}`")
+        if kind not in ("compile_ok", "compile_error"):
+            shown = kind if isinstance(kind, str) else ""
+            return (f"`libraries` maps `{name}` to an array, which "
+                    f"`compile_ok` and `compile_error` alone read; this "
+                    f"fixture's kind is `{shown}`")
     return None
 
 
@@ -399,16 +512,21 @@ def load_fixture(path: Path, text: str) -> ConformanceTest:
         return value if isinstance(value, str) else stand_in
 
     expect = data.get("expect")
+    category = _str("category", path.parent.name)
+    libraries_malformed = (None if malformed is not None
+                           else _rcts_1_2_13_malformed(data, category))
     return ConformanceTest(
         id=_str("id", path.stem),
-        category=_str("category", path.parent.name),
+        category=category,
         scenario=_str("scenario", ""),
         rules_ds=_str("rules_ds", ""),
         expect=_expand_repeats(expect) if isinstance(expect, dict) else {},
         path=path,
         platform_dependent=bool(data.get("platform_dependent", False)),
-        deprecated=data.get("deprecated"),
-        libraries=data.get("libraries"),
+        has_deprecated_key="deprecated" in data,
+        libraries=(data.get("libraries") if libraries_malformed is None
+                   else None),
+        libraries_malformed=libraries_malformed,
         has_stdlib_key="stdlib" in data,
         has_files_key="files" in data,
         dead_rules_expected=tuple(
@@ -420,6 +538,21 @@ def load_fixture(path: Path, text: str) -> ConformanceTest:
 
 
 def run_test(t: ConformanceTest) -> Result:
+    """Dispatch to the per-category driver, under the step check when
+    `LAWFUL_ENV` opts in. The engines the run made are collected before it
+    ends, so each hands its census over while the run is the fixture's."""
+    lawful = _lawful_records()
+    if lawful is None:
+        return _run_checked(t)
+    lawful.fixture = t.path
+    try:
+        return _run_checked(t)
+    finally:
+        gc.collect()
+        lawful.fixture = None
+
+
+def _run_checked(t: ConformanceTest) -> Result:
     """Dispatch to the per-category driver.
 
     A compiler refusal becomes a recorded failure rather than an exception,
@@ -443,6 +576,7 @@ def run_test(t: ConformanceTest) -> Result:
         or _refused_step_refusal(t)
         or _pump_statuses_refusal(t)
         or _published_asserted_at_refusal(t)
+        or _external_statuses_refusal(t)
         or _wall_clock_refusal(t))
     if misplaced is not None:
         return Result(t.id, "failed", misplaced)
@@ -763,6 +897,56 @@ def _published_asserted_at_refusal(t: ConformanceTest) -> str | None:
     return None
 
 
+def _external_statuses_refusal(t: ConformanceTest) -> str | None:
+    """Why a fixture's `expect.expected_external_statuses` fails it before it
+    runs, or None ([RCTS.1.2.29]): it is a cross-tier fixture's alone, and an
+    array of integers each 0 or less. Its length is judged after the steps,
+    against the records the `forward_external` steps handed over.
+    `test_behave.m`'s `rcts_1_2_29_external_statuses_refusal` refuses the same
+    fixtures."""
+    if "expected_external_statuses" not in t.expect:
+        return None
+    if t.category != "cross-tier":
+        return (f"expect.expected_external_statuses is a cross-tier "
+                f"fixture's alone ([RCTS.1.2.29]); this fixture is "
+                f"`{t.category}`")
+    want = t.expect["expected_external_statuses"]
+    if not (isinstance(want, list)
+            and all(_is_int(s) and s <= 0 for s in want)):
+        return (f"expect.expected_external_statuses is not an array of "
+                f"integers each 0 or less: {want!r} ([RCTS.1.2.29])")
+    return None
+
+
+def _external_statuses_mismatch(want: "list[int] | None",
+                                got: "list[int]") -> str | None:
+    """[RCTS.1.2.29]'s `expected_external_statuses`: the status of each record
+    the `forward_external` steps handed over, in step order and each step's in
+    publication order, 0 for one the engine asserted. Why they differ, or
+    None. Without the field, a refused record fails the fixture.
+    `test_behave.m`'s `external_statuses_result` judges the Mercury runtime's
+    the same way."""
+    if want is None:
+        refused = next((s for s in got if s != 0), None)
+        if refused is None:
+            return None
+        return (f"forward_external: a record was refused with {refused}, and "
+                f"the fixture carries no expected_external_statuses to state "
+                f"it ([RCTS.1.2.29])")
+    if got != want:
+        return f"forward_external statuses: want {want}, got {got}"
+    return None
+
+
+def _external_delivery_stopped(events: list) -> bool:
+    """Whether a `forward_external` record that came back with a status had
+    asserted a fact first: its delivery stopped part way ([NCBK.10.4]) and was
+    not refused whole, so it fails the fixture whatever its entry
+    ([RCTS.1.2.29]). `events` are the stream events its call delivered.
+    `test_behave.m`'s `receive_on_tier` fails `ext_stopped` the same way."""
+    return any(ev.kind == "fact_assert" for ev in events)
+
+
 def _published_asserted_at_mismatch(
         want: dict, external: "dict[str, list[bytes]]") -> str | None:
     """[RCTS.1.2.29]'s `expected_published_asserted_at`: for each engine it
@@ -894,10 +1078,7 @@ def _steps_refusal(t: ConformanceTest) -> str | None:
     exactly the members it takes, each of its type; a cross-tier fixture's
     `engines` is an object of programs, and each of its steps names one of
     them. `test_behave.m`'s `rcts_1_2_28_refusal` refuses the same
-    fixtures. A deprecated fixture is not run, so its steps are not judged:
-    the hydration vectors keep `deliver`, which is no member."""
-    if t.deprecated is not None:
-        return None
+    fixtures."""
     cross = t.category == "cross-tier"
     engines = t.expect.get("engines")
     if cross:
@@ -1034,14 +1215,15 @@ class _Session:
             eng.clock.set(int(step["now_ns"]))
         elif op == "wall_set":
             _wall_set(eng, step)
-        elif op == "cache_seed":
+        else:
+            # `cache_seed`, the set's last op: `_steps_refusal` holds every
+            # fixture's ops to `_STEP_OPS` before any step runs, and the
+            # cross-tier driver keeps `_CROSS_TIER_OPS` to itself.
             # [NLFC.9.1]: a host seed, its value as `_cache_seeds` gives one,
             # and its TTL, 0 for none, counted from the engine's first sample
             # ([NLFC.9.4]).
             eng.cache.seed(step["key"], json.dumps(step["value"]),
                            ttl_ns=step.get("ttl_ns", 0))
-        else:
-            return f"unknown step op `{op}` ([RCTS.1.2.28])"
         return None
 
 
@@ -1456,9 +1638,6 @@ def _dead_rules_refusal(t: ConformanceTest, result: Result) -> str | None:
 
 
 def _run_test(t: ConformanceTest) -> Result:
-    # [RCTS.1.2.12]: a deprecated test skips with the recorded reason.
-    if t.deprecated is not None:
-        return Result(t.id, "skipped", f"deprecated: {t.deprecated}")
     # [RCTS.1.2.15]: the format is checked before anything is compiled or
     # driven, in every category, and a `malformed_fixture` is judged on that
     # check alone -- its subject is this harness, not a runtime.
@@ -1468,29 +1647,12 @@ def _run_test(t: ConformanceTest) -> Result:
     if refusal is not None:
         clause, why = refusal
         return Result(t.id, "failed", f"malformed fixture: [{clause}] {why}")
-    if t.category not in _ACTIVE_CATEGORIES:
-        reason = _CATEGORY_BLOCK_REASONS.get(t.category)
-        if reason is None:
-            # `_format_refusal` fails a fixture of any other category
-            # ([RCTS.1.2.3]), so none reaches here; one that did would fail,
-            # never skip.
-            return Result(t.id, "failed",
-                          f"no driver for category `{t.category}` ([RCTS.1.2.3])")
-        return Result(t.id, "skipped", reason)
-    if t.category == "runtime":
-        return _run_runtime_test(t)
-    if t.category == "temporal":
-        return _run_temporal_test(t)
-    if t.category == "logical":
-        return _run_logical_test(t)
-    if t.category == "adapter":
-        return _run_adapter_test(t)
-    if t.category == "cross-tier":
-        return _run_cross_tier_test(t)
-    return Result(
-        t.id, "failed",
-        f"category `{t.category}` is in the active set but has no driver",
-    )
+    if t.category in _CATEGORY_BLOCK_REASONS:
+        return Result(t.id, "skipped", _CATEGORY_BLOCK_REASONS[t.category])
+    # `_format_refusal` has failed a fixture of any category outside
+    # [RCTS.1.1.4] ([RCTS.1.2.3]), so this one's is active, and `_DRIVERS`
+    # holds a driver for each.
+    return _DRIVERS[t.category](t)
 
 
 def _format_refusal(t: ConformanceTest) -> tuple[str, str] | None:
@@ -1518,11 +1680,21 @@ def _format_refusal(t: ConformanceTest) -> tuple[str, str] | None:
             and not isinstance(t.expect.get("reason"), str)):
         return ("RCTS.1.2.15",
                 "a `malformed_fixture` with no `expect.reason` string")
+    if t.has_deprecated_key:
+        return ("RCTS.1.2.12", _RCTS_1_2_12_WHY)
+    if t.libraries_malformed is not None:
+        return ("RCTS.1.2.13", t.libraries_malformed)
     why = _rcts_1_2_35_malformed(t)
     if why is not None:
         return ("RCTS.1.2.35", why)
     why = _rcts_1_2_14_malformed(t)
     return None if why is None else ("RCTS.1.2.14", why)
+
+
+# [RCTS.1.2.12]'s refusal, as `test_conformance.m`'s `rcts_1_2_12_why` words
+# it, so a refusal reads alike in the harnesses.
+_RCTS_1_2_12_WHY = ("the fixture carries `deprecated`: a fixture that does "
+                    "not apply is deleted, and every fixture is run")
 
 
 def _rcts_1_2_3_malformed(t: ConformanceTest) -> str | None:
@@ -1579,8 +1751,8 @@ def _rcts_1_2_14_malformed(t: ConformanceTest) -> str | None:
     search path, so a fixture that carries the key, whatever
     its value, is malformed. A library name that both `libraries` and the
     standard library supply makes the fixture malformed, and the harness fails
-    it rather than choose between them -- [LIMP.3.1.4]'s first-match order
-    would otherwise pick one silently.
+    it rather than choose between them: a fixture that meant two files for one
+    name says so with an array ([RCTS.1.2.13]).
 
     No `stdlib/` to read is the RUN's failure, not the fixture's
     ([RCTS.1.2.14]): it raises, so no fixture is judged against a library
@@ -1829,17 +2001,18 @@ def _is_field_path(path) -> bool:
 _NO_VALUE = object()
 
 
-def _set_field_site(arg: dict):
-    """[RCTS.1.2.21]'s `set_field` selector and path: (`node`, None) for a
-    network node by its `node_id`, (None, (F, I)) for occurrence I of the
-    atoms numbered F, or None when the object is not exactly one selector,
-    `path` and `value`, or a member is of another type."""
+def _set_field_site(arg: dict, rest: tuple[str, ...] = ("value",)):
+    """[RCTS.1.2.21]'s `set_field` and `repeat_field` selector and path:
+    (`node`, None) for a network node by its `node_id`, (None, (F, I)) for
+    occurrence I of the atoms numbered F, or None when the object is not
+    exactly one selector, `path` and the members `rest` names (`value` for
+    `set_field`, none for `repeat_field`), or a member is of another type."""
     if not _is_field_path(arg.get("path")):
         return None
-    if set(arg) == {"node", "path", "value"}:
+    if set(arg) == {"node", "path", *rest}:
         node = arg["node"]
         return (node, None) if type(node) is int and node >= 1 else None
-    if set(arg) == {"atom", "path", "value"}:
+    if set(arg) == {"atom", "path", *rest}:
         atom = arg["atom"]
         if (isinstance(atom, list) and len(atom) == 2
                 and all(type(x) is int for x in atom)
@@ -1848,11 +2021,22 @@ def _set_field_site(arg: dict):
     return None
 
 
+def _lower_hex(value) -> bytes | None:
+    """The octets a string of an even number, at least two, of lowercase
+    hexadecimal digits spells, two digits to an octet; None for anything
+    else ([RCTS.1.2.21]'s `hex`, `raw` and `inner`)."""
+    if isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{2})+", value):
+        return bytes.fromhex(value)
+    return None
+
+
 def _set_field_value(value):
     """A `set_field` value as `dsc_seal.set_field` writes it: None (remove),
-    a str, an int of at least 0, or `{"f64": H}`, H 16 lowercase hexadecimal
-    digits, as `dsc_seal.F64`. `_NO_VALUE` for anything else."""
-    from dsc_seal import F64
+    a str, an int of at least 0, `{"f64": H}`, H 16 lowercase hexadecimal
+    digits, as `dsc_seal.F64`, or `{"raw": H}`, H the field's octets in
+    lowercase hexadecimal, as `dsc_seal.Raw`. `_NO_VALUE` for anything
+    else."""
+    from dsc_seal import F64, Raw
     if value is None or isinstance(value, str):
         return value
     if type(value) is int:
@@ -1861,6 +2045,9 @@ def _set_field_value(value):
             and isinstance(value["f64"], str)
             and re.fullmatch(r"[0-9a-f]{16}", value["f64"])):
         return F64(int(value["f64"], 16))
+    if isinstance(value, dict) and list(value) == ["raw"]:
+        octets = _lower_hex(value["raw"])
+        return _NO_VALUE if octets is None else Raw(octets)
     return _NO_VALUE
 
 
@@ -1908,17 +2095,29 @@ def _tampered(dsc: bytes, tamper) -> bytes | None:
         one RETE node atom whose `node_id` is N, the field P names is set to
         V, an integer (a varint), a string (length-delimited, so `""` is
         also an empty message), `{"f64": H}` (a `double`'s 64 bits, 16
-        lowercase hex digits) or null (removed). P is field numbers and
+        lowercase hex digits), `{"raw": H}` (H's octets, the whole field,
+        key included) or null (removed). P is field numbers and
         occurrence indices in turn, ending on a field number
         (`dsc_seal.set_field`). `"atom": [F, I]` in place of `node` selects
         occurrence I of the atoms numbered F. It reaches the body
         refusals no compiler writes: [RDSC.4a.3], [RDSC.4a.6], [RDSC.4a.6.1],
         [RDSC.4a.9.1], [RDSC.9.10].
+      - `{"repeat_field": {"node": N, "path": P}}` (or `"atom": [F, I]`):
+        the first occurrence of the field P names, in the atom `set_field`
+        would select, written a second time right after it
+        (`dsc_seal.repeat_field`), so [RDSC.9.5]'s field written more than
+        once can be a fixture.
+      - `{"nest_expr": {"node": N, "path": P, "levels": L}}` (or
+        `"atom": [F, I]`, and an optional `"inner": H`): the first
+        occurrence of the field P names, an `Expr`, wrapped L times in
+        `not` in its place, with H's octets as the innermost `Expr`'s body
+        when given (`dsc_seal.nest_expr`), so [RDSC.11.4]'s deep shapes can
+        be fixtures in any `Expr`.
       - [RDSC.11.1]'s whole-frame rows: `{"truncate_to": N}` (the
         first N bytes kept, 0 for an empty artefact), `{"drop_atom": K}`
         (atom K's frame removed, 0 for the header) and
         `{"insert_bytes": {"at": K, "hex": H}}` (H's octets before atom K,
-        or after the last).
+        or after the last atom when K is `"end"`).
 
     Every object re-seals the first DscHeader the frames reach; with none,
     there is no hash to seal (`dsc_seal.seal`). A list of two or more of
@@ -1941,7 +2140,7 @@ def _tampered(dsc: bytes, tamper) -> bytes | None:
                           drop_assign_expr, drop_atom,
                           drop_call_operand, drop_schema_group,
                           drop_terminal_parent, insert_bytes,
-                          nest_action_expr, seal,
+                          nest_action_expr, nest_expr, repeat_field, seal,
                           set_action_op, set_assign_op, set_field)
     if isinstance(tamper, str):
         at = _tamper_offset(dsc, tamper)
@@ -1962,11 +2161,31 @@ def _tampered(dsc: bytes, tamper) -> bytes | None:
             node, atom = where
             edited = set_field(dsc, node, arg["path"], value, atom=atom)
             return None if edited is None else seal(edited)
+        if op == "repeat_field":
+            where = _set_field_site(arg, rest=())
+            if where is None:
+                return None
+            node, atom = where
+            edited = repeat_field(dsc, node, arg["path"], atom=atom)
+            return None if edited is None else seal(edited)
+        if op == "nest_expr":
+            rest = ("levels", "inner") if "inner" in arg else ("levels",)
+            where = _set_field_site(arg, rest=rest)
+            levels = arg.get("levels")
+            inner = _lower_hex(arg["inner"]) if "inner" in arg else None
+            if (where is None or type(levels) is not int or levels < 1
+                    or ("inner" in arg and inner is None)):
+                return None
+            node, atom = where
+            edited = nest_expr(dsc, node, arg["path"], levels, inner,
+                               atom=atom)
+            return None if edited is None else seal(edited)
         if (op == "insert_bytes" and set(arg) == {"at", "hex"}
-                and type(arg["at"]) is int and arg["at"] >= 0
-                and isinstance(arg["hex"], str)
-                and re.fullmatch(r"(?:[0-9a-f]{2})+", arg["hex"])):
-            edited = insert_bytes(dsc, arg["at"], bytes.fromhex(arg["hex"]))
+                and (arg["at"] == "end"
+                     or (type(arg["at"]) is int and arg["at"] >= 0))
+                and _lower_hex(arg["hex"]) is not None):
+            index = None if arg["at"] == "end" else arg["at"]
+            edited = insert_bytes(dsc, index, bytes.fromhex(arg["hex"]))
             return None if edited is None else seal(edited)
         if (op == "nest_action_expr" and set(arg) == {"rule", "levels"}
                 and isinstance(arg["rule"], str)
@@ -2082,7 +2301,8 @@ def _run_runtime_error(t: ConformanceTest) -> Result:
     `{"drop_assign_expr": R}` and
     `{"nest_action_expr": {"rule": R, "levels": N}}`, or one of
     [RBND.1.3]'s two, `{"duplicate_capability": I}` and
-    `{"swap_capabilities": I}`, or `{"set_field": ...}`, or one of the
+    `{"swap_capabilities": I}`, or `{"set_field": ...}`,
+    `{"repeat_field": ...}` or `{"nest_expr": ...}`, or one of the
     three whole-frame edits, `{"truncate_to": N}`, `{"drop_atom": K}` and
     `{"insert_bytes": {"at": K, "hex": H}}`. A list of two or more of those objects makes
     each in order and seals once, so a vector can pin which of two defects
@@ -2241,7 +2461,7 @@ def _run_runtime_error(t: ConformanceTest) -> Result:
 
 def _run_replay_determinism(t: ConformanceTest) -> Result:
     """Record a session with libds's own recorder, replay it into a
-    fresh engine with libds's own replayer, and require the replay to
+    fresh engine with libds's own replay, and require the replay to
     reproduce the run (LFST.9 strict replay / LCON.2.2.1 byte-for-byte
     replay). `_replay_through_libds_rfcs` does the work; the Mercury
     runtime's `test_behave.m` takes the same path through `ds.rfcs` and
@@ -2402,10 +2622,10 @@ def _run_clone_determinism(t: ConformanceTest) -> Result:
 def _replay_through_libds_rfcs(t: ConformanceTest) -> Result:
     """`replay_determinism`'s check: the run is recorded by libds's own
     recorder (`Engine.record`, `ds_rfcs_record_to`) and replayed by libds's own
-    replayer (`Engine.replay`, `ds_rfcs_replay_*`) into a fresh engine that is
+    replay (`Engine.replay`, `ds_rfcs_replay_*`) into a fresh engine that is
     given nothing but the stream ([LFST.9.1], [LFST.9.6]).
 
-    The replayer delivers each recorded input, sets both clocks from each
+    Replay ([LFST.9.2]) delivers each recorded input, sets both clocks from each
     `ClockAdvance` ([RFCS.10.5]), pumps at each `PumpBoundary` ([RFCS.22]), and
     byte-compares every rule fire, call and emitted fact it re-derives against
     the recorded one, raising `DS_ERR_FS_DIVERGENCE` at the first that differs
@@ -2579,12 +2799,12 @@ def _replay_through_libds_rfcs(t: ConformanceTest) -> Result:
 
 
 def _run_replay_refused(t: ConformanceTest) -> Result:
-    """[RCTS.1.2.18]: a recording the replayer must refuse.
+    """[RCTS.1.2.18]: a recording the runtime must refuse to replay.
 
     The session `steps` make is recorded by libds's own recorder
     (`Engine.record`), altered by `mutation` (`stream_edit.mutate`, the closed
     set the clause names) or by `late_start`, and replayed by libds's own
-    replayer (`Engine.replay`) into a fresh engine. It passes when the
+    replay (`Engine.replay`) into a fresh engine. It passes when the
     unaltered recording replays without refusal and the altered one is
     refused with `code`, the negative status as a string, read from the
     error's `status` (`_raised_status`). The first half is what makes the
@@ -3042,14 +3262,14 @@ def _pbf_field_name(atom_module, number: int) -> str | None:
 def _run_rfcs_roundtrip(t: ConformanceTest) -> Result:
     """Record a live session with libds's own recorder
     (`Engine.record`, `ds_rfcs_record_to`), read it back with libds's reader
-    and replay it with libds's replayer, and assert the stream-level
+    and replay it with libds's replay, and assert the stream-level
     invariants. This pins the fact-stream FILE format (LFST/RFCS) as libds
     writes it; `compiler/mercury/test/test_behave.m` checks the same vector
     against the Mercury runtime's writer.
 
     Invariants checked: StreamHeader is the first atom [RFCS.4.1]; framing
     is parseable end-to-end by libds's reader [RFCS.19.1]; every atom is one
-    the registry names [RFCS.16.1]; libds's replayer takes the recording and
+    the registry names [RFCS.16.1]; libds's replay takes the recording and
     verifies its header; the header's `session_id`
     and `ds_version` round-trip [LDET.1.10]; and the atoms the registry names,
     `Slot` included, in stream order, equal `expected_atoms`, each named by its
@@ -3203,7 +3423,7 @@ def _run_rfcs_roundtrip(t: ConformanceTest) -> Result:
                     return failed
         stream = path.read_bytes()
 
-    # libds's recording as written, which the replayer below is handed: a
+    # libds's recording as written, which the replay below is handed: a
     # rewritten cause is not what the program derives, so replaying it would
     # diverge by design ([LFST.9.3.1]). The rewrite is the readers' alone.
     as_recorded = stream
@@ -3250,10 +3470,10 @@ def _run_rfcs_roundtrip(t: ConformanceTest) -> Result:
             f"libds recorded atom(s) at field number(s) {unnamed}, which its "
             f"own registry does not name ([RFCS.16.1])")
 
-    # libds's replayer must reproduce the run from libds's own bytes. Not on
+    # libds's replay must reproduce the run from libds's own bytes. Not on
     # the mock clocks: the recording carries its first clock sample
     # ([LTIM.2.8.5]). No effect callback ([NDET.8.2]). Not after a `late_start`:
-    # that recording begins part-way through the run, which a replayer refuses
+    # that recording begins part-way through the run, which replay refuses
     # ([LTIM.2.8.5]).
     reader = pyds.Engine(run_id=run_id, tier_id=tier_id)
     reader.load_dsc(dsc)
@@ -3262,10 +3482,10 @@ def _run_rfcs_roundtrip(t: ConformanceTest) -> Result:
             res = reader.replay(as_recorded)
         except pyds.Error as e:
             return Result(t.id, "failed",
-                f"libds's replayer refused libds's own recording: {e}")
+                f"libds's replay refused libds's own recording: {e}")
         if not res.header_verified:
             return Result(t.id, "failed",
-                "libds's replayer did not verify the stream header against "
+                "libds's replay did not verify the stream header against "
                 "the loaded artefact")
 
     # Every atom, by its body message.
@@ -3504,15 +3724,12 @@ def _rewrite_withdraw_cause(stream: bytes,
     recording with its `index`-th `FactWithdraw` re-encoded with `cause`,
     keeping every other field. That one atom is re-framed by libds
     (`pyds.atoms.frame`); the bytes either side are libds's own, untouched.
-    Returns the stream and None, or the stream unchanged and why the rewrite
-    could not be made."""
+    `_recording_fields_refusal` has held `rewrite` to two non-negative
+    integers before the run. Returns the stream and None, or the stream
+    unchanged and why the rewrite could not be made."""
     from pyds import AtomKind, atoms
 
-    try:
-        index, cause = int(rewrite["index"]), int(rewrite["cause"])
-    except (KeyError, TypeError, ValueError):
-        return stream, ("rewrite_withdraw_cause: want "
-                        "{\"index\": <int>, \"cause\": <uint32>}")
+    index, cause = rewrite["index"], rewrite["cause"]
     withdrawals = [a for a in atoms.iter_atoms(stream)
                    if a.kind is AtomKind.FACT_WITHDRAW]
     if not 0 <= index < len(withdrawals):
@@ -3699,15 +3916,14 @@ def _run_hash_order_independence(t: ConformanceTest) -> Result:
 
 
 def _step_slot_value(value):
-    """A step's slot value as pyds takes it. JSON has no bytes, so a `Bytes`
-    slot is written `{"$bytes": "<hex>"}` and given to pyds as `bytes`; and a
-    `String` slot whose text is not well-formed UTF-8 ([LSTR.8.5]) is written
-    `{"$text_bytes": "<hex>"}` and given to pyds as `bytes`, which pyds hands
-    libds as the text unchanged (`_text_bytes_misplaced` holds the form to
-    `String` slots). `test_behave.m`'s `slot_value` reads both forms. Any
-    other value is passed as written."""
-    if isinstance(value, dict) and set(value) == {"$bytes"}:
-        return bytes.fromhex(value["$bytes"])
+    """A step's slot value as pyds takes it. A `String` slot whose text is not
+    well-formed UTF-8 ([LSTR.8.5]) is written `{"$text_bytes": "<hex>"}` and
+    given to pyds as `bytes`, which pyds hands libds as the text unchanged
+    (`_text_bytes_misplaced` holds the form to `String` slots).
+    `test_behave.m`'s `slot_value` reads the form. A `Bytes` slot's
+    `{"$bytes": "<hex>"}` is already `bytes` here: `load_fixture` decodes it
+    (`_expand_repeats`), and one off its form fails the fixture before any
+    step runs (`_steps_refusal`). Any other value is passed as written."""
     if isinstance(value, dict) and set(value) == {"$text_bytes"}:
         return bytes.fromhex(value["$text_bytes"])
     return value
@@ -3820,7 +4036,9 @@ def _run_logical_test(t: ConformanceTest) -> Result:
                         f"header `{field}` present={is_present}, "
                         f"want present={bool(chk['present'])} (value {got!r})",
                         artefacts=artefacts)
-            elif "byte_len" in chk:
+            else:
+                # `byte_len`: `_header_check_ok` admits exactly one of the
+                # three, and this one on `dsc_hash` alone.
                 if not isinstance(got, (bytes, bytearray)):
                     return Result(t.id, "failed",
                         f"header `{field}` byte_len check needs bytes, "
@@ -3830,11 +4048,6 @@ def _run_logical_test(t: ConformanceTest) -> Result:
                     return Result(t.id, "failed",
                         f"header `{field}` byte_len: want {chk['byte_len']}, "
                         f"got {len(got)}", artefacts=artefacts)
-            else:
-                return Result(t.id, "failed",
-                    f"header check for `{field}` has no assertion "
-                    f"(need equals / present / byte_len): {chk!r}",
-                    artefacts=artefacts)
         return Result(t.id, "passed", artefacts=artefacts)
 
     if kind == "introspection_assert":
@@ -3897,7 +4110,7 @@ def _run_logical_test(t: ConformanceTest) -> Result:
                     return Result(t.id, "failed",
                         f"rete_network edges: want >= {chk['min_edges']}, "
                         f"got {n_edges}", artefacts=artefacts)
-            elif surface == "slot_schema_ref" and "equals" in chk:
+            elif surface == "slot_schema_ref":
                 schema = eng.schemas.get(chk.get("schema"))
                 slot = None if schema is None else next(
                     (s for s in schema.slots if s.name == chk.get("slot")), None)
@@ -3910,14 +4123,12 @@ def _run_logical_test(t: ConformanceTest) -> Result:
                         f"slot_schema_ref {chk['schema']}.{chk['slot']}: want "
                         f"{chk['equals']!r}, got {slot.schema_ref!r}",
                         artefacts=artefacts)
-            elif surface == "slot_conversion":
+            else:
+                # `slot_conversion`, the set's last surface:
+                # `_introspection_refusal` admits no other.
                 why = _slot_conversion_failure(eng, chk)
                 if why is not None:
                     return Result(t.id, "failed", why, artefacts=artefacts)
-            else:
-                return Result(t.id, "failed",
-                    f"introspection check has unknown/missing surface: {chk!r}",
-                    artefacts=artefacts)
         return Result(t.id, "passed", artefacts=artefacts)
 
     if kind == "event_seq_monotonic":
@@ -4076,12 +4287,10 @@ def _run_cross_tier_test(t: ConformanceTest) -> Result:
             t.id, "failed", f"unknown cross-tier expect.kind `{kind}`",
         )
 
-    engines_decl = expect.get("engines")
-    if not engines_decl:
-        return Result(
-            t.id, "failed",
-            "cross-tier test missing `expect.engines` mapping",
-        )
+    # `_steps_refusal` has held `engines` to a non-empty object of programs,
+    # each step's `engine` and each forward's `from` to one of them
+    # ([RCTS.1.2.29]), before this driver runs.
+    engines_decl = expect["engines"]
 
     engines: dict[str, pyds.Engine] = {}
     engine_events: dict[str, list] = {label: [] for label in engines_decl}
@@ -4131,14 +4340,10 @@ def _run_cross_tier_test(t: ConformanceTest) -> Result:
 
     want_statuses = expect.get("expected_pump_statuses")
     got_statuses: list[int] = []
+    got_external: list[int] = []
     for step in expect.get("steps", []):
         label = step["engine"]
-        eng = engines.get(label)
-        if eng is None:
-            return Result(
-                t.id, "failed",
-                f"step targets unknown engine `{label}`",
-            )
+        eng = engines[label]
         op = step["op"]
         if op == "pump":
             # [RCTS.1.2.30]: with the field, a refused pump is its status and
@@ -4155,10 +4360,7 @@ def _run_cross_tier_test(t: ConformanceTest) -> Result:
         elif op == "forward":
             # Every fact `a` published since the last forward to `b`, in
             # publication order. Nothing else crosses ([NCBK.10.3]).
-            src = step.get("from")
-            if src not in engines:
-                return Result(t.id, "failed",
-                    f"forward: unknown source engine `{src}`")
+            src = step["from"]
             start = forwarded.get((src, label), 0)
             for schema, slots in published[src][start:]:
                 eng.assert_(schema, **slots)
@@ -4166,13 +4368,26 @@ def _run_cross_tier_test(t: ConformanceTest) -> Result:
         elif op == "forward_external":
             # `test_behave.m` drives `ds.fact_receive.assert_external` the same
             # way.
-            src = step.get("from")
-            if src not in engines:
-                return Result(t.id, "failed",
-                    f"forward_external: unknown source engine `{src}`")
+            src = step["from"]
+            # Each record's status, 0 when the engine asserts it; one it
+            # refuses whole is its status and the next record follows, as a
+            # refused pump's is ([RCTS.1.2.29]).
             start = forwarded_external.get((src, label), 0)
             for data in published_external[src][start:]:
-                eng.assert_external(data)
+                seen = len(engine_events[label])
+                try:
+                    eng.assert_external(data)
+                    got_external.append(0)
+                except pyds.Error as e:
+                    if e.status is None:
+                        e.refused_step = step
+                        raise
+                    if _external_delivery_stopped(engine_events[label][seen:]):
+                        return Result(t.id, "failed",
+                            f"forward_external: the delivery stopped after "
+                            f"asserting, with status {int(e.status)} "
+                            f"([RCTS.1.2.29], [NCBK.10.4])")
+                    got_external.append(int(e.status))
             forwarded_external[(src, label)] = len(published_external[src])
         else:
             why = sessions[label].run(step)
@@ -4182,6 +4397,10 @@ def _run_cross_tier_test(t: ConformanceTest) -> Result:
     if want_statuses is not None and got_statuses != want_statuses:
         return Result(t.id, "failed",
             f"pump statuses: want {want_statuses}, got {got_statuses}")
+    why = _external_statuses_mismatch(
+        expect.get("expected_external_statuses"), got_external)
+    if why is not None:
+        return Result(t.id, "failed", why)
     want_at = expect.get("expected_published_asserted_at")
     if want_at is not None:
         why = _published_asserted_at_mismatch(want_at, published_external)
@@ -4346,142 +4565,6 @@ def _run_adapter_mock(t: ConformanceTest) -> Result:
     return Result(t.id, "passed", artefacts=artefacts)
 
 
-def _run_hydration_runtime(t: ConformanceTest) -> Result:
-    """Hydration runtime fixtures (LHYD.4 / 6 / 7).
-
-    Extends the adapter_mock pattern with an integrator that replies to a
-    `call storage.hydrate_*`: it reads the request (correlation + args
-    carrying schema / window / retain), asserts the requested hydrated facts,
-    each tagged hydrated_corr=<correlation>, then a HydrationComplete. A request
-    carrying `retain` is refused: no public entry point sets a per-fact TTL.
-
-    `expect` shape:
-    ```
-    {
-      "kind": "hydration_runtime",
-      "hydrate_mocks": [
-        { "service": "storage.hydrate_events",
-          "facts": [ {"zone": "z1"}, {"zone": "z2"} ],
-          "complete": true } ],
-      "budget": 2,                       # refused: no setter
-      "steps": [ {"op":"assert","schema":"Trig","slots":{...}},
-                 {"op":"pump"}, {"op":"deliver"},
-                 {"op":"advance","delta_ns": 660000000000} ],
-      "expected_logs": [...],            # optional, exact ordered match
-      "expected_call_count": K,          # optional: hydrate dispatches captured
-      "fact_count_after": N              # optional
-    }
-    ```
-    A `deliver` step plays the integrator for every captured-but-unanswered
-    hydrate call (tracked by position, so a repeat same-corr call is
-    delivered again and exercises the supersede sweep) and pumps once. The
-    budget gate asserts CallError instead of dispatching, so a rejected call
-    never reaches the integrator (no delivery) -- observe it via a rule on
-    CallError. `facts` lists each hydrated fact's author slots; the harness
-    fills hydrated_corr from the firing call's correlation.
-    """
-    import pyds
-
-    expect = t.expect
-    hydrate_mocks = {m["service"]: m for m in expect.get("hydrate_mocks", [])}
-
-    dsc_bytes = _compile_fixture(t.path.name, t.rules_ds,
-                                 test_id=t.id, rules_ds=t.rules_ds,
-                                 libraries=t.libraries)
-    eng = pyds.Engine()
-    eng.load_dsc(dsc_bytes)
-    _mock_clocks(eng)
-
-    if expect.get("budget") is not None:
-        # Running on the default would pass a vector that tests the budget.
-        raise RuntimeError(
-            "hydration_runtime: `budget` needs a hydration-budget setter, "
-            "which no public entry point offers")
-
-    pending_calls: list[dict] = []
-    eng.set_call_callback(lambda req: pending_calls.append(dict(req)))
-    eng.on_cache_set = lambda key, value_json, ttl_ns: None
-    eng.on_cache_delete = lambda key, reason: None
-
-    events: list = []
-    session = _Session(eng)
-    eng.on_event = session.tap(events.append)
-
-    delivered_idx: set[int] = set()
-
-    def _deliver() -> int:
-        """Play the integrator for each captured hydrate call not yet
-        answered (tracked by position, so a repeat same-corr call is
-        delivered again and drives the supersede sweep)."""
-        n = 0
-        for i, req in enumerate(pending_calls):
-            if i in delivered_idx:
-                continue
-            mock = hydrate_mocks.get(req["service"])
-            if mock is None:
-                continue
-            delivered_idx.add(i)
-            corr = req["correlation"]
-            args = req.get("args") or {}
-            schema = args.get("schema") or mock.get("schema")
-            retain = args.get("retain")
-            facts = mock.get("facts", [])
-            if retain:
-                # Asserting the rows plainly would let them outlive `retain`
-                # and pass a vector that tests it.
-                raise RuntimeError(
-                    "hydration_runtime: `retain` needs a per-fact TTL, which "
-                    "no public entry point sets")
-            for f in facts:
-                slots = dict(f)
-                slots["hydrated_corr"] = corr
-                eng.assert_(schema, **slots)
-            if mock.get("complete", True):
-                # The queried schema's slot is `schema_name`: `schema` is a
-                # reserved word ([LLEX.9.6]).
-                eng.assert_("HydrationComplete", corr=corr,
-                            schema_name=schema,
-                            count=len(facts), truncated=False,
-                            t_start=0.0, t_end=0.0)
-            n += 1
-        return n
-
-    for step in expect.get("steps", []):
-        why = session.run(step)
-        if why is not None:
-            return Result(t.id, "failed", why)
-
-    # After the steps, deliver any outstanding hydrate calls and pump to a
-    # fixed point.
-    for _ in range(64):
-        if _deliver() == 0:
-            break
-        eng.pump()
-
-    expected_logs = expect.get("expected_logs")
-    if expected_logs is not None:
-        got_logs = [e.message for e in events
-                    if e.kind == "action_log"]
-        if got_logs != expected_logs:
-            return Result(t.id, "failed",
-                f"continuation logs: want {expected_logs}, got {got_logs}")
-
-    want_calls = expect.get("expected_call_count")
-    if want_calls is not None and len(pending_calls) != want_calls:
-        return Result(t.id, "failed",
-            f"hydrate call count: want {want_calls}, got "
-            f"{len(pending_calls)} ({[c['service'] for c in pending_calls]})")
-
-    want_fc = expect.get("fact_count_after")
-    if want_fc is not None:
-        got_fc = len(eng.facts)
-        if got_fc != want_fc:
-            return Result(t.id, "failed",
-                f"fact_count_after: want {want_fc}, got {got_fc}")
-
-    return Result(t.id, "passed")
-
-
 def _run_adapter_test(t: ConformanceTest) -> Result:
     """Drive an adapter-category test through pyds with mock
     integrator-side callbacks.
@@ -4519,12 +4602,8 @@ def _run_adapter_test(t: ConformanceTest) -> Result:
     kind = expect.get("kind")
     if kind == "adapter_mock":
         return _run_adapter_mock(t)
-    if kind == "hydration_runtime":
-        return _run_hydration_runtime(t)
     if kind not in ("adapter_calls",
-                    "adapter_cache_sets", "adapter_cache_deletes",
-                    "adapter_essential_null_cb_error",
-                    "adapter_cache_volatile_no_cb"):
+                    "adapter_cache_sets", "adapter_cache_deletes"):
         return Result(
             t.id, "failed", f"unknown adapter expect.kind `{kind}`",
         )
@@ -4538,11 +4617,9 @@ def _run_adapter_test(t: ConformanceTest) -> Result:
     _mock_clocks(eng)
 
     captured: list = []
-    if kind not in ("adapter_essential_null_cb_error",
-                    "adapter_cache_volatile_no_cb"):
-        eng.set_call_callback(lambda req: None)
-        eng.on_cache_set = lambda key, value_json, ttl_ns: None
-        eng.on_cache_delete = lambda key, reason: None
+    eng.set_call_callback(lambda req: None)
+    eng.on_cache_set = lambda key, value_json, ttl_ns: None
+    eng.on_cache_delete = lambda key, reason: None
     if kind == "adapter_calls":
         eng.set_call_callback(captured.append)
     elif kind == "adapter_cache_sets":
@@ -4558,7 +4635,6 @@ def _run_adapter_test(t: ConformanceTest) -> Result:
     session = _Session(eng)
     eng.on_event = session.tap(fire_events.append)
 
-    pump_error: Exception | None = None
     want_statuses = expect.get("expected_pump_statuses")
     got_statuses: list[int] = []
     # `_Session`'s steps, but for `pump`: this driver reads each pump's status.
@@ -4573,17 +4649,7 @@ def _run_adapter_test(t: ConformanceTest) -> Result:
                         and e.status is not None:
                     got_statuses.append(int(e.status))
                     continue
-                if kind in ("adapter_essential_null_cb_error",
-                            "adapter_cache_volatile_no_cb"):
-                    pump_error = e
-                    break
                 e.refused_step = step         # [RCTS.1.2.28]: `run_test`'s
-                raise
-            except Exception as e:
-                if kind in ("adapter_essential_null_cb_error",
-                            "adapter_cache_volatile_no_cb"):
-                    pump_error = e
-                    break
                 raise
         else:
             why = session.run(step)
@@ -4602,29 +4668,6 @@ def _run_adapter_test(t: ConformanceTest) -> Result:
             return Result(t.id, "failed",
                 f"stream kind counts: want {want_counts}, got {got_counts} "
                 f"(kinds seen: {[str(ev.kind) for ev in fire_events]})")
-
-    if kind == "adapter_essential_null_cb_error":
-        if pump_error is None:
-            return Result(t.id, "failed",
-                "expected pump to fail with essential-NULL-cb error, but it succeeded")
-        want_substr = expect.get("message_contains", "")
-        if want_substr and want_substr not in str(pump_error):
-            return Result(t.id, "failed",
-                f"want pump error message containing `{want_substr}`; got `{pump_error}`")
-        return Result(t.id, "passed")
-
-    if kind == "adapter_cache_volatile_no_cb":
-        if pump_error is not None:
-            return Result(t.id, "failed",
-                "cache verb with no persistence callback must succeed "
-                f"(volatile), but pump raised: {pump_error}")
-        want_kind = expect.get("expected_stream_kind")
-        if want_kind and not any(
-                ev.kind == want_kind for ev in fire_events):
-            return Result(t.id, "failed",
-                f"expected stream event `{want_kind}`; got "
-                f"{[str(ev.kind) for ev in fire_events]}")
-        return Result(t.id, "passed")
 
     # Every adapter kind compares in order (RCTS.1.2.10).
     coverage = _coverage_artefact(t.rules_ds, fire_events)
@@ -4761,3 +4804,15 @@ def _run_temporal_test(t: ConformanceTest) -> Result:
             artefacts=artefacts,
         )
     return Result(t.id, "passed", artefacts=artefacts)
+
+
+# Each active category's driver, which `_run_test` hands a fixture of it.
+# `test_every_active_category_has_its_driver` holds the keys to
+# `_ACTIVE_CATEGORIES`.
+_DRIVERS: dict[str, Callable[[ConformanceTest], Result]] = {
+    "runtime": _run_runtime_test,
+    "temporal": _run_temporal_test,
+    "logical": _run_logical_test,
+    "adapter": _run_adapter_test,
+    "cross-tier": _run_cross_tier_test,
+}

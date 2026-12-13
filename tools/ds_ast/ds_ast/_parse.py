@@ -93,9 +93,10 @@ class DSSyntaxWarning(SyntaxWarning):
 
 
 class DSTreeError(ValueError):
-    """`dsc` wrote a tree this library does not accept: a name or a shape
-    `ds.asdl` does not have. A disagreement between the compiler and the
-    library, never a problem with the program."""
+    """`dsc` wrote a tree this library does not accept: output that is not
+    a JSON tree at all, or a name or a shape `ds.asdl` does not have. A
+    disagreement between the compiler and the library, never a problem with
+    the program."""
 
 
 def parse(source: str, filename: str = "<unknown>", *,
@@ -107,9 +108,9 @@ def parse(source: str, filename: str = "<unknown>", *,
     `DSSyntaxError`. `dsc` is the Mercury compiler binary; without it,
     `$DS_AST_DSC`, then `$DS_MERCURY_DSC`, then `dsc` on `PATH`.
 
-    Raises `DSSyntaxError` for a syntax error, `NotImplementedError` for a
-    construct the tree cannot represent yet (a `test` declaration), and
-    `DSTreeError` if the compiler's output does not match the schema."""
+    Raises `DSSyntaxError` for a syntax error, `DSTreeError` if the
+    compiler's output is not UTF-8 JSON or does not match the schema, and
+    `RuntimeError` when `dsc` fails any other way."""
     binary = _find_dsc(dsc)
     run = subprocess.run(
         [binary, "dump-ast", "-", "--filename", filename],
@@ -120,7 +121,13 @@ def parse(source: str, filename: str = "<unknown>", *,
     if run.returncode != 0:
         raise RuntimeError(f"`{binary} dump-ast` exited {run.returncode}: "
                            f"{stderr.strip()}")
-    tree = from_json(json.loads(run.stdout.decode("utf-8")))
+    try:
+        document = json.loads(run.stdout.decode("utf-8"))
+    except ValueError as err:
+        # UnicodeDecodeError and json.JSONDecodeError, both ValueErrors.
+        raise DSTreeError(f"`{binary} dump-ast` wrote no JSON tree: "
+                          f"{err}") from err
+    tree = from_json(document)
     if not isinstance(tree, _nodes.Module):
         raise DSTreeError(f"the root is {type(tree).__name__}, not Module")
     return tree
@@ -159,7 +166,8 @@ def compile(node: AST, filename: str = "<unknown>", *,
     accepted program as a `DSSyntaxWarning`, through `warnings`. Raises
     `ValueError` for a tree `unparse` cannot write, `TypeError` for one path
     where a sequence of paths belongs, and `RuntimeError` when `dsc` fails
-    any other way."""
+    any other way, a diagnostics document [RCLI.3.2] does not describe
+    among them."""
     for name, paths in (("search_path", search_path),
                         ("dialect_files", dialect_files)):
         if isinstance(paths, (str, bytes, os.PathLike)):
@@ -186,7 +194,12 @@ def compile(node: AST, filename: str = "<unknown>", *,
         raise RuntimeError(f"`{binary} compile` wrote no diagnostics "
                            f"document: {stderr.strip()}") from err
     depth = _depths(node)
-    reported = [_reported(d, lines, depth, filename) for d in written]
+    try:
+        reported = [_reported(d, lines, depth, filename) for d in written]
+    except (KeyError, TypeError) as err:
+        # [RCLI.3.2] states the document's shape.
+        raise RuntimeError(f"`{binary} compile` wrote a diagnostics document "
+                           f"of the wrong shape: {stderr.strip()}") from err
     if run.returncode == 0:
         for w in reported:
             if isinstance(w, DSSyntaxWarning):
@@ -267,10 +280,15 @@ def _find_dsc(dsc: str | os.PathLike[str] | None) -> str:
 
 
 def _raise_refusal(stderr: str, filename: str) -> None:
+    """`dsc dump-ast`'s exit 1, a refusal ([RCLI.3.1]). Every diagnostic `dsc`
+    renders as text is headed by its file, line and column
+    (`compiler/mercury/src/dsc.render.m`), so a refusal with none is not a
+    diagnostic this reader knows."""
     location = _LOCATION.search(stderr)
     code = _CODE.search(stderr)
     if location is None:
-        raise NotImplementedError(stderr.strip().removeprefix("dsc: "))
+        raise RuntimeError(f"`dsc dump-ast` refused the source with no "
+                           f"location: {stderr.strip()}")
     text = None
     rest = stderr[location.end():].lstrip("\n").split("\n")
     if rest and rest[0].startswith("    "):

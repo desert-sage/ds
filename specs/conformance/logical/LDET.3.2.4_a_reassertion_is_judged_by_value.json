@@ -1,0 +1,20 @@
+{
+    "id": "LDET.3.2.4_a_reassertion_is_judged_by_value",
+    "category": "logical",
+    "scenario": "[LDET.3.2.4]: whether two facts are equal, for no-op reassertion suppression, is decided by their slot values compared structurally. `W` is logical, keyed on `k`, with a `String`, an `Int` and a `Bytes` slot; `saw` logs each W that enters working memory. Four asserts of key 1, a pump after each. The first enters: \"x 1\". The second carries the same values, a fresh `Bytes` value equal byte for byte: a no-op, nothing enters, nothing fires. The third differs only in the last byte of `b`: a new fact, \"x 1\". The fourth differs in `s`: \"y 1\". Exactly [\"x 1\", \"x 1\", \"y 1\"]. What it discriminates: a runtime that compares a `Bytes` value by identity rather than by its bytes reads the second assert as a change and logs four; one that leaves `Bytes` out of the comparison reads the third as a no-op and logs two. PATH PINNED: each runtime's no-op test on a logical host assert (libds's `slots_equal` in rete/wm_rete.c, the Mercury runtime's `ds.fact.slot_unchanged`).",
+    "rules_ds": "schema W scope logical:\n    k: Int key\n    s: String mutable\n    n: Int mutable\n    b: Bytes mutable\n\nrule saw:\n    W w\n->\n    log info \"{w.s} {w.n}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "W", "slots": { "k": 1, "s": "x", "n": 1, "b": { "$bytes": "00ff" } } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "W", "slots": { "k": 1, "s": "x", "n": 1, "b": { "$bytes": "00ff" } } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "W", "slots": { "k": 1, "s": "x", "n": 1, "b": { "$bytes": "00fe" } } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "W", "slots": { "k": 1, "s": "y", "n": 1, "b": { "$bytes": "00fe" } } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["x 1", "x 1", "y 1"]
+    }
+}

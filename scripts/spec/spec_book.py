@@ -372,9 +372,10 @@ def ratified_ids(clauses_by_doc):
         sys.exit("spec-book: vectors that are not valid JSON: " + ", ".join(unreadable))
     pinned = test_links.pinned_scenarios(ROOT)
     observable = test_links.compile_observable(clauses)
+    tool_owned = test_links.tooling_owned(clauses)
     counting = {lk.clause_id for lk in links
-                if test_links.why_not(lk, pinned, ROOT,
-                                      observable=observable) is None}
+                if test_links.why_not(lk, pinned, ROOT, observable=observable,
+                                      tool_owned=tool_owned) is None}
     return frozenset(c["id"] for c in clauses
                      if c.get("kind") in RATIFIABLE and not c.get("deferred")
                      and c["id"] in counting)

@@ -26,18 +26,25 @@ from pathlib import Path
 import pytest
 
 from runner import (
+    _ACTIVE_CATEGORIES,
     _CATEGORIES,
+    _DRIVERS,
     ConformanceTest,
     Result,
+    _compile_mercury,
     _dead_rules_refusal,
     _event_sequence_projection,
     _extract_rule_names,
     _event_list_refusal,
+    _external_delivery_stopped,
+    _external_statuses_mismatch,
+    _external_statuses_refusal,
     _fact_count_refusal,
     _logical_fields_refusal,
     _wall_clock_refusal,
     _add_compiled_code_misplaced,
     _add_schema_ref_misplaced,
+    _RCTS_1_2_12_WHY,
     _format_refusal,
     _introspection_refusal,
     _pump_statuses_refusal,
@@ -66,22 +73,112 @@ def _id_for(t: ConformanceTest) -> str:
 
 
 def _params() -> list:
-    """One pytest param per executing fixture.
+    """One pytest param per fixture `discover_tests` reads.
 
-    The `compiler` category is not a param at all. Its fixtures pin what the
-    compiler accepts, refuses and emits, and the compiler's own suite judges
-    them (the `compiler` lane, `compiler/mercury/test/test_conformance.m`). Left out
-    rather than skipped, so the summary does not count them as anything.
-
-    Except a `malformed_fixture` ([RCTS.1.2.15]): its subject is the harness,
-    not the compiler, so this harness judges it too. And except a file this
-    harness could not read as a fixture ([RCTS.1.2.1]): with no `expect` to
-    read a kind from, leaving it out would drop it without a word.
+    It reads no `compiler` fixture: those pin what the compiler accepts,
+    refuses and emits, and the compiler's own suite reads and judges them
+    whole, their `malformed_fixture` vectors and their file rules included
+    (the `compiler` lane, `compiler/mercury/test/test_conformance.m`).
     """
-    return [pytest.param(t, id=_id_for(t)) for t in _ALL_TESTS
-            if not (t.category == "compiler"
-                    and t.expect.get("kind") != "malformed_fixture"
-                    and t.malformed is None)]
+    return [pytest.param(t, id=_id_for(t)) for t in _ALL_TESTS]
+
+
+def test_the_harness_reads_the_categories_it_drives_alone() -> None:
+    """[RCTS.1.1.4]: `discover_tests` reads every category with a driver here
+    and no `compiler` fixture, so this gate's verdict depends on no file a
+    change to `compiler/` alone touches (`conformance.stamp` does not read
+    them, and `scripts/private/gate/gate_select/` does not select this gate for
+    them). Fails on a discovery that walks `compiler/` again, and on one that
+    drops a category it drives."""
+    read = {t.path.parent.name for t in _ALL_TESTS}
+    assert "compiler" not in read, read
+    assert read == set(_ACTIVE_CATEGORIES), read
+
+
+def test_every_active_category_has_its_driver() -> None:
+    assert set(_DRIVERS) == set(_ACTIVE_CATEGORIES), sorted(_DRIVERS)
+
+
+def test_a_compiler_fixture_handed_to_run_test_is_skipped_with_its_reason() -> None:
+    """`discover_tests` reads none; one handed in is skipped, naming who
+    judges it, and never driven."""
+    t = ConformanceTest(id="X", category="compiler", scenario="", rules_ds="",
+                        expect={"kind": "compile_ok"},
+                        path=Path("compiler/X.json"))
+    result = run_test(t)
+    assert result.status == "skipped" and "test_conformance.m" in result.detail, \
+        result
+
+
+_NOT_THERE = Path(__file__).resolve().parent / "no-such-directory"
+
+
+def test_a_corpus_root_that_is_not_there_raises(monkeypatch) -> None:
+    """No corpus is the run's failure: a discovery that yielded nothing would
+    leave a gate with no fixture in it green."""
+    monkeypatch.setattr("runner.CONFORMANCE_ROOT", _NOT_THERE)
+    with pytest.raises(FileNotFoundError):
+        list(discover_tests())
+
+
+def test_rcts_1_2_14__no_standard_library_to_read_fails_the_run(monkeypatch) -> None:
+    monkeypatch.setattr("runner.STDLIB_ROOT", _NOT_THERE)
+    with pytest.raises(RuntimeError, match=r"RCTS\.1\.2\.14"):
+        _format_refusal(_steps_case("logical", {"expected_rule_names": []}))
+
+
+def test_the_harness_needs_its_scratch_directory(monkeypatch) -> None:
+    monkeypatch.delenv("DS_MERCURY_SCRATCH", raising=False)
+    with pytest.raises(RuntimeError, match="DS_MERCURY_SCRATCH"):
+        _compile_mercury("X.ds", "")
+
+
+def test_rcts_1_2_7__a_kind_that_is_not_a_string_is_refused() -> None:
+    t = _loaded(json.dumps({**_WELL_FORMED, "expect": {"kind": 5}}))
+    assert _format_refusal(t) == ("RCTS.1.2.7", "`expect.kind` is not a string")
+
+
+def test_rcts_1_2_15__a_malformed_fixture_with_no_reason_is_refused() -> None:
+    t = _loaded(json.dumps({**_WELL_FORMED,
+                            "expect": {"kind": "malformed_fixture"}}))
+    refusal = _format_refusal(t)
+    assert refusal is not None and refusal[0] == "RCTS.1.2.15", refusal
+
+
+def test_rcts_1_2_15__a_malformed_fixture_the_check_accepts_fails() -> None:
+    t = _loaded(json.dumps({**_WELL_FORMED, "expect": {
+        "kind": "malformed_fixture", "reason": "RCTS.1.2.1"}}))
+    result = run_test(t)
+    assert result.status == "failed" and \
+        "the fixture was accepted" in result.detail, result.detail
+
+
+# A `runtime_fact_count` carrier that passes as written, and the checks of
+# `_run_runtime_test` a fixture reaches, each fed one it must fail.
+_COMPILED_CODE = "RDSC.4c.3_compiled_code_atom_is_skipped"
+
+
+def test_a_program_the_compiler_refuses_fails_the_fixture() -> None:
+    t = _vector(_COMPILED_CODE)
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    result = run_test(replace(t, rules_ds="this is not DS\n"))
+    assert result.status == "failed" and "Mercury dsc refused" in result.detail, \
+        result.detail
+
+
+@pytest.mark.parametrize("changes, drop, says", [
+    ({"kind": "no_such_kind"}, ("add_compiled_code",),
+     "unknown runtime expect.kind `no_such_kind`"),
+    ({"add_compiled_code": {"node": 999999}}, (),
+     "no one TerminalNode has node_id 999999"),
+    ({"fact_count_after": 999999}, (), "fact_count_after: want 999999"),
+])
+def test_each_runtime_fact_count_check_fails_a_fixture_off_the_run(
+        changes, drop, says) -> None:
+    t = _vector(_COMPILED_CODE)
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    result = _with(t, drop, **changes)
+    assert result.status == "failed" and says in result.detail, result.detail
 
 
 @pytest.mark.parametrize("test", _params())
@@ -119,8 +216,9 @@ def _where(t: ConformanceTest) -> str:
 
 def test_every_fixture_id_is_its_file_name() -> None:
     """[RCTS.1.2.2]: a fixture's `id` is its file name without `.json`. Over
-    every category, `compiler` and retired fixtures included, since the rule
-    is about the file and not about whether this harness runs it."""
+    every fixture this harness reads, retired ones included, since the rule
+    is about the file and not about whether it runs. `test_conformance.m`'s
+    `corpus_files_check` holds the `compiler` category to it."""
     bad = sorted(f"{_where(t)}: id {t.id!r}" for t in _ALL_TESTS
                  if t.id != t.path.stem)
     assert not bad, f"{len(bad)} fixture(s) whose id is not the file name: {bad}"
@@ -129,8 +227,9 @@ def test_every_fixture_id_is_its_file_name() -> None:
 def test_every_fixture_category_is_its_directory() -> None:
     """[RCTS.1.2.3]: `category` is the name of the fixture's directory, and
     that directory is a category of [RCTS.1.1.4]. The harness refuses a
-    fixture it runs that breaks either (`_format_refusal`); this holds the
-    whole committed corpus, `compiler` and retired fixtures included."""
+    fixture it runs that breaks either (`_format_refusal`); this holds every
+    fixture it reads, retired ones included. `test_conformance.m`'s
+    `corpus_files_check` holds the `compiler` category."""
     bad = sorted(f"{_where(t)}: category {t.category!r}" for t in _ALL_TESTS
                  if t.category != t.path.parent.name
                  or t.path.parent.name not in _CATEGORIES)
@@ -154,9 +253,10 @@ def test_every_fixture_names_each_member_once() -> None:
 
     The harness refuses such a fixture too (`_format_refusal`), but only one it
     runs: a retired fixture is skipped before its format is checked. This
-    holds the whole committed corpus, `compiler` and retired fixtures
-    included, like the two tests above. A `malformed_fixture` pinning the
-    refusal itself is the one exception."""
+    holds every fixture it reads, retired ones included, like the two tests
+    above, and `test_conformance.m`'s `corpus_files_check` the `compiler`
+    category. A `malformed_fixture` pinning the refusal itself is the one
+    exception."""
     bad = sorted(f"{_where(t)}: {', '.join(sorted(set(t.repeated_members)))}"
                  for t in _ALL_TESTS
                  if t.repeated_members and not _pins_an_rcts_1_2_1_refusal(t))
@@ -167,9 +267,10 @@ def test_every_fixture_is_one_object_with_the_fields_it_must_carry() -> None:
     """[RCTS.1.2.1]: a fixture is one JSON object carrying `id`, `category`,
     `scenario`, `rules_ds` (a string) and `expect` (an object). The harness
     refuses one that is not (`load_fixture`, `_format_refusal`), but only one
-    it runs, so this holds the whole committed corpus, `compiler` and retired
-    fixtures included, as the repeat test above does. A `malformed_fixture`
-    pinning the refusal is the one exception."""
+    it runs, so this holds every fixture it reads, retired ones included, as
+    the repeat test above does; `test_conformance.m`'s `corpus_files_check`
+    holds the `compiler` category. A `malformed_fixture` pinning the refusal
+    is the one exception."""
     bad = sorted(f"{_where(t)}: {t.malformed[1]}" for t in _ALL_TESTS
                  if t.malformed is not None
                  and not _pins_an_rcts_1_2_1_refusal(t))
@@ -691,7 +792,7 @@ def test_rcts_1_2_25__a_call_in_the_steps_is_taken_not_refused() -> None:
 
 
 def test_rcts_1_2_25__every_runtime_error_in_the_corpus_is_well_typed() -> None:
-    """Over the whole corpus, deprecated fixtures included."""
+    """Over the whole corpus."""
     bad = [f"{_where(t)}: {why}" for t in _ALL_TESTS
            if t.expect.get("kind") == "runtime_error"
            and (why := _runtime_error_refusal(t.expect)) is not None]
@@ -783,8 +884,7 @@ def test_rcts_1_2_31__a_fixture_with_no_count_fails_before_it_runs(kind) -> None
 
 def test_rcts_1_2_31__every_live_fact_count_fixture_is_well_typed() -> None:
     bad = [f"{_where(t)}: {why}" for t in _ALL_TESTS
-           if t.deprecated is None
-           and t.expect.get("kind") in ("runtime_fact_count", "temporal_sequence")
+           if t.expect.get("kind") in ("runtime_fact_count", "temporal_sequence")
            and (why := _fact_count_refusal(t.expect)) is not None]
     assert not bad, bad
 
@@ -850,8 +950,8 @@ def test_rcts_1_2_32__wall_clock_is_unset_on_a_logical_kind_alone() -> None:
 
 
 def test_rcts_1_2_32__every_live_fixture_keeps_the_clause() -> None:
-    bad = [f"{_where(t)}: {why}" for t in _ALL_TESTS if t.deprecated is None
-           and (why := (_event_list_refusal(t.expect)
+    bad = [f"{_where(t)}: {why}" for t in _ALL_TESTS
+           if (why := (_event_list_refusal(t.expect)
                         or _wall_clock_refusal(t))) is not None]
     assert not bad, bad
 
@@ -930,8 +1030,8 @@ def test_rcts_1_2_33__an_empty_checks_fails_before_it_runs() -> None:
 
 
 def test_rcts_1_2_33__every_live_fixture_keeps_the_clause() -> None:
-    bad = [f"{_where(t)}: {why}" for t in _ALL_TESTS if t.deprecated is None
-           and (why := _logical_fields_refusal(t.expect)) is not None]
+    bad = [f"{_where(t)}: {why}" for t in _ALL_TESTS
+           if (why := _logical_fields_refusal(t.expect)) is not None]
     assert not bad, bad
 
 
@@ -1075,7 +1175,7 @@ def test_rcts_1_2_26__add_schema_ref_on_another_kind_fails() -> None:
 
 
 def test_rcts_1_2_26__every_introspection_assert_in_the_corpus_is_well_formed() -> None:
-    """Over the whole corpus, deprecated fixtures included."""
+    """Over the whole corpus."""
     bad = [f"{_where(t)}: {why}" for t in _ALL_TESTS
            if t.expect.get("kind") == "introspection_assert"
            and (why := _introspection_refusal(t.expect)) is not None]
@@ -1098,7 +1198,8 @@ def test_rcts_1_2_21__every_tamper_in_the_corpus_is_a_member_of_the_set() -> Non
                "nest_action_expr": dict,
                "set_action_op": dict, "set_assign_op": dict,
                "duplicate_capability": int, "swap_capabilities": int,
-               "set_field": dict, "truncate_to": int, "drop_atom": int,
+               "set_field": dict, "repeat_field": dict, "nest_expr": dict,
+               "truncate_to": int, "drop_atom": int,
                "insert_bytes": dict}
     def one(edit) -> bool:
         return (isinstance(edit, dict) and len(edit) == 1
@@ -1299,10 +1400,10 @@ def test_rcts_1_2_27__the_named_refusal_lets_the_steps_go_on() -> None:
     assert result.status == "passed", result.detail
 
 
-def _steps_case(category: str, expect: dict, *, deprecated=None) -> ConformanceTest:
+def _steps_case(category: str, expect: dict) -> ConformanceTest:
     return ConformanceTest(id="X", category=category, scenario="", rules_ds=_TWO_RULES,
                            expect={"kind": "rule_fire_order", **expect},
-                           path=Path(f"{category}/X.json"), deprecated=deprecated)
+                           path=Path(f"{category}/X.json"))
 
 
 def test_rcts_1_2_28__every_live_fixture_keeps_the_step_vocabulary() -> None:
@@ -1352,11 +1453,6 @@ def test_rcts_1_2_28__clone_arrays_are_steps_too() -> None:
     why = _steps_refusal(_steps_case("runtime", {"after_free": [{"op": "shake"}]}))
     assert why is not None and why.startswith("after_free[0]")
     assert _steps_refusal(_steps_case("runtime", {"steps": "pump"})) is not None
-
-
-def test_rcts_1_2_28__a_retired_fixture_is_not_judged() -> None:
-    assert _steps_refusal(_steps_case("adapter", {"steps": [{"op": "deliver"}]},
-                                      deprecated="retired")) is None
 
 
 _ENGINES = {"a": {"rules_ds": ""}}
@@ -1439,6 +1535,33 @@ def test_rcts_1_2_28__the_bytes_form_passes() -> None:
     assert _steps_refusal(_steps_case("logical", {"steps": [
         {"op": "assert", "schema": "T",
          "slots": {"b": {"$bytes": "00fF"}, "e": {"$bytes": ""}}}]})) is None
+
+
+def _loaded_steps(slots: dict) -> ConformanceTest:
+    """A fixture as the corpus is read: its text through `load_fixture`,
+    which decodes the `Bytes` form before any check sees it."""
+    return _loaded(json.dumps({**_WELL_FORMED, "expect": {
+        "kind": "rule_fire_order",
+        "steps": [{"op": "assert", "schema": "T", "slots": slots}]}}))
+
+
+@pytest.mark.parametrize("value", [
+    {"$bytes": "00 ff"}, {"$bytes": "0"}, {"$bytes": "zz"}, {"$bytes": 5},
+    {"$bytes": "00", "x": 1},
+])
+def test_rcts_1_2_28__a_loaded_bytes_slot_off_its_form_fails(value) -> None:
+    """The refusal above, on a fixture read from its text: the load leaves a
+    value off the form as written, so the step check sees it. Spaced digits
+    would otherwise load as the octets, which `test_behave.m` refuses, and an
+    odd count would raise out of `load_fixture`."""
+    why = _steps_refusal(_loaded_steps({"b": value}))
+    assert why is not None and "slots.b" in why and "RCTS.1.2.28" in why, why
+
+
+def test_rcts_1_2_28__a_loaded_bytes_form_is_the_octets() -> None:
+    t = _loaded_steps({"b": {"$bytes": "00fF"}, "e": {"$bytes": ""}})
+    assert t.malformed is None and _steps_refusal(t) is None
+    assert t.expect["steps"][0]["slots"] == {"b": b"\x00\xff", "e": b""}
 
 
 @pytest.mark.parametrize("value", [
@@ -1527,7 +1650,7 @@ def _pump_status_vector(kind: str) -> ConformanceTest:
     tests below drive the comparison through libds, not a case built for them."""
     carriers = [t for t in _ALL_TESTS
                 if t.expect.get("kind") == kind
-                and "expected_pump_statuses" in t.expect and t.deprecated is None
+                and "expected_pump_statuses" in t.expect
                 and any(s != 0 for s in t.expect["expected_pump_statuses"])]
     assert carriers, f"no live {kind} vector states a pump's refusal"
     return carriers[0]
@@ -1550,8 +1673,435 @@ def test_rcts_1_2_30__without_the_field_the_refused_pump_fails_the_fixture() -> 
     assert result.status == "failed" and "RCTS.1.2.28" in result.detail, result.detail
 
 
+def _vector(test_id: str) -> ConformanceTest:
+    """The live corpus vector `test_id`, so a self-test drives the comparison
+    through libds on a fixture that passes as written."""
+    found = [t for t in _ALL_TESTS if t.id == test_id]
+    assert found, f"no live vector {test_id}"
+    return found[0]
+
+
+def _with(t: ConformanceTest, drop: tuple = (), **changes) -> Result:
+    """`t` run with its `expect` changed: `changes` set, `drop` removed."""
+    expect = {k: v for k, v in t.expect.items() if k not in drop}
+    expect.update(changes)
+    return run_test(replace(t, expect=expect))
+
+
+# Each of `_run_runtime_error`'s comparisons fed a fixture it must fail, so
+# each is seen to fail ([RCTS.1.2.25]). The carriers pass as written; one field
+# moved off what the runtime does must fail the fixture, naming the field.
+_HALTING_VECTOR = "LERR.1.4.7_engine_error_stops_the_pump"
+_BOUNDS = "LSTR.11.3_over_capacity_assert_is_a_bounds_error"
+_HEADERLESS = "RDSC.11.1_a_headerless_artefact_is_bad_magic"
+
+
+@pytest.mark.parametrize("carrier, changes, drop, says", [
+    (_HALTING_VECTOR, {"code": "-999"}, (), "want status"),
+    (_HALTING_VECTOR, {"message_contains": "no runtime says this"}, (),
+     "want message containing"),
+    (_HALTING_VECTOR, {"fault_at": 0}, (), "want the fault at input 0"),
+    (_HALTING_VECTOR, {"no_fault_events": True}, ("fault_events",),
+     "the stream carries a fault"),
+    (_HALTING_VECTOR, {"fault_events": ["engine_error", "engine_error"]}, (),
+     "the stream's faults are"),
+    (_HALTING_VECTOR, {"last_event": "bounds_error"}, (), "the stream's last event is"),
+    (_HALTING_VECTOR, {"halted_fault": "NO_SUCH_FAULT"}, (),
+     "names no pyds.EngineFault member"),
+    (_HALTING_VECTOR, {"halted_fault": "PATTERN_INDEX"}, (), "the halt latch holds"),
+    (_HALTING_VECTOR, {"fact_count_after": 0}, ("halted_fault",),
+     "whose working memory is not read"),
+    (_BOUNDS, {"fact_count_after": 999}, (), "fact_count_after: want 999"),
+    (_HEADERLESS, {}, ("tamper",), "none raised"),
+    (_HEADERLESS, {"tamper": {"drop_atom": 9999}}, (),
+     "cannot find the tamper site"),
+])
+def test_rcts_1_2_25__each_comparison_fails_a_fixture_off_the_run(
+        carrier, changes, drop, says) -> None:
+    t = _vector(carrier)
+    assert run_test(t).status == "passed", f"{carrier} no longer passes as written"
+    result = _with(t, drop, **changes)
+    assert result.status == "failed" and says in result.detail, result.detail
+
+
+# `_run_clone_determinism`'s bounds, its `free`, and a step the session refuses
+# in each of its three step lists, each fed a fixture it must fail. Its
+# divergence checks compare the source with its clone, which no expectation
+# moves; a runtime whose clone parts from its source reaches them.
+_CLONE = "LDET.2.2b_clone_mid_cascade"
+# An assert taking its correlation from a call the run never made: the
+# session refuses it ([RCTS.1.2.28]).
+_REFUSED_STEP = {"op": "assert", "schema": "A", "slots": {"v": 9},
+                 "corr_from_call": 999}
+
+
+@pytest.mark.parametrize("changes, says", [
+    ({"free": "neither"}, "`free` must be"),
+    ({"min_events": 100000}, "event(s), fewer than 100000"),
+    ({"min_rule_fires": 100000}, "rule fire(s), fewer than 100000"),
+    ({"min_rule_fires_after_free": 100000}, "freed the survivor"),
+    ({"steps": [{"op": "set", "now_ns": 0}, _REFUSED_STEP]},
+     "clone_determinism: corr_from_call 999:"),
+    ({"after_clone": [_REFUSED_STEP, {"op": "pump"}]},
+     "clone_determinism: corr_from_call 999:"),
+    ({"after_free": [_REFUSED_STEP, {"op": "pump"}]},
+     "clone_determinism: corr_from_call 999:"),
+])
+def test_each_clone_determinism_bound_fails_a_fixture_off_the_run(
+        changes, says) -> None:
+    t = _vector(_CLONE)
+    assert run_test(t).status == "passed", f"{_CLONE} no longer passes as written"
+    result = _with(t, **changes)
+    assert result.status == "failed" and says in result.detail, result.detail
+
+
+# The replay drivers' checks that a fixture can reach, each fed one it must
+# fail. What only a runtime that replays wrongly reaches (a refused control, a
+# halt or fact set that parts from the run's) no expectation moves, and
+# neither does a step refused only before a late recorder starts: the whole
+# session is recorded first, so the same step is refused there.
+_REPLAY = "LFST.9.1"
+_HALTED_REPLAY = "RFCS.6.7_a_halted_run_replays"
+_REFUSED = "RFCS.7.3_retract_of_an_id_nothing_carries"
+_SEED_REFUSED = "RFCS.26.2_a_seed_the_replayer_refuses_diverges"
+# RFCS.26.2's steps, then an assert taking its correlation from a call the run
+# never made, which the session refuses ([RCTS.1.2.28]).
+_SEED_STEPS_REFUSED = [
+    {"op": "set", "now_ns": 0},
+    {"op": "cache_seed", "key": "a", "value": 1},
+    {"op": "cache_seed", "key": "b", "value": 2},
+    {"op": "assert", "schema": "Trig", "slots": {"v": 1}},
+    {"op": "pump"},
+    {"op": "assert", "schema": "Trig", "slots": {"v": 2}, "corr_from_call": 999},
+]
+
+
+@pytest.mark.parametrize("carrier, changes, drop, says", [
+    (_REPLAY, {"timetag_offset": 0}, (), "is not a positive integer"),
+    (_REPLAY, {"min_events": 100000}, (), "too few events"),
+    (_REPLAY, {"min_rule_fires": 100000}, (), "fewer than 100000"),
+    (_HALTED_REPLAY, {"tamper": {"drop_call_operand": "no_such_rule"}}, (),
+     "cannot find the tamper site"),
+    (_REFUSED, {"code": -999}, (), "no string `code`"),
+    (_REFUSED, {"code": "-999"}, (), "want status -999"),
+    (_REFUSED, {}, ("mutation",), "not exactly one of"),
+    (_REFUSED, {"late_start": 0}, ("mutation",), "is not an integer from 1"),
+    (_REFUSED, {"replay_cache_cap": {"keys": -1}}, ("mutation",),
+     "is not an object of `keys`"),
+    (_REFUSED, {"mutation": {"op": "no_such_mutation"}}, (),
+     "names no member"),
+    (_SEED_REFUSED, {"steps": _SEED_STEPS_REFUSED}, (),
+     "replay_refused: corr_from_call 999:"),
+    # A bound that holds both seeds refuses neither, so nothing is altered.
+    (_SEED_REFUSED, {"replay_cache_cap": {"keys": 2}}, (),
+     "the altered recording replayed without refusal"),
+])
+def test_rcts_1_2_18__each_replay_check_fails_a_fixture_off_the_run(
+        carrier, changes, drop, says) -> None:
+    t = _vector(carrier)
+    assert run_test(t).status == "passed", f"{carrier} no longer passes as written"
+    result = _with(t, drop, **changes)
+    assert result.status == "failed" and says in result.detail, result.detail
+
+
+@pytest.mark.parametrize("carrier, changes, drop, says", [
+    # [RCTS.1.2.18]: the first `late_start` steps must put an event on the
+    # stream; RFCS.7.3's first step is a clock `set`, which emits nothing.
+    (_REFUSED, {"late_start": 1}, ("mutation",),
+     "put no event on the stream"),
+    # [RCTS.1.2.19]: `field_order`'s `atoms`.
+    ("RFCS.19.5", {"atoms": "FactAssert"}, (), "no `atoms` list of names"),
+    ("RFCS.19.5", {"atoms": ["CacheSeed"]}, (),
+     "the recording holds no CacheSeed atom"),
+    # `rfcs_roundtrip`: a recording field of another type, through the driver
+    # ([RCTS.1.2.23]).
+    ("RFCS.6.9_fact_id_numbering", {"run_id": 7}, (), "run_id"),
+    # A refused assert ([RCTS.1.2.27]) that gives `{"$text_bytes": H}` to the
+    # Int slot `k` ([RCTS.1.2.28]).
+    ("RFCS.6.9_fact_id_numbering", {"steps": [
+        {"op": "set", "now_ns": 0},
+        {"op": "assert", "schema": "Src", "slots": {"k": "a", "v": 1}},
+        {"op": "assert", "schema": "Line",
+         "slots": {"k": {"$text_bytes": "61"}, "text": "abcdefghi"},
+         "refused": "-710"}]}, (),
+     "slots.k gives {\"$text_bytes\": H}"),
+    # A step the session refuses before the late recorder starts: one engine
+    # runs these steps once, so the refusal stops the run there.
+    ("RFCS.26.1_a_late_recorder_writes_no_seed", {"steps": [
+        {"op": "set", "now_ns": 0},
+        {"op": "assert", "schema": "Trig", "slots": {"v": 9}, "corr_from_call": 999},
+        {"op": "cache_seed", "key": "k", "value": 1},
+        {"op": "assert", "schema": "Trig", "slots": {"v": 1}},
+        {"op": "pump"}]}, (),
+     "corr_from_call 999:"),
+    # A step the session refuses ([RCTS.1.2.28]) stops the recording.
+    ("RFCS.19.5", {"steps": [
+        {"op": "set", "now_ns": 0},
+        {"op": "assert", "schema": "Reading",
+         "slots": {"id": "a", "n": 3, "x": 1.5, "ok": True, "note": "first"},
+         "corr_from_call": 999}]}, (),
+     "field_order: corr_from_call 999:"),
+    # `pbf_framing`'s `groups`.
+    ("RFCS.19.1.encode", {"groups": []}, (), "`groups` is empty"),
+    ("RFCS.19.1.encode", {"groups": ["fuzz"]}, (), "no driver for `fuzz`"),
+])
+def test_each_recording_check_fails_a_fixture_off_the_run(
+        carrier, changes, drop, says) -> None:
+    t = _vector(carrier)
+    assert run_test(t).status == "passed", f"{carrier} no longer passes as written"
+    result = _with(t, drop, **changes)
+    assert result.status == "failed" and says in result.detail, result.detail
+
+
+# `rfcs_roundtrip`'s list-valued expectations ([RCTS.1.2.10], [RCTS.1.2.23]):
+# for each, the first live vector that states it non-empty, with its last
+# entry stated twice, must fail. The carriers come from the corpus, so a field
+# no vector states fails here by name rather than passing unchecked.
+_RFCS_LISTS = ("expected_atoms", "expected_call_correlations",
+               "expected_withdraw_causes", "expected_slots",
+               "expected_event_ids", "expected_fact_ids", "expected_emits",
+               "expected_publishes", "expected_cache_seeds",
+               "expected_stream_kinds")
+
+
+def _rfcs_carriers(pred) -> list[ConformanceTest]:
+    return [t for t in _ALL_TESTS
+            if t.expect.get("kind") == "rfcs_roundtrip" and pred(t)]
+
+
+@pytest.mark.parametrize("field", _RFCS_LISTS)
+def test_rcts_1_2_23__each_recording_list_fails_a_fixture_off_the_run(field) -> None:
+    carriers = _rfcs_carriers(lambda t: bool(t.expect.get(field)))
+    assert carriers, f"no live rfcs_roundtrip vector states a non-empty {field}"
+    t = carriers[0]
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    want = t.expect[field]
+    result = _with(t, **{field: [*want, want[-1]]})
+    assert result.status == "failed" and "want" in result.detail, result.detail
+
+
+def test_rcts_1_2_23__a_first_seq_off_the_recording_fails() -> None:
+    t = _rfcs_carriers(lambda t: "expected_first_seq" in t.expect)[0]
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    result = _with(t, expected_first_seq=t.expect["expected_first_seq"] + 5)
+    assert result.status == "failed" and \
+        "rfcs first event seq: want" in result.detail, result.detail
+
+
+def test_rcts_1_2_27__a_refused_step_off_its_status_fails() -> None:
+    """A step whose `refused` names another status, and an admitted assert
+    marked `refused`, each fail the fixture."""
+    t = _rfcs_carriers(lambda t: any(
+        isinstance(s, dict) and "refused" in s for s in t.expect.get("steps", [])))[0]
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    steps = [dict(s, refused="-1") if "refused" in s else s
+             for s in t.expect["steps"]]
+    result = _with(t, steps=steps)
+    assert result.status == "failed" and "the step wants -1" in result.detail, \
+        result.detail
+    def plain_assert(s) -> bool:
+        return isinstance(s, dict) and s.get("op") == "assert" \
+            and "refused" not in s
+    t = _rfcs_carriers(lambda t: any(
+        plain_assert(s) for s in t.expect.get("steps", [])))[0]
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    i = next(i for i, s in enumerate(t.expect["steps"]) if plain_assert(s))
+    steps = [dict(s, refused="-710") if j == i else s
+             for j, s in enumerate(t.expect["steps"])]
+    result = _with(t, steps=steps)
+    assert result.status == "failed" and "was admitted" in result.detail, \
+        result.detail
+
+
+def test_rcts_1_2_23__a_late_start_before_any_event_fails() -> None:
+    """The first `late_start` steps must put an event on the stream: a clock
+    `set` puts none ([NTST.3.3])."""
+    t = _rfcs_carriers(lambda t: len(t.expect.get("steps", [])) > 1
+                       and t.expect["steps"][0].get("op") == "set"
+                       and "late_start" not in t.expect)[0]
+    result = _with(t, late_start=1)
+    assert result.status == "failed" and \
+        "put no event on the stream" in result.detail, result.detail
+
+
+def test_the_pbf_reader_check_fails_each_vector_the_reader_does_not_meet() -> None:
+    """`_pbf_check_reader`'s verdicts, each fed a decode vector of
+    PBF_FRAMING_VECTORS.json moved off what libds's reader does: the
+    container, the atoms, the terminal either way, and a complete container
+    marked as one protobuf refuses, which the strict reading accepts."""
+    from pyds import atoms
+
+    from runner import PBF_VECTORS, _pbf_check_reader
+
+    vectors = json.loads(PBF_VECTORS.read_text())["decode"]["vectors"]
+
+    def check(v: dict) -> str | None:
+        return _pbf_check_reader(atoms, v, bytes.fromhex(v["hex"]),
+                                 [a["field"] for a in v["atoms"]])
+
+    eof = [v for v in vectors if v["terminal"] == "eof"]
+    cut = [v for v in eof if v["protobuf"] == "refuses"]
+    whole = [v for v in eof if v["protobuf"] != "refuses"]
+    bad = [v for v in vectors if v["terminal"] == "malformed"]
+    assert cut and whole and bad, "the corpus lacks a row of one shape"
+    for v in (cut[0], whole[0], bad[0]):
+        assert check(v) is None, v["name"]
+    v = cut[0]
+    assert "container is" in check({**v, "container": "nothing"})
+    assert "vector says" in check(
+        {**v, "atoms": [*v["atoms"], {"field": 1, "body_len": 0, "next": 0}]})
+    assert "calls malformed" in check({**v, "terminal": "malformed"})
+    assert "ends at EOF" in check({**bad[0], "terminal": "eof"})
+    assert "accepted a truncated container" in check(
+        {**whole[0], "protobuf": "refuses"})
+
+
+# `_run_pbf_framing`'s checks, each fed a copy of PBF_FRAMING_VECTORS.json moved
+# off what libds and protobuf do with its bytes, in place of the corpus. The
+# two live carriers must pass on the corpus as it stands. What only a
+# disagreement between pyds's registry and `atom.proto`, or between libds's
+# reader and protobuf's, reaches (no Atom field of the number; protobuf naming
+# other atoms than the row) no corpus edit moves: the `registries` gate holds
+# the first, and the reader check the second's rows.
+_PBF_ENCODE = "RFCS.19.1.encode"
+_PBF_DECODE = "RFCS.19.2.decode"
+
+
+def _pbf_row(group: str, name: str, **change):
+    """A corpus edit: the `group` row named `name` with `change` applied."""
+    def edit(corpus: dict) -> None:
+        for v in corpus[group]["vectors"]:
+            if v["name"] == name:
+                v.update(change)
+                return
+        raise AssertionError(f"PBF_FRAMING_VECTORS.json has no {group} row {name}")
+    return edit
+
+
+def _pbf_agreeing_only(corpus: dict) -> None:
+    """A corpus edit: the decode rows without a truncation protobuf refuses."""
+    corpus["decode"]["vectors"] = [
+        v for v in corpus["decode"]["vectors"]
+        if not (v["terminal"] == "eof" and v["protobuf"] == "refuses")]
+
+
+# A ClockAdvance whose `seq` is written as an explicit 0. libds frames it as the
+# hand-computed prefix says; protobuf drops a proto3 default on serializing, so
+# the container it rebuilds is two bytes short.
+_PBF_EXPLICIT_ZERO = {"name": "clock_advance_explicit_zero", "atom": "ClockAdvance",
+                      "field": 3, "body_hex": "0800", "prefix_hex": "0a041a02",
+                      "protobuf_checked": True}
+
+
+@pytest.mark.parametrize("carrier, edit, says", [
+    pytest.param(_PBF_ENCODE, lambda c: c.update(format_major=2), "not 3",
+                 id="format-major"),
+    pytest.param(_PBF_ENCODE, lambda c: c.update(fuzz={"vectors": []}),
+                 "have no driver", id="unclaimed-group"),
+    pytest.param(_PBF_ENCODE, _pbf_row("encode", "fact_assert_empty", prefix_hex="0a020a01"),
+                 "encode/fact_assert_empty: libds framed", id="encode-prefix"),
+    pytest.param(_PBF_ENCODE, _pbf_row("encode", "fact_assert_empty", atom="FactRetract"),
+                 "pyds's registry puts FactRetract at 2", id="encode-registry"),
+    pytest.param(_PBF_ENCODE, lambda c: c["encode"]["vectors"].append(_PBF_EXPLICIT_ZERO),
+                 "encode/clock_advance_explicit_zero: protobuf's own serializer disagrees",
+                 id="encode-protobuf"),
+    pytest.param(_PBF_ENCODE, lambda c: c["encode"].update(vectors=[]),
+                 "ran nothing", id="encode-nothing"),
+    pytest.param(_PBF_DECODE, _pbf_row("decode", "dsc_header_only", container="stream"),
+                 "decode/dsc_header_only: container is", id="decode-reader"),
+    pytest.param(_PBF_DECODE, _pbf_row("decode", "empty_atom_is_malformed", protobuf="refuses"),
+                 "says protobuf refuses these bytes and it parsed them",
+                 id="decode-protobuf-parsed"),
+    pytest.param(_PBF_DECODE, _pbf_row("decode", "group_wire_type_is_malformed",
+                                       protobuf="accepts"),
+                 "says protobuf accepts these bytes; it raised", id="decode-protobuf-raised"),
+    pytest.param(_PBF_DECODE, _pbf_agreeing_only,
+                 "no vector exercises ['ds_weaker_truncation']", id="decode-divergence"),
+])
+def test_each_pbf_framing_check_fails_a_doctored_corpus(
+        carrier, edit, says, monkeypatch) -> None:
+    import os
+    import tempfile
+
+    import runner
+
+    t = _vector(carrier)
+    assert run_test(t).status == "passed", f"{carrier} no longer passes as written"
+    corpus = json.loads(runner.PBF_VECTORS.read_text())
+    edit(corpus)
+    scratch = Path(os.environ["DS_MERCURY_SCRATCH"])
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as work:
+        doctored = Path(work) / runner.PBF_VECTORS.name
+        doctored.write_text(json.dumps(corpus))
+        monkeypatch.setattr("runner.PBF_VECTORS", doctored)
+        result = run_test(t)
+    assert result.status == "failed" and says in result.detail, result.detail
+
+
+def test_a_pbf_corpus_that_does_not_parse_fails_the_run(monkeypatch) -> None:
+    import os
+    import tempfile
+
+    import runner
+
+    t = _vector(_PBF_ENCODE)
+    scratch = Path(os.environ["DS_MERCURY_SCRATCH"])
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=scratch) as work:
+        doctored = Path(work) / runner.PBF_VECTORS.name
+        doctored.write_text("{")
+        monkeypatch.setattr("runner.PBF_VECTORS", doctored)
+        result = run_test(t)
+    assert result.status == "failed" and \
+        "cannot read PBF_FRAMING_VECTORS.json" in result.detail, result.detail
+
+
+def test_rcts_1_2_28__a_step_after_the_halting_one_fails_the_replay() -> None:
+    """[RCTS.1.2.21]: on a `replay_determinism` fixture with `tamper`, the step
+    during which the engine halts must be the last."""
+    t = _vector(_HALTED_REPLAY)
+    steps = [*t.expect["steps"], {"op": "set", "now_ns": 1}]
+    result = _with(t, steps=steps)
+    assert result.status == "failed" and \
+        "the halting step must be the last" in result.detail, result.detail
+
+
+# The checks of `hash_order_independence`, `rfcs_artefact_strip`,
+# `rewrite_withdraw_cause` and the logical driver that a fixture can reach,
+# each fed one it must fail. What only a runtime that parts from itself
+# reaches (two insertion orders firing apart, an envelope off the host's
+# asserts, libds's reader refusing libds's recording) no expectation moves.
+_HASH_ORDER = "LCON.2.4.1"
+_STRIP = "LFST.8.2"
+_UNKNOWN_CAUSE = "RFCS.7a.2_unknown_cause_is_carried"
+_INTROSPECTION = "LCON.4.5.1"
+
+
+@pytest.mark.parametrize("carrier, changes, says", [
+    (_HASH_ORDER, {"orders": [[1, 2, 3]]}, "needs >=2 insertion orders"),
+    (_HASH_ORDER, {"expected_fire_order": ["r_beta", "r_alpha"]},
+     "!= expected ['r_beta', 'r_alpha']"),
+    (_STRIP, {"steps": []}, "no FactAssert atom recorded"),
+    (_STRIP, {"steps": [{"op": "assert", "schema": "Reading",
+                         "slots": {"sensor": "dev1"}, "corr_from_call": 0}]},
+     "corr_from_call 0: only 0 call(s)"),
+    (_UNKNOWN_CAUSE, {"rewrite_withdraw_cause": {"index": 1, "cause": 4}},
+     "the run has no withdrawal 1"),
+    (_INTROSPECTION, {"kind": "no_such_kind"},
+     "unknown logical expect.kind `no_such_kind`"),
+    (_INTROSPECTION, {"checks": [{"surface": "agenda"}]}, "RCTS.1.2.26"),
+])
+def test_each_runtime_and_logical_check_fails_a_fixture_off_the_run(
+        carrier, changes, says) -> None:
+    t = _vector(carrier)
+    assert run_test(t).status == "passed", f"{carrier} no longer passes as written"
+    result = _with(t, **changes)
+    assert result.status == "failed" and says in result.detail, result.detail
+
+
 def test_rcts_1_2_30__every_carrier_in_the_corpus_is_well_formed() -> None:
-    """Over the whole corpus, deprecated fixtures included."""
+    """Over the whole corpus."""
     carriers = [t for t in _ALL_TESTS if "expected_pump_statuses" in t.expect]
     assert carriers
     bad = [f"{_where(t)}: {why}" for t in carriers
@@ -1650,6 +2200,61 @@ def test_rcts_1_2_29__published_asserted_at_of_its_shape_is_admitted() -> None:
         "engines": _ENGINES})) is None
 
 
+# `test_behave.m`'s `RCTS.1.2.29:expected_external_statuses ...` checks admit,
+# refuse and judge the same cases.
+@pytest.mark.parametrize("category, expect, says", [
+    ("logical", {"expected_external_statuses": []}, "cross-tier fixture's alone"),
+    ("cross-tier", {"engines": _ENGINES, "expected_external_statuses": {}},
+     "not an array of integers"),
+    ("cross-tier", {"engines": _ENGINES, "expected_external_statuses": [1]},
+     "not an array of integers"),
+    ("cross-tier", {"engines": _ENGINES, "expected_external_statuses": [True]},
+     "not an array of integers"),
+    ("cross-tier", {"engines": _ENGINES, "expected_external_statuses": ["-219"]},
+     "not an array of integers"),
+    ("cross-tier", {"engines": _ENGINES, "expected_external_statuses": [-219.0]},
+     "not an array of integers"),
+])
+def test_rcts_1_2_29__expected_external_statuses_off_its_shape_fails(
+        category, expect, says) -> None:
+    why = _external_statuses_refusal(_steps_case(category, expect))
+    assert why is not None and says in why and "RCTS.1.2.29" in why, why
+
+
+def test_rcts_1_2_29__expected_external_statuses_of_its_shape_is_admitted() -> None:
+    assert _external_statuses_refusal(_steps_case("cross-tier", {
+        "engines": _ENGINES, "expected_external_statuses": [0, -219]})) is None
+    assert _external_statuses_refusal(_steps_case("cross-tier", {
+        "engines": _ENGINES, "expected_external_statuses": []})) is None
+    assert _external_statuses_refusal(_steps_case("cross-tier", {
+        "engines": _ENGINES})) is None
+
+
+def test_rcts_1_2_29__the_records_statuses_must_be_the_array() -> None:
+    assert _external_statuses_mismatch([0, -219], [0, -219]) is None
+    for got in ([0, 0], [-219, 0], [0], [0, -219, 0]):
+        assert _external_statuses_mismatch([0, -219], got) is not None, got
+
+
+def test_rcts_1_2_29__without_the_field_a_refused_record_fails() -> None:
+    why = _external_statuses_mismatch(None, [-101])
+    assert why is not None and "RCTS.1.2.29" in why, why
+    assert _external_statuses_mismatch(None, [0, 0]) is None
+    assert _external_statuses_mismatch(None, []) is None
+
+
+def test_rcts_1_2_29__a_delivery_that_stopped_after_an_assert_fails() -> None:
+    """A record whose call asserted a fact before its status came back
+    stopped part way ([NCBK.10.4]), whatever its entry; one refused whole
+    delivered no `fact_assert`."""
+    from types import SimpleNamespace as Ev
+    assert _external_delivery_stopped([Ev(kind="fact_assert")])
+    assert _external_delivery_stopped(
+        [Ev(kind="tick"), Ev(kind="fact_assert"), Ev(kind="fact_assert")])
+    assert not _external_delivery_stopped([])
+    assert not _external_delivery_stopped([Ev(kind="tick")])
+
+
 def _external(at: int | None) -> bytes:
     from pyds.proto import fact_external_pb2
     fe = fact_external_pb2.FactExternal(schema="Out")
@@ -1738,8 +2343,7 @@ def test_rcts_1_2_29__an_unset_wall_clock_publishes_no_instant() -> None:
 
 
 def test_every_dead_rules_expected_names_a_rule_of_its_fixture() -> None:
-    """Over the whole corpus, so a typo in a fixture that is not run here
-    (`compiler`, or a deprecated one) is caught too."""
+    """Over every fixture this harness reads."""
     bad = []
     for t in _ALL_TESTS:
         if not t.dead_rules_expected:
@@ -1781,6 +2385,33 @@ def test_rcts_1_2_10__event_sequence_keeps_stream_order() -> None:
     ) != want
 
 
+@pytest.mark.parametrize("value", ["does not apply", "", True, None, {}])
+def test_rcts_1_2_12__a_fixture_carrying_deprecated_is_malformed(value) -> None:
+    """A fixture that does not apply is deleted, so the member makes any
+    fixture malformed, whatever its value, and the fixture is refused rather
+    than skipped. It is refused before [RCTS.1.2.14]'s check, as
+    `test_conformance.m`'s `rcts_fixture_format` orders them. The control,
+    the same fixture without the member, is well formed and runs."""
+    t = _loaded(json.dumps({**_WELL_FORMED, "deprecated": value,
+                            "stdlib": True}))
+    assert _format_refusal(t) == ("RCTS.1.2.12", _RCTS_1_2_12_WHY)
+    result = run_test(t)
+    assert result.status == "failed" and "RCTS.1.2.12" in result.detail, result
+    assert _format_refusal(_loaded(json.dumps(_WELL_FORMED))) is None
+
+
+def test_rcts_1_2_12__no_fixture_in_the_corpus_carries_deprecated() -> None:
+    """Over every fixture this harness reads, but the `malformed_fixture`
+    vector that carries it to be refused
+    (`logical/RCTS.1.2.12_deprecated_on_a_logical_fixture_refused`).
+    The run fails every other such fixture, here and in `test_conformance.m`,
+    which judges the `compiler` category; this names them all at once."""
+    bad = [_where(t) for t in _ALL_TESTS if t.has_deprecated_key
+           and not (t.expect.get("kind") == "malformed_fixture"
+                    and t.expect.get("reason") == "RCTS.1.2.12")]
+    assert not bad, bad
+
+
 @pytest.mark.parametrize("value", [True, False, None, "yes"])
 def test_rcts_1_2_14__a_fixture_carrying_stdlib_is_malformed(value) -> None:
     """The standard library is on every fixture's search path, so the key is
@@ -1804,6 +2435,42 @@ def test_rcts_1_2_14__a_library_the_standard_library_supplies_is_malformed() -> 
         {**_WELL_FORMED, "libraries": {"widgets": lib}}))) is None
 
 
+@pytest.mark.parametrize("libraries", [[], "a", None, 1])
+def test_rcts_1_2_13__a_libraries_that_is_not_an_object_is_malformed(
+        libraries) -> None:
+    refusal = _format_refusal(_loaded(json.dumps(
+        {**_WELL_FORMED, "libraries": libraries})))
+    assert refusal == ("RCTS.1.2.13", "`libraries` is not an object")
+
+
+@pytest.mark.parametrize("value", [1, None, {}, [], [""], ["", 1],
+                                   ["", ""], ["", "", ""]])
+def test_rcts_1_2_13__a_library_that_is_no_source_is_malformed(value) -> None:
+    """Neither a source nor an array of two or more is refused, naming the
+    library; an array of two or more is refused too, since it is the
+    `compiler` category's alone and this harness judges none. Each is refused
+    before [RCTS.1.2.14]'s check, as `test_conformance.m`'s
+    `rcts_fixture_format` orders them. The control, a source, is well formed,
+    and its library is read."""
+    refusal = _format_refusal(_loaded(json.dumps(
+        {**_WELL_FORMED, "libraries": {"ha": value}, "stdlib": True})))
+    assert refusal is not None
+    clause, why = refusal
+    assert clause == "RCTS.1.2.13" and "`ha`" in why, why
+    sources = (isinstance(value, list) and len(value) >= 2
+               and all(isinstance(v, str) for v in value))
+    assert ("`logical`" in why) == sources, why
+    t = _loaded(json.dumps({**_WELL_FORMED, "libraries": {"ha": "x"}}))
+    assert _format_refusal(t) is None
+    assert t.libraries == {"ha": "x"}
+
+
+def test_rcts_1_2_13__a_refused_library_map_is_not_read() -> None:
+    """The map of a fixture refused under [RCTS.1.2.13] reaches no compile."""
+    t = _loaded(json.dumps({**_WELL_FORMED, "libraries": {"ha": ["", ""]}}))
+    assert t.libraries is None and t.libraries_malformed is not None
+
+
 @pytest.mark.parametrize("files", [{}, {"main.dstest": ""}, "not even an object"])
 def test_rcts_1_2_35__files_on_a_fixture_this_harness_judges_is_malformed(
         files) -> None:
@@ -1824,17 +2491,312 @@ def test_rcts_1_2_35__no_fixture_this_harness_judges_carries_files() -> None:
     """Over the corpus this harness reads, but the `malformed_fixture` vectors
     that carry the field to be refused."""
     bad = [_where(t) for t in _ALL_TESTS if t.has_files_key
-           and t.category != "compiler"
            and not (t.expect.get("kind") == "malformed_fixture"
                     and t.expect.get("reason") == "RCTS.1.2.35")]
     assert not bad, bad
 
 
 def test_rcts_1_2_14__no_fixture_in_the_corpus_carries_stdlib() -> None:
-    """Over the whole corpus, deprecated fixtures included, but the
-    `malformed_fixture` vector that carries it to be refused
-    (`compiler/RCTS.1.2.14_stdlib_key_retired`)."""
+    """Over every fixture this harness reads, but
+    the `malformed_fixture` vector that carries it to be refused
+    (`logical/RCTS.1.2.14_stdlib_key_on_a_logical_fixture_retired`).
+    `test_conformance.m`'s `corpus_files_check` holds the `compiler`
+    category."""
     bad = [_where(t) for t in _ALL_TESTS if t.has_stdlib_key
            and not (t.expect.get("kind") == "malformed_fixture"
                     and t.expect.get("reason") == "RCTS.1.2.14")]
     assert not bad, bad
+
+
+# The logical driver's comparisons, each fed a fixture it must fail. The
+# carrier is the first live `logical` vector of the kind that states what is
+# moved, so a check no vector states fails here by name rather than passing
+# unchecked. A strictly rising `seq` and a header field pyds does not report
+# are what only a runtime or binding that parts from the spec reaches.
+def _carrier(category: str, kind: str, pred) -> ConformanceTest:
+    found = [t for t in _ALL_TESTS if t.category == category
+             and t.expect.get("kind") == kind and pred(t)]
+    assert found, f"no live {category} {kind} vector states what the check reads"
+    return found[0]
+
+
+def _logical_carrier(kind: str, pred) -> ConformanceTest:
+    return _carrier("logical", kind, pred)
+
+
+def _checks_stating(member: str, value=None):
+    """A carrier predicate: a check carrying `member` (equal to `value`, when
+    one is given)."""
+    def pred(t: ConformanceTest) -> bool:
+        return any(member in c and (value is None or c[member] == value)
+                   for c in t.expect.get("checks", []))
+    return pred
+
+
+def _first_check_changed(member: str, change, value=None):
+    """`expect` changes: the first check `_checks_stating(member, value)`
+    finds, changed by `change`."""
+    def changes(t: ConformanceTest) -> dict:
+        checks = [dict(c) for c in t.expect["checks"]]
+        i = next(i for i, c in enumerate(checks) if member in c
+                 and (value is None or c[member] == value))
+        checks[i] = change(checks[i])
+        return {"checks": checks}
+    return changes
+
+
+def _stating(field: str):
+    return lambda t: bool(t.expect.get(field))
+
+
+def _fires_a_rule(t: ConformanceTest) -> bool:
+    """Some rule of the fixture is not listed dead, so it fired: the carrier
+    passes, and [RCTS.1.2.17] judges its firings."""
+    return "\nrule " in f"\n{t.rules_ds}" and not t.dead_rules_expected
+
+
+_LOGICAL_CASES = [
+    pytest.param("header_field_eq", _checks_stating("equals"),
+                 _first_check_changed("equals",
+                                      lambda c: {**c, "equals": "not-this"}),
+                 ": want 'not-this'", id="header-equals"),
+    pytest.param("header_field_eq", _checks_stating("present"),
+                 _first_check_changed("present",
+                                      lambda c: {**c, "present": not c["present"]}),
+                 "want present=", id="header-present"),
+    pytest.param("header_field_eq", _checks_stating("byte_len"),
+                 _first_check_changed("byte_len",
+                                      lambda c: {**c, "byte_len": c["byte_len"] + 1}),
+                 "byte_len: want", id="header-byte-len"),
+    pytest.param("introspection_assert", _checks_stating("surface", "fact_count"),
+                 _first_check_changed("surface",
+                                      lambda c: {**c, "equals": c["equals"] + 1},
+                                      "fact_count"),
+                 "introspection fact_count: want", id="fact-count"),
+    pytest.param("introspection_assert", _checks_stating("surface", "justifiers"),
+                 _first_check_changed("surface",
+                                      lambda c: {**c, "expect_rules":
+                                                 [*c["expect_rules"], "no_such_rule"]},
+                                      "justifiers"),
+                 "justifiers(fact_id=", id="justifiers"),
+    pytest.param("introspection_assert",
+                 _checks_stating("surface", "justifier_count"),
+                 _first_check_changed("surface",
+                                      lambda c: {**c, "count": c["count"] + 1},
+                                      "justifier_count"),
+                 "justifier_count(fact_id=", id="justifier-count"),
+    pytest.param("introspection_assert", _checks_stating("surface", "rete_network"),
+                 _first_check_changed("surface",
+                                      lambda c: {**c, "min_nodes": 10 ** 9},
+                                      "rete_network"),
+                 "rete_network nodes: want >=", id="rete-nodes"),
+    pytest.param("introspection_assert", _checks_stating("surface", "rete_network"),
+                 _first_check_changed("surface",
+                                      lambda c: {**c, "min_nodes": 0,
+                                                 "min_edges": 10 ** 9},
+                                      "rete_network"),
+                 "rete_network edges: want >=", id="rete-edges"),
+    pytest.param("introspection_assert",
+                 _checks_stating("surface", "slot_schema_ref"),
+                 _first_check_changed("surface",
+                                      lambda c: {**c, "slot": "no_such_slot"},
+                                      "slot_schema_ref"),
+                 "slot_schema_ref: no slot", id="schema-ref-no-slot"),
+    pytest.param("introspection_assert",
+                 _checks_stating("surface", "slot_schema_ref"),
+                 _first_check_changed("surface",
+                                      lambda c: {**c, "equals": "NoSuchSchema"},
+                                      "slot_schema_ref"),
+                 "want 'NoSuchSchema'", id="schema-ref-equals"),
+    pytest.param("introspection_assert", _stating("add_schema_ref"),
+                 lambda t: {"add_schema_ref": {**t.expect["add_schema_ref"],
+                                               "slot": "no_such_slot"}},
+                 "has no site in this artefact", id="add-schema-ref-site"),
+    pytest.param("event_seq_monotonic", lambda t: True,
+                 lambda t: {"min_events": 10 ** 9},
+                 "too few events captured", id="monotonic-min-events"),
+    pytest.param("event_seq_monotonic", _stating("expected_seq_step"),
+                 lambda t: {"expected_seq_step": t.expect["expected_seq_step"] + 1},
+                 "seq step at index", id="monotonic-seq-step"),
+    pytest.param("event_seq_monotonic", _stating("expected_clocks"),
+                 lambda t: {"expected_clocks": [t.expect["expected_clocks"][0] + 1,
+                                                *t.expect["expected_clocks"][1:]]},
+                 "expected_clocks prefix mismatch", id="monotonic-clocks"),
+    pytest.param("rule_fire_order", lambda t: True,
+                 lambda t: {"expected_rule_names":
+                            [*t.expect["expected_rule_names"], "no_such_rule"]},
+                 "rule fire order: want", id="rule-fire-order"),
+    pytest.param("log_message_sequence", lambda t: True,
+                 lambda t: {"expected_messages":
+                            [*t.expect["expected_messages"], "no such message"]},
+                 "log message sequence: want", id="log-messages"),
+    pytest.param("event_kinds_forbidden", _fires_a_rule,
+                 lambda t: {"forbidden_kinds":
+                            [*t.expect["forbidden_kinds"], "rule_fire_begin"]},
+                 "forbidden kinds appeared in stream", id="forbidden-kinds"),
+    pytest.param("event_sequence_strict", _stating("expected_kinds"),
+                 lambda t: {"expected_kinds": [*t.expect["expected_kinds"],
+                                               t.expect["expected_kinds"][-1]]},
+                 "strict mismatch", id="strict-sequence"),
+    pytest.param("event_sequence", _stating("expected_kinds"),
+                 lambda t: {"expected_kinds": [*t.expect["expected_kinds"],
+                                               t.expect["expected_kinds"][-1]]},
+                 "the stream's events of the stated kinds are", id="projection"),
+]
+
+
+@pytest.mark.parametrize("kind, pred, changes, says", _LOGICAL_CASES)
+def test_each_logical_comparison_fails_a_fixture_off_the_run(
+        kind, pred, changes, says) -> None:
+    t = _logical_carrier(kind, pred)
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    result = _with(t, **changes(t))
+    assert result.status == "failed" and says in result.detail, \
+        f"{t.id}: {result.detail}"
+
+
+# The adapter, adapter_mock, temporal and cross-tier drivers' comparisons,
+# each fed a fixture it must fail, on the same terms as the logical driver's
+# above.
+def _first_entry_changed(field: str, member: str | None, change):
+    """`expect` changes: the first entry of the list `field` (carrying
+    `member`, when one is given) changed by `change`."""
+    def changes(t: ConformanceTest) -> dict:
+        entries = [dict(e) for e in t.expect[field]]
+        i = next(i for i, e in enumerate(entries) if member is None or member in e)
+        entries[i] = change(entries[i])
+        return {field: entries}
+    return changes
+
+
+def _entry_stating(field: str, member: str):
+    return lambda t: any(member in e for e in t.expect.get(field) or [])
+
+
+def _one_more(field: str):
+    """`expect` changes: the list `field` with its last entry stated twice."""
+    return lambda t: {field: [*t.expect[field], t.expect[field][-1]]}
+
+
+def _has_assert_step(t: ConformanceTest) -> bool:
+    return any(s.get("op") == "assert" for s in t.expect.get("steps", []))
+
+
+def _unmatched_correlation(t: ConformanceTest) -> dict:
+    """`expect` changes: the steps with a copy of the first assert, appended,
+    taking its correlation from a call the run never made ([RCTS.1.2.28])."""
+    first = next(s for s in t.expect["steps"] if s.get("op") == "assert")
+    return {"steps": [*t.expect["steps"], {**first, "corr_from_call": 999}]}
+
+
+_DRIVER_CASES = [
+    pytest.param("adapter", "adapter_calls", _stating("expected_calls"),
+                 _one_more("expected_calls"), "call count: want", id="calls-count"),
+    pytest.param("adapter", "adapter_calls", _stating("expected_calls"),
+                 _first_entry_changed("expected_calls", None,
+                                      lambda e: {**e, "service": "no.such"}),
+                 "call[0] service: want 'no.such'", id="calls-service"),
+    pytest.param("adapter", "adapter_calls", _stating("expected_calls"),
+                 _first_entry_changed("expected_calls", None,
+                                      lambda e: {**e, "correlation": "not-this"}),
+                 "call[0] correlation: want 'not-this'", id="calls-correlation"),
+    pytest.param("adapter", "adapter_calls", _stating("expected_calls"),
+                 _first_entry_changed("expected_calls", None,
+                                      lambda e: {**e, "body": {**e.get("body", {}),
+                                                               "no_such_arg": 1}}),
+                 "call[0] body: want", id="calls-body"),
+    pytest.param("adapter", "adapter_cache_sets", _stating("expected_sets"),
+                 _one_more("expected_sets"), "cache_set count: want",
+                 id="sets-count"),
+    pytest.param("adapter", "adapter_cache_sets", _stating("expected_sets"),
+                 _first_entry_changed("expected_sets", None,
+                                      lambda e: {**e, "key": "not-this"}),
+                 "cache_set[0] key: want 'not-this'", id="sets-key"),
+    pytest.param("adapter", "adapter_cache_sets",
+                 _entry_stating("expected_sets", "value_json"),
+                 _first_entry_changed("expected_sets", "value_json",
+                                      lambda e: {**e, "value_json": '"not-this"'}),
+                 "value_json: want '\"not-this\"'", id="sets-value-json"),
+    pytest.param("adapter", "adapter_cache_sets",
+                 _entry_stating("expected_sets", "value"),
+                 _first_entry_changed("expected_sets", "value",
+                                      lambda e: {**e, "value": "not-this"}),
+                 "] value: want not-this", id="sets-value"),
+    pytest.param("adapter", "adapter_cache_sets",
+                 _entry_stating("expected_sets", "ttl_ns"),
+                 _first_entry_changed("expected_sets", "ttl_ns",
+                                      lambda e: {**e, "ttl_ns": e["ttl_ns"] + 1}),
+                 "] ttl_ns: want", id="sets-ttl"),
+    pytest.param("adapter", "adapter_cache_deletes", _stating("expected_keys"),
+                 lambda t: {"expected_keys": [*t.expect["expected_keys"],
+                                              "no-such-key"]},
+                 "cache_delete keys: want", id="deletes-keys"),
+    pytest.param("adapter", "adapter_calls", _stating("expected_calls"),
+                 lambda t: {"kind": "no_such_kind"},
+                 "unknown adapter expect.kind `no_such_kind`", id="adapter-kind"),
+    pytest.param("adapter", "adapter_mock", _stating("expected_logs"),
+                 lambda t: {"expected_logs": [*t.expect["expected_logs"],
+                                              "no such message"]},
+                 "continuation logs: want", id="mock-logs"),
+    pytest.param("adapter", "adapter_mock", lambda t: True,
+                 lambda t: {"expected_call_count": 10 ** 6},
+                 "call count: want 1000000", id="mock-call-count"),
+    pytest.param("adapter", "adapter_mock", lambda t: True,
+                 lambda t: {"fact_count_after": 10 ** 6},
+                 "fact_count_after: want 1000000", id="mock-fact-count"),
+    pytest.param("adapter", "adapter_mock", _has_assert_step,
+                 _unmatched_correlation, "corr_from_call 999:", id="mock-step"),
+    pytest.param("temporal", "temporal_sequence", lambda t: True,
+                 lambda t: {"fact_count_after": t.expect["fact_count_after"] + 1},
+                 "fact_count_after: want", id="temporal-fact-count"),
+    pytest.param("temporal", "temporal_sequence", _has_assert_step,
+                 _unmatched_correlation, "corr_from_call 999:", id="temporal-step"),
+    pytest.param("temporal", "temporal_sequence", lambda t: True,
+                 lambda t: {"kind": "no_such_kind"},
+                 "unknown temporal expect.kind `no_such_kind`", id="temporal-kind"),
+    pytest.param("cross-tier", "cross_tier_fact_counts", lambda t: True,
+                 lambda t: {"engine_fact_counts_after": _first_bumped(
+                     t.expect["engine_fact_counts_after"])},
+                 "fact_count: want", id="cross-fact-count"),
+    pytest.param("cross-tier", "cross_tier_fact_counts", lambda t: True,
+                 lambda t: {"engine_fact_counts_after": {
+                     **t.expect["engine_fact_counts_after"], "no_such_engine": 0}},
+                 "references unknown engine `no_such_engine`",
+                 id="cross-fact-count-engine"),
+    pytest.param("cross-tier", "cross_tier_per_engine_event_counts",
+                 lambda t: True,
+                 lambda t: {"expected_event_counts": {
+                     **t.expect["expected_event_counts"],
+                     **_first_engine_kind_bumped(t.expect["expected_event_counts"])}},
+                 "count: want", id="cross-event-count"),
+    pytest.param("cross-tier", "cross_tier_fact_counts", _has_assert_step,
+                 _unmatched_correlation, "corr_from_call 999:", id="cross-step"),
+    pytest.param("cross-tier", "cross_tier_fact_counts",
+                 lambda t: not {"expected_pump_statuses",
+                                "expected_published_asserted_at"} & set(t.expect),
+                 lambda t: {"kind": "no_such_kind"},
+                 "unknown cross-tier expect.kind `no_such_kind`", id="cross-kind"),
+]
+
+
+def _first_bumped(counts: dict) -> dict:
+    """`counts` with its first engine's count one more."""
+    first = next(iter(counts))
+    return {**counts, first: counts[first] + 1}
+
+
+def _first_engine_kind_bumped(counts: dict) -> dict:
+    """The first engine of `expected_event_counts` with its first kind's count
+    one more."""
+    engine = next(iter(counts))
+    return {engine: _first_bumped(counts[engine])}
+
+
+@pytest.mark.parametrize("category, kind, pred, changes, says", _DRIVER_CASES)
+def test_each_adapter_temporal_and_cross_tier_comparison_fails_a_fixture_off_the_run(
+        category, kind, pred, changes, says) -> None:
+    t = _carrier(category, kind, pred)
+    assert run_test(t).status == "passed", f"{t.id} no longer passes as written"
+    result = _with(t, **changes(t))
+    assert result.status == "failed" and says in result.detail, \
+        f"{t.id}: {result.detail}"

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 # SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
-"""VENDOR1 — fetch, verify and build the pinned dependency set.
+"""Fetch, verify and build the pinned dependency set.
 
 `vendor/deps.lock` pins the four projects whose bytes end up inside
 `libds.a`: Abseil -> RE2, protobuf -> protobuf-c. This module turns a row of
@@ -10,8 +10,8 @@ a Product with a digest.
 
 ## Why these are build-unit steps and not Dockerfile RUNs
 
-`ds-check` vendors Abseil and RE2 inside its Dockerfile today, and that works,
-but the dependency is then INVISIBLE TO THE STEP KEY: bumping RE2 would not
+Vendoring Abseil and RE2 inside a Dockerfile works, but the dependency is
+then INVISIBLE TO THE STEP KEY: bumping RE2 would not
 invalidate `libds.a`, because the only thing the key sees is a compiler flag
 that did not change. A pin nothing can invalidate is a pin in name only.
 
@@ -20,12 +20,12 @@ As build-unit steps, each vendored library is an ordinary Product with a digest,
 is the property that makes [LREG.7.1] ("RE2 IS DS's regex") checkable rather
 than aspirational.
 
-## The store, and the mistake it is copied from
+## The store, and the mistake it must not make
 
-`/ds-cache` is ONE host directory mounted into every image, and for as long as
-a libds archive store keyed on (sources ⊕ knobs), an archive built by jammy's
-gcc 11.4 answered a lookup made by trixie's gcc 14.2 (LIBDSSTORE1). The same directory now serves
-glibc and musl containers on the same host, so the key here carries the source
+`/ds-cache` is ONE host directory mounted into every image. A store keyed on
+(sources ⊕ knobs) alone would answer a lookup made by trixie's gcc 14.2 with an
+archive built by jammy's gcc 11.4. The directory serves glibc and musl
+containers on the same host, so the key here carries the source
 digest AND the toolchain identity AND the platform (arch + libc). Two lineages
 building RE2 from identical sources produce two entries, not one race.
 
@@ -33,9 +33,9 @@ building RE2 from identical sources produce two entries, not one race.
 
 A digest mismatch raises. There is no "warn and continue", and no fallback to
 the system library — a fallback would let the build produce a `libds.a` linked
-against something nobody pinned while every check downstream stayed green, which
-is the exact shape of BUCASAN1 and of the `SOURCE_DATE_EPOCH` fallback that
-reproduced nine tarballs stamped 1970.
+against something nobody pinned while every check downstream stayed green — a
+check passing over what it never tested, as a `SOURCE_DATE_EPOCH` fallback
+stamps a tarball 1970 and reports success.
 """
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 HERE = Path(__file__).resolve().parent
 LOCK = HERE.parents[1] / "vendor" / "deps.lock"
 
-# ── what we compile FOR, where the machine name does not say it (RV64ISA1) ───
+# ── what we compile FOR, where the machine name does not say it ──────────────
 #
 # `riscv64` NAMES A MACHINE, NOT A TARGET. It is what `uname -m` reports and
 # what Docker calls the platform, and it says nothing about which extensions the
@@ -336,7 +336,7 @@ def lock(path: Path = LOCK) -> configparser.ConfigParser:
 def deps(cp: configparser.ConfigParser | None = None) -> list[str]:
     """The rows that are VENDORED DEPENDENCIES — `kind = dep` — in lock order.
 
-    deps.lock holds pins, and from BUCSIG1 P2 not every pin is a thing to build:
+    deps.lock holds pins, and not every pin is a thing to build:
     signature verification needs a trust anchor pinned the same way, and
     it is a fetched-and-pinned artifact rather than something baked into
     an image, so that it rotates by editing this file.
@@ -423,17 +423,16 @@ def store_key(name: str, row: configparser.SectionProxy,
               cp: configparser.ConfigParser | None = None) -> str:
     """(source digest ⊕ toolchain ⊕ platform ⊕ flags ⊕ EVERY DEPENDENCY'S KEY), hashed.
 
-    The source digest alone would be the LIBDSSTORE1 bug again: identical RE2
-    sources compiled by gcc 14.2 against glibc and by gcc 14.2 against musl are
-    not interchangeable archives, and one `/ds-cache` serves both.
+    The source digest alone would not do: identical RE2 sources compiled by gcc
+    14.2 against glibc and by gcc 14.2 against musl are not interchangeable
+    archives, and one `/ds-cache` serves both.
 
-    ## Why the dependencies are in here, which cost a release run to learn
+    ## Why the dependencies are in here
 
-    Without the recursion this function had LIBDSSTORE1's defect ITSELF. RE2's
-    key covered RE2's sources and the compiler — not Abseil's version — so when
-    the Abseil pin moved 20250127.0 -> 20250512.1 and back, RE2's key never
-    changed and the store returned an archive built against the OTHER Abseil.
-    The link failed with:
+    Without the recursion, RE2's key would cover RE2's sources and the
+    compiler — not Abseil's version — so when the Abseil pin moved and back,
+    RE2's key would not change and the store would return an archive built
+    against the OTHER Abseil. The link fails with:
 
         libre2.a(re2.cc.o): undefined reference to
         `AbslInternalSpinLockWake_lts_20250512'
@@ -494,7 +493,7 @@ def write_manifest(store: Path, cp: configparser.ConfigParser | None = None) -> 
     should not be deriving a key to find it.
 
     So the builder keeps the key (it still names the directory, so two builds
-    cannot collide in one store — LIBDSSTORE1 and VENDORKEY1 stay closed) and
+    cannot collide in one store) and
     publishes this instead.
     """
     cp = cp or lock()
@@ -731,8 +730,8 @@ def verify_signature(name: str, blob: Path, dest: Path,
     closes that, for the rows where upstream publishes anything.
 
     ROWS THAT PUBLISH NOTHING RETURN "" AND ARE NOT AN ERROR — three of the four
-    are `sig = none`, honestly, and pretending otherwise was RELSUM2's defect in
-    the opposite direction. A row that DECLARES a signature and cannot produce a
+    are `sig = none`, honestly, and pretending otherwise would be a negative
+    asserted because nobody looked. A row that DECLARES a signature and cannot produce a
     verified one is fatal.
 
     IDENTITY IS REQUIRED, and it is the whole point. `cosign verify-blob` with a
@@ -785,7 +784,7 @@ def fetch(name: str, dest: Path, cp: configparser.ConfigParser | None = None) ->
     """Download the pinned tarball, digest it, and check its signature — all
     before it is ever unpacked.
 
-    Order is the point, as it was for RELSUM1's Dockerfile checks: a tar of a
+    Order is the point, as it is for the Dockerfiles' checks: a tar of a
     substituted archive has already written into the tree by the time any later
     assertion could run. The signature check joins the digest check on the same
     side of `extract` for the same reason.
@@ -816,10 +815,8 @@ ATTEST_FILE = "vendor-attest.tsv"
 
 # The document this run writes its verdicts to. `main` sets it from the step's
 # declared Output so each vendor step gets its OWN file; ATTEST_FILE is the
-# fallback for a direct call. It used to be ATTEST_FILE unconditionally, which
-# meant all eight steps of a build appended to one path in one checkout — a race
-# at --jobs > 1 and, worse, a document in which one step's rows are
-# indistinguishable from another's.
+# fallback for a direct call. One shared path would be a race at --jobs > 1,
+# and a document in which one step's rows are indistinguishable from another's.
 _attest_path = ATTEST_FILE
 
 
@@ -840,11 +837,10 @@ def _installed_signer(prefix: Path) -> str:
 def _record_attestation(name: str, row, signer: str) -> None:
     """Append this row's provenance verdict to the step's attestation document.
 
-    BUCSIG1 P2b. Until now the verdict existed only in the line printed above —
-    which is a log, and a log is what §7.1 rejects for test results for exactly
-    this reason: it cannot be joined, replayed, or asserted against. The harness
-    parses this file into `Verified` / `Unverified` facts, so the `.buildstate`
-    records what was checked and against whom.
+    The line printed above is a log, which cannot be joined, replayed, or
+    asserted against. The harness parses this file into `Verified` /
+    `Unverified` facts, so the `.buildstate` records what was checked and
+    against whom.
 
     APPENDED, because one vendor step fetches one dependency but the same
     document accumulates across the deps a step pulls in; written into the step's
@@ -934,13 +930,12 @@ def dep_env(deps: list[Path]) -> dict[str, str]:
     if lib:
         env["LDFLAGS"] = " ".join(p for p in (lib, env.get("LDFLAGS", "")) if p)
     env["SOURCE_DATE_EPOCH"] = env.get("SOURCE_DATE_EPOCH", "0")
-    # MAKE, because `configure` RUNS MAKE ITSELF (VENDORBSD1, measured).
+    # MAKE, because `configure` RUNS MAKE ITSELF.
     #
-    # Spelling the recipe's make steps `gmake` was necessary and not sufficient:
+    # Spelling the recipe's make steps `gmake` is necessary and not sufficient:
     # protobuf-c's configure bootstraps its automatic-dependency-tracking
     # fragments by invoking `$MAKE`, defaulting to `make`, BEFORE any step of
-    # ours runs. On NetBSD that is BSD make, and the first real run of the
-    # netbsd row died in `config.status` with
+    # ours runs. On NetBSD that is BSD make, and `config.status` dies with
     #
     #     Something went wrong bootstrapping makefile fragments for automatic
     #     dependency tracking.  If GNU make was not used, consider re-running
@@ -950,7 +945,7 @@ def dep_env(deps: list[Path]) -> dict[str, str]:
     # the configure step covers every sub-make configure spawns, and on linux it
     # is the identity — `gnu_make()` returns "make" there.
     env["MAKE"] = gnu_make()
-    # THE TARGET IS STATED HERE TOO (RV64ISA1). These prefixes are linked into
+    # THE TARGET IS STATED HERE TOO. These prefixes are linked into
     # the artifacts libds ships, so an Abseil built for a different RISC-V
     # baseline than libds.a is the same trap one layer down — and worse, because
     # `find_package` would report success. `target_flags` is the one
@@ -972,7 +967,7 @@ _GMAKE_PLATFORMS = ("NetBSD", "OpenBSD", "FreeBSD", "DragonFly")
 
 
 def gnu_make() -> str:
-    """GNU make, under the name this platform gives it (VENDORBSD1).
+    """GNU make, under the name this platform gives it.
 
     protobuf-c is the only row of the four that is not cmake: its RELEASE
     tarball ships a generated `configure` and an autotools Makefile, and an
@@ -1329,7 +1324,7 @@ def recipe(name: str, src: Path, prefix: Path, deps: list[Path]) -> list[list[st
         # CMAKE_POSITION_INDEPENDENT_CODE=ON above.
         #
         # `gnu_make()` rather than a literal `make`: this is the one autotools
-        # row, and on the BSD guests base `make` cannot build it (VENDORBSD1).
+        # row, and on the BSD guests base `make` cannot build it.
         gmake = gnu_make()
         configure = [str(src / "configure"), f"--prefix={prefix}",
                      "--disable-shared", "--enable-static", "--with-pic"]
@@ -1426,19 +1421,19 @@ def build(name: str, *, work: Path, cp: configparser.ConfigParser | None = None,
     return prefix
 
 
-# ── the consumer API (VENDOR1 wiring, PROPOSAL §9.2) ─────────────────────────
+# ── the consumer API ─────────────────────────────────────────────────────────
 #
-# Six places used to reach for a system copy — the compile rules, the harness
-# link, the protoc steps, the cold-start plan, the tarball's libprotobuf-c.a and
-# its smoke link. They ask HERE rather than each re-deriving a path, for the
-# reason §3.1 gives about scattered pins: three copies, two updated.
+# Six places need a vendored prefix — the compile rules, the harness link, the
+# protoc steps, the cold-start plan, the tarball's libprotobuf-c.a and its
+# smoke link. They ask HERE rather than each re-deriving a path, so a pin has
+# one copy.
 #
 # Every one of these RAISES when a prefix is missing. That is the whole design.
 # The tempting alternative — fall back to the system library when the vendored
 # set is absent — produces a `libds.a` linked against something nobody pinned,
 # from a build that reported success, and no downstream check can tell the two
-# apart. It is BUCASAN1 (asan over an uninstrumented archive) and
-# SOURCE_DATE_EPOCH's fixed `0` in a third costume.
+# apart — the shape of asan over an uninstrumented archive, or of a
+# SOURCE_DATE_EPOCH that falls back to a fixed `0`.
 
 
 def prefixes(cp: configparser.ConfigParser | None = None,
@@ -1503,7 +1498,7 @@ def link_flags(cp: configparser.ConfigParser | None = None,
 def split_link_flags(flags: list[str]) -> tuple[list[Path], list[str]]:
     """Partition a static link line into (OUR archives, the platform's flags).
 
-    RELSELF1. The shipped `libds.a` folds the vendored objects in, so a consumer
+    The shipped `libds.a` folds the vendored objects in, so a consumer
     can link the tarball without owning our store — and to fold them in, the
     build needs the archive PATHS, not `-L`/`-l` pairs. Everything resolvable to
     a `.a` under one of our prefixes is ours and gets merged; everything else is
@@ -1513,8 +1508,8 @@ def split_link_flags(flags: list[str]) -> tuple[list[Path], list[str]]:
     carries `-lrt`, `-lpthread`, `-lm` and an absolute `/usr/lib/libexecinfo.so`
     alongside sixty of our `-labsl_*`. Merging a system library into a shipped
     archive would bake one machine's libc-adjacent objects into an artifact
-    meant for every machine of that platform — the LIBDSSTORE1 mistake with a
-    wider blast radius. Ours are identified by living under a store prefix, not
+    meant for every machine of that platform — one machine's build answering
+    for another's, with a wider blast radius. Ours are identified by living under a store prefix, not
     by name, because `-labsl_*` is a naming convention and a store path is a
     fact.
     """
@@ -1638,7 +1633,7 @@ def main(argv: list[str]) -> int:
     """
     global _attest_path
     # `--write-manifest` publishes what the store contains, for consumers that
-    # must not recompute a key with their own compiler (PROPOSAL §4). Separate
+    # must not recompute a key with their own compiler. Separate
     # from the build so it runs LAST, after `all` has verified every prefix: a
     # manifest written mid-build would advertise a store that is not there yet.
     if len(argv) == 2 and argv[1] == "--write-manifest":
@@ -1650,12 +1645,9 @@ def main(argv: list[str]) -> int:
         print(f"vendor: manifest -> {write_manifest(store)}", flush=True)
         return 0
     # THE OUTPUTS ARRIVE AS A SET, NOT A FIXED ARITY. The step's argv is
-    # `vendor.py <dep> {outputs}`, and P2b gave the per-dep steps a SECOND
-    # declared Output (the attest document) — so `{outputs}` began materialising
-    # two paths and this parser, which demanded exactly three argv, exited 2 on
-    # every vendor step in the fleet. Nothing caught it until the gate ran,
-    # because the same commit added the Output and the reader that could not
-    # cope with it.
+    # `vendor.py <dep> {outputs}`, and a per-dep step declares a SECOND Output
+    # (the attest document) — so `{outputs}` materialises two paths, and a
+    # parser demanding a fixed argv length would exit 2 on every vendor step.
     #
     # Classified by SUFFIX rather than by position, because `{outputs}` orders
     # by the graph's declarations and pinning a recipe to that order makes an

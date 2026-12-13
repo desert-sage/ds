@@ -1,0 +1,18 @@
+{
+    "id": "RCTS.1.2.13_a_library_array_on_a_logical_fixture_refused",
+    "clauses": ["RCTS.1.2.15"],
+    "category": "logical",
+    "scenario": "[RCTS.1.2.13]: a `libraries` name may map to an array of sources in a `compiler` fixture's `compile_ok` or `compile_error` alone, and a harness fails a fixture of any other category that maps one to an array. `ha` maps to two sources here, and the program imports `alpha` alone, so a harness that dropped the array, or wrote only its first source, would run the fixture and report it `accepted`. [RCTS.1.2.15]: the subject is the harness, so it passes only when the harness refuses it under [RCTS.1.2.13], before anything is compiled or any runtime driven. PATH PINNED: `_rcts_1_2_13_malformed` in specs/conformance/harness/runner.py; `rcts_1_2_13_libraries` (compiler/mercury/test/test_conformance.m), reached from compiler/mercury/test/test_behave.m's `run_fixture`.",
+    "rules_ds": "import alpha\n\nschema Trig scope logical:\n    v: Int key\n\nrule r:\n    Trig t\n->\n    log info \"{t.v}\"\n",
+    "libraries": {
+        "alpha": "schema Tick scope logical:\n    id: Int key\n",
+        "ha": [
+            "schema Ping scope logical:\n    id: Int key\n",
+            "schema Pong scope logical:\n    id: Int key\n"
+        ]
+    },
+    "expect": {
+        "kind": "malformed_fixture",
+        "reason": "RCTS.1.2.13"
+    }
+}

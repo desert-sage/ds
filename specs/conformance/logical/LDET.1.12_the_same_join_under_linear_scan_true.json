@@ -1,0 +1,20 @@
+{
+    "id": "LDET.1.12_the_same_join_under_linear_scan_true",
+    "category": "logical",
+    "scenario": "[LDET.1.12]: the other half of `LDET.1.12_a_join_under_linear_scan_false`: the same source, steps and expected output, with `linear_scan: true` ([LCAP.2.2]), which admits every shape. Exactly [\"1 10 20\", \"2 11 21\", \"1 10 30\"]. A setting may choose how the engine executes a program; the two runs must not differ in what it computes. PATH PINNED: as the other half's.",
+    "rules_ds": "use default:\n    linear_scan: true\n\nschema A scope logical:\n    k: Int key\n    v: Int mutable\n\nschema B scope logical:\n    k: Int key\n    w: Int mutable\n\nrule j:\n    A a\n    B b where b.k == a.k\n->\n    log info \"{a.k} {a.v} {b.w}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "A", "slots": { "k": 1, "v": 10 } },
+            { "op": "assert", "schema": "B", "slots": { "k": 1, "w": 20 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "A", "slots": { "k": 2, "v": 11 } },
+            { "op": "assert", "schema": "B", "slots": { "k": 2, "w": 21 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "B", "slots": { "k": 1, "w": 30 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["1 10 20", "2 11 21", "1 10 30"]
+    }
+}

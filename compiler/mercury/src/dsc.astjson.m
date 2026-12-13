@@ -432,6 +432,14 @@ names(Ids) = jlist(list.map(name_of, Ids)).
 opt_str(no) = jnull.
 opt_str(yes(S)) = jstr(S).
 
+    % The text alone, as before the label carried its position.
+    %
+    %@helper
+:- func opt_label(maybe(unit_label)) = jv.
+
+opt_label(no) = jnull.
+opt_label(yes(unit_label(S, _))) = jstr(S).
+
     %@helper
 :- func nullable_json(nullability) = jv.
 
@@ -1312,12 +1320,12 @@ unit_json(_, ud_dimension(Name, Storage, Base, P), J, !Tv) :-
 unit_json(_, ud_scalar(Name, Storage, Label, P), J, !Tv) :-
     stmt(P, A, !Tv),
     J = node("UnitScalar", ["name" - name_of(Name),
-        "storage" - name_of(Storage), "label" - opt_str(Label)], A).
+        "storage" - name_of(Storage), "label" - opt_label(Label)], A).
 unit_json(Cx, ud_symbol(Sym, Dim, Body, Label, Aliases, P), J, !Tv) :-
     stmt(P, A, !Tv),
     J = node("UnitSymbol", ["symbol" - name_of(Sym),
         "dimension" - name_of(Dim), "body" - unit_body_json(Cx, Body),
-        "label" - opt_str(Label), "aliases" - names(Aliases)], A).
+        "label" - opt_label(Label), "aliases" - names(Aliases)], A).
 unit_json(Cx, ud_formula(Name, Mods, Lines, P), J, !Tv) :-
     stmt(P, A, !Tv),
     stmts(formula_line_json(Cx), Lines, LinesJ, !Tv),

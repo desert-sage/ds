@@ -122,8 +122,8 @@ typedef struct {
 
 /* Under rt_locked, fails (DS_ERR_RT_UNSAFE) rather than grow. */
 ds_result_t ds_oa_list_add(oa_list *l, void *elem, bool rt_locked);
-/* A swap-remove. False if absent. */
-bool        ds_oa_list_remove(oa_list *l, void *elem);
+/* A swap-remove. False if absent. `elem` is compared, never written through. */
+bool        ds_oa_list_remove(oa_list *l, const void *elem);
 uint32_t    ds_oa_list_len(const oa_list *l);
 void       *ds_oa_list_at(const oa_list *l, uint32_t i);
 /* The val_dtor for every multimap table. */

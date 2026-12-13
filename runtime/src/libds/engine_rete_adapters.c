@@ -17,6 +17,7 @@
 #include "ds_alloc.h"
 #include "ds_text.h"
 #include "engine.h"
+#include "float_bits.h"
 #include "schema.h"
 #include "dispatcher.h"
 #include "recorder.h"
@@ -26,6 +27,7 @@
 #include "rete/alpha.h"
 #include "rete/beta.h"
 #include "rete/engine.h"
+#include "rete/lawful.h"
 #include "rete/terminal.h"
 #include "rete/tms.h"
 #include "rete/token.h"
@@ -440,7 +442,7 @@ static ds_result_t bridge_emit_action(struct ds_rete_engine *re,
     ds_engine_t *engine = (ds_engine_t *)user;
     if (!engine || !fact) return DS_OK_R;
     ds_fact_t *ds_fact = NULL;
-    ds_wm_fact_lookup(&engine->wm, (void *)fact, &ds_fact);
+    ds_wm_fact_lookup(&engine->wm, fact, &ds_fact);
     if (ds_fact != NULL)
         ds_recorder_emit_action_emit(engine, ds_fact);
     return DS_OK_R;
@@ -2027,8 +2029,7 @@ static void _rete_before_fire(const char *rule_name, void *ctx)
         uint32_t  valid = 0;
         for (uint32_t i = 0; i < n; i++) {
             ds_fact_t *df = NULL;
-            ds_wm_fact_from_rete_fact(&engine->wm,
-                                        (void *)tok->facts[i], &df);
+            ds_wm_fact_from_rete_fact(&engine->wm, tok->facts[i], &df);
             if (df) fact_buf[valid++] = df;
         }
         /* [NCBK.2.12]: this and the begin below join by timetag. */
@@ -2126,6 +2127,19 @@ ds_result_t ds_engine_set_cache_cap(ds_engine_t *engine,
     ds_cache_set_caps(&engine->cache, cap_keys, cap_bytes);
     return DS_OK_R;
 }
+
+/* ---- the step check's switch (rete/lawful.h) ---- */
+
+#ifdef DS_DEBUG
+ds_result_t ds_engine_lawful_enable(ds_engine_t            *engine,
+                                    ds_rete_lawful_sink_fn  sink,
+                                    void                   *ctx)
+{
+    if (engine == NULL || engine->rete_engine == NULL)
+        return DS_ERR_R(DS_ERR_INVAL, "engine must not be null");
+    return ds_rete_lawful_enable(engine->rete_engine, sink, ctx);
+}
+#endif
 
 /* ---- ds_engine_set_wm_max with lazy RT init ([RDSC.16.3.7]) ---- */
 
@@ -2281,7 +2295,8 @@ static ds_result_t nfct_1_4_6_convert(const ds_schema_t *schema, uint32_t index,
     if (in->kind != (is_float ? DS_SLOT_FLOAT : DS_SLOT_INT))
         return DS_ERR_R(DS_ERR_SLOT_TYPE_MISMATCH,
                         "the value is not of the kind the slot stores");
-    if (is_float && isnan(in->v.f))
+    /* On the bits, before ds_api_enter's environment ([NDET.1.4]). */
+    if (is_float && rdsc_9_10_nan(in->v.f))
         return DS_ERR_R(DS_ERR_NAN_REJECTED, "the value is a NaN");
 
     ds_rete_val_t frame = is_float ? ds_rete_val_float(in->v.f)

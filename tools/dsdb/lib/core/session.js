@@ -135,6 +135,14 @@ export class Session {
     }
 
     /**
+     * Timeline `n`'s whole recording as a trace (timelines.js `trace`).
+     * @param {number} n
+     */
+    trace(n) {
+        return this.#timelines.trace(n);
+    }
+
+    /**
      * What the prompt shows: calls waiting at point and, on a hypothesis,
      * its number, fork, change counts and state (§4.9).
      * @returns {Prompt}

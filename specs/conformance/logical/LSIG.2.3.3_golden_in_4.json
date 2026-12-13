@@ -1,0 +1,22 @@
+{
+    "id": "LSIG.2.3.3_golden_in_4",
+    "clauses": ["LSIG.2.3.3"],
+    "category": "logical",
+    "scenario": "Golden vector IN-4 (specs/conformance/SERIES_SIGNAL_VECTORS.md), read by a rule: the integral is value * ns, divided by 10^9 once, last. `integral sliding 10_min` over 0.1 at 0 s and 0.2 at 1 s, read at 2 s: the running sum holds 0.1 * 1e9 = 1e8, the open interval adds 0.2 * 1e9 = 2e8, and (1e8 + 2e8) / 1e9 is 0.3. A runtime that divides each interval by 10^9 and then sums gives 0.1 + 0.2 = 0.30000000000000004. At 2 s a `Probe` arrives and `read` logs the binding's `integral` ([NSBK.6.3]).",
+    "rules_ds": "use default\n\nschema Flow scope logical:\n    entity_id: String key\n    q: Float mutable\n\nschema Probe scope explicit:\n    k: Int\n\nseries Flow.q:\n    integral sliding 10_min\n\nrule read:\n    Probe\n    Flow f\n->\n    log info \"{f.integral}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "set", "now_ns": 0 },
+            { "op": "assert", "schema": "Flow", "slots": { "entity_id": "f1", "q": 0.1 } },
+            { "op": "pump" },
+            { "op": "set", "now_ns": 1000000000 },
+            { "op": "assert", "schema": "Flow", "slots": { "entity_id": "f1", "q": 0.2 } },
+            { "op": "pump" },
+            { "op": "set", "now_ns": 2000000000 },
+            { "op": "assert", "schema": "Probe", "slots": { "k": 1 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["0.3"]
+    }
+}

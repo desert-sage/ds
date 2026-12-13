@@ -10,7 +10,9 @@
 
 import { test, describe, before } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync,
+         writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { frame } from "../lib/lsp/framing.js";
 import { main } from "../lib/cli/main.js";
 import { compileFile, loadBinding, openTarget } from "../lib/cli/open.js";
+import { replaceFile } from "../lib/cli/replace.js";
 import { hitTest, interpolation, ruleQuery } from "../lib/dap/adapter.js";
 import { CAPABILITIES } from "../lib/dap/server.js";
 import { NO_COMPILER } from "./compiler.mjs";
@@ -549,6 +552,7 @@ describe("replay: launch, threads, frames and scopes", { skip: NO_DSC }, () => {
 });
 
 describe("replay: stepping", { skip: NO_DSC }, () => {
+    // @spec [NDBG.14.1.1]
     test("granularity: `action` by default; a bad one refused; `rule`, `pump` and `input` step by theirs; stepBack goes back", async () => {
         const c = await session(REPLAY());
         const bad = await c.request("ds/stepGranularity", { granularity: "line" });
@@ -745,6 +749,7 @@ rule asking:
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.12.1.2]
     test("conditions: compiled against the rule's patterns; a false one never stops, a bad one is unverified", async () => {
         const c = await session(REPLAY());
         const set = await c.request("setFunctionBreakpoints", { breakpoints: [
@@ -762,6 +767,7 @@ rule asking:
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.12.1.3]
     test("hit counts count from the timeline's start; a malformed one is unverified", async () => {
         const c = await session(REPLAY());
         const set = await c.request("setFunctionBreakpoints", { breakpoints: [{ name: "alert", hitCondition: "2" },
@@ -775,6 +781,7 @@ rule asking:
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.12.1.4]
     test("a logpoint logs as the session passes its firing forward, opening with the firing and instant, and never stops", async () => {
         const c = await session(REPLAY());
         const set = await c.request("setFunctionBreakpoints", { breakpoints: [{ name: "high", logMessage: "level={r.level}" }] });
@@ -789,6 +796,7 @@ rule asking:
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.12.3.1] [NDBG.12.3.2] [NDBG.12.3.3] [NDBG.12.3.5]
     test("fact breakpoints: assert with a condition, retract by TTL and by lost support, each described; bad ones unverified", async () => {
         const c = await session(REPLAY());
         const set = await c.request("ds/setFactBreakpoints", { breakpoints: [
@@ -821,6 +829,7 @@ rule asking:
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.12.5.1] [NDBG.12.5.2] [NDBG.12.5.3] [NDBG.12.5.4]
     test("cache breakpoints: set and delete stop in replay, a get is unverified; the Cache scope shows the key", async () => {
         const c = await session(REPLAY());
         const set = await c.request("ds/setCacheBreakpoints", { breakpoints: [{ key: "last", on: ["set", "delete"] },
@@ -841,6 +850,7 @@ rule asking:
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.12.6.1]
     test("exception filters: a fault, and a pump that ends with a call waiting; an unknown filter is refused", async () => {
         const c = await session(REPLAY());
         const bad = await c.request("setExceptionBreakpoints", { filters: ["nope"] });
@@ -860,6 +870,8 @@ rule asking:
 });
 
 describe("replay: inspection", { skip: NO_DSC }, () => {
+    // @spec [NDBG.14w.1] [NDBG.14w.1a] [NDBG.14w.2] [NDBG.14.3.1] [NDBG.14.4.1] [NDBG.14.4.2]
+    // @spec [NDBG.14.11.1] [NDBG.14.11.2] [NDBG.14.11.3] [NDBG.14.6.1] [NDBG.14.7.1] [NDBG.14.12.1]
     test("at a settled point: justifiers, working memory, lineage, activation path, the network, a match trace, refractions", async () => {
         const c = await session(REPLAY());
         await c.request("ds/stepGranularity", { granularity: "pump" });
@@ -917,13 +929,25 @@ describe("replay: inspection", { skip: NO_DSC }, () => {
         const trace = (await c.request("ds/getMatchTrace", { fact_id: readings.facts[0].fact_id })).body;
         assert.equal(trace.joins_traced, false);
         assert.equal(trace.fact.schema, "Reading");
-        assert.ok(Array.isArray(trace.path));
-        assert.ok(trace.path.every((/** @type {any} */ x) => x.node_kind !== "alpha" || x.source === undefined),
+        // The Reading derived High, so it passed `high`'s `r.level > 80.0`:
+        // the path holds that alpha test, and only alpha tests ([NDBG.14.7.1]).
+        assert.ok(trace.path.length > 0, "the trace names the alpha tests the fact met");
+        assert.ok(trace.path.every((/** @type {any} */ x) => x.node_kind === "alpha"
+                                   && (x.result === "passed" || x.result === "filtered")), JSON.stringify(trace.path));
+        assert.ok(trace.path.some((/** @type {any} */ x) => x.result === "passed"), JSON.stringify(trace.path));
+        assert.ok(trace.path.every((/** @type {any} */ x) => x.source === undefined),
                   "a traced alpha carries no line either");
+        // `high` fired on the Reading and still matches it, so refraction
+        // holds that activation, its binding by source name ([NDBG.14.12.1]).
         const refr = (await c.request("ds/getRefractedActivations", { rule_name: "" })).body;
         assert.deepEqual(refr.suppressed, []);
         assert.equal(refr.supersedure_reported, false);
-        assert.ok(Array.isArray(refr.refracted));
+        const held = refr.refracted.find((/** @type {any} */ r) => r.rule_name === "high");
+        assert.ok(held, JSON.stringify(refr.refracted));
+        assert.equal(held.display_name, "high");
+        assert.equal(held.reason, "refraction");
+        assert.equal(held.bindings.r.fact_id, readings.facts[0].fact_id);
+        assert.equal(held.bindings.r.sensor, "a");
         await c.request("disconnect");
     });
 
@@ -939,6 +963,7 @@ describe("replay: inspection", { skip: NO_DSC }, () => {
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.20.1] [NDBG.20.3] [NDBG.20.4] [NDBG.20.5]
     test("at the end: what TTL and lost support retracted; the diff of working memory over the run", async () => {
         const c = await session(REPLAY());
         await c.request("continue");
@@ -963,6 +988,7 @@ describe("replay: inspection", { skip: NO_DSC }, () => {
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.14.8.1]
     test("the timer agenda: the cooldown armed and the TTL deadlines, in clock order, after timers not listed", async () => {
         const c = await session(REPLAY(), async (cl) => {
             await cl.request("setFunctionBreakpoints", { breakpoints: [{ name: "cooled" }] });
@@ -1197,6 +1223,7 @@ rule traced:
 });
 
 describe("replay: injects and timelines", { skip: NO_DSC }, () => {
+    // @spec [NDBG.14.17.1] [NDBG.14.17.2]
     test("an inject behind the end opens a fork the session follows; timelines are listed, switched and dropped", async () => {
         const c = await session(REPLAY());
         await c.request("ds/stepGranularity", { granularity: "pump" });
@@ -1228,7 +1255,7 @@ describe("replay: injects and timelines", { skip: NO_DSC }, () => {
         await c.request("disconnect");
     });
 
-    // @spec [NDBG.14.13.1]
+    // @spec [NDBG.14.13.1] [NDBG.14.13.4]
     test("an inject at a breakpoint, inside a pump, opens a fork where the pump ends; one refused there moves nothing",
          async () => {
         let set;
@@ -1339,6 +1366,7 @@ describe("replay: injects and timelines", { skip: NO_DSC }, () => {
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.14.15.2]
     test("a mock that answers a recorded call otherwise opens a fork at it", async () => {
         const c = await session(REPLAY());
         const bad = await c.request("ds/installMock", { corr: "ping", service: "svc.ping", response: {} });
@@ -1352,6 +1380,92 @@ describe("replay: injects and timelines", { skip: NO_DSC }, () => {
         assert.equal((await c.request("ds/timelines")).body.timelines.length, 2);
         const removed = await c.request("ds/removeMock", { mock_id: "mock-0001" });
         assert.equal(removed.ok, false, "a mock of `times: 1` went when it answered");
+        await c.request("disconnect");
+    });
+
+    // A fixture of its own, dsdb_mute.ds: in dsdb_dap.ds no change a fork can
+    // make alters what the real run's second input fires. The real run is
+    // Reading a, then Reading b, both loud. The fork opens after Reading a
+    // with Mute b injected; stepped at its end it takes Reading b, which under
+    // the fork's state defeats `loud`'s `no Mute` and joins `muted`. The step
+    // is `Changes.pump`, then `Timelines.feedReality`.
+    // @spec [NDBG.14.17.1]
+    test("a fork stepped at its end runs the real run's next input under its own state: what fires follows the fork's change",
+         async () => {
+        const text = `use default
+
+schema Reading scope ttl 60_s:
+    sensor: String
+    level: Float
+
+schema Mute scope logical:
+    sensor: String key
+
+rule loud:
+    Reading r where r.level > 80.0
+    no Mute m where m.sensor == r.sensor
+->
+    log info "loud {r.sensor}"
+
+rule muted:
+    Reading r
+    Mute m where m.sensor == r.sensor
+->
+    log info "muted {r.sensor}"
+`;
+        const src = join(DIR, "dsdb_mute.ds");
+        writeFileSync(src, text);
+        const ds = await openTarget(await loadBinding());
+        const dsc = await compileFile(ds, src, []);
+        const dscPath = join(DIR, "dsdb_mute.dsc");
+        writeFileSync(dscPath, dsc);
+        const { EngineTimeline } = await import("../lib/core/engine-timeline.js");
+        const live = EngineTimeline.live(ds, dsc);
+        live.assertFact("Reading", { sensor: "a", level: 90.0 });
+        live.assertFact("Reading", { sensor: "b", level: 95.0 });
+        live.advance(1_000_000_000n);
+        const tracePath = join(DIR, "dsdb_mute.trace");
+        writeFileSync(tracePath, live.bytes());
+        live.close();
+
+        const line = (/** @type {string} */ prefix) => text.split("\n").findIndex((l) => l.startsWith(prefix)) + 1;
+        /** The current timeline's firings of `rule`, by gotoTargets. @param {Client} c */
+        const fired = async (c, rule) =>
+            (await c.request("gotoTargets", { source: { path: src }, line: line(`rule ${rule}:`) })).body.targets;
+        /** The sensor and level of the Reading a firing bound, gone to by its target. @param {Client} c */
+        const reading = async (c, target) => {
+            const g = await c.request("goto", { threadId: 1, targetId: target.id });
+            assert.equal(g.stopped?.reason, "goto", g.message);
+            const r = named(await scope(c, (await focused(c, g.stopped)).frames[0].id, "Bindings"), "r");
+            const slots = await kids(c, r);
+            return [named(slots, "sensor").value, named(slots, "level").value];
+        };
+
+        const c = await session({ program: dscPath, trace: tracePath, source: src });
+        await c.request("ds/stepGranularity", { granularity: "pump" });
+        await c.request("next");
+        const forked = await c.request("ds/assertFact", { schema: "Mute", slots: { sensor: "b" } });
+        assert.equal(forked.body?.timeline, "%1", forked.message);
+        assert.equal((await fired(c, "loud")).length, 1, "the fork holds Reading a's loud, from its parent");
+        assert.deepEqual(await fired(c, "muted"), [], "Mute b alone joins no Reading");
+        assert.ok((await c.request("ds/stepGranularity", { granularity: "input" })).ok);
+        const step = await c.request("next");
+        assert.equal(step.stopped?.reason, "step", step.message);
+
+        const forkLoud = await fired(c, "loud");
+        const forkMuted = await fired(c, "muted");
+        assert.equal(forkLoud.length, 1, `the fork's Reading b does not fire loud: ${JSON.stringify(forkLoud)}`);
+        assert.equal(forkMuted.length, 1, `the fork's Reading b fires muted: ${JSON.stringify(forkMuted)}`);
+        const forkInput = await reading(c, forkMuted[0]);
+
+        assert.equal((await c.request("ds/switchTimeline", { timeline: "%0" })).stopped?.reason, "goto");
+        const realLoud = await fired(c, "loud");
+        assert.equal(realLoud.length, 2, `%0's Reading b fires loud: ${JSON.stringify(realLoud)}`);
+        assert.deepEqual(await fired(c, "muted"), [], "%0 holds no Mute, so muted never fires");
+        const realInput = await reading(c, realLoud[1]);
+
+        assert.equal(forkInput[0], '"b"', `the fork's muted bound Reading b: ${forkInput}`);
+        assert.deepEqual(forkInput, realInput, "the same real-run input, Reading b, in both timelines");
         await c.request("disconnect");
     });
 });
@@ -1388,6 +1502,7 @@ describe("live", { skip: NO_DSC }, () => {
         assert.equal(await c.done, 0);
     });
 
+    // @spec [NDBG.14.1.1] [NDBG.14.20.1]
     test("a live session feeds its fact files one input at a step, says when none is left, and moves its clock", async () => {
         const c = await session(LIVE({ facts: [FACTS_PATH], events: ["factAsserted", "callMade"] }));
         // Said as the launch opens the session, so before its response.
@@ -1443,6 +1558,7 @@ describe("live", { skip: NO_DSC }, () => {
         await input.request("disconnect");
     });
 
+    // @spec [NDBG.14.14.1] [NDBG.14.19.1]
     test("live injects land in the run; a call is answered; a fact retracted; the call events are sent", async () => {
         const c = await session(LIVE({ events: ["callMade", "callAnswered", "factRetracted"] }));
         const t = await c.request("ds/assertFact", { schema: "Trig", slots: { tag: "ping", x: 0, y: 1 } });
@@ -1467,6 +1583,7 @@ describe("live", { skip: NO_DSC }, () => {
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.14.16.1]
     test("a standing mock answers each call it matches as it is issued; removeMock takes it out", async () => {
         const c = await session(LIVE());
         const m = await c.request("ds/installMock", { service: "svc.ping", response: { ok: false }, times: 0 });
@@ -1533,7 +1650,226 @@ describe("the program's log lines are its output", { skip: NO_DSC }, () => {
     });
 });
 
+describe("ds/saveTrace", { skip: NO_DSC }, () => {
+    // The fixture's rules, each counted as a run passes it.
+    const RULES = ["high", "alert", "noted", "remember", "recall", "forget", "divide", "ping", "pong",
+                   "ping_failed", "cooled"];
+
+    /**
+     * How often each of RULES fires from where the session stands to the
+     * end of its run, by function breakpoints.
+     * @param {Client} c
+     */
+    async function firings(c) {
+        const set = await c.request("setFunctionBreakpoints", { breakpoints: RULES.map((name) => ({ name })) });
+        const rule = new Map(set.body.breakpoints.map((b, i) => [b.id, RULES[i]]));
+        /** @type {Record<string, number>} */
+        const n = Object.fromEntries(RULES.map((r) => [r, 0]));
+        for (let i = 0; i < 100; i++) {
+            const r = await c.request("continue");
+            if (r.stopped?.reason !== "breakpoint") return n;
+            for (const id of r.stopped.hitBreakpointIds) n[rule.get(id) ?? "?"]++;
+        }
+        return assert.fail("the run did not end");
+    }
+
+    /** The firings of a replay of `trace`, from its start. @param {string} trace */
+    async function replayed(trace) {
+        const c = await session({ program: DSC_PATH, trace, source: SOURCE });
+        const n = await firings(c);
+        await c.request("disconnect");
+        return n;
+    }
+
+    // @spec [NDBG.14.21.1]
+    test("a live session's %0 is written as a trace that launch replays, with the same firings", async () => {
+        const c = await session(LIVE({ facts: [FACTS_PATH] }));
+        for (const step of ["a", "b"]) assert.ok((await c.request("next")).ok, `Reading ${step}`);
+        const path = join(DIR, "live.trace");
+        const r = await c.request("ds/saveTrace", { path });
+        assert.ok(r.ok, r.message);
+        assert.equal(r.body.bytes, statSync(path).size);
+        await c.request("disconnect");
+        const n = await replayed(path);
+        assert.equal(n.high, 1, "Reading a's 90 is high; b's 10 is not");
+        assert.equal(n.alert, 1);
+        assert.equal(Object.values(n).reduce((x, y) => x + y), 2, JSON.stringify(n));
+    });
+
+    // @spec [NDBG.14.21.1]
+    test("in replay the whole trace is written, wherever the session stands: byte for byte the one loaded", async () => {
+        const c = await session(REPLAY());
+        await c.request("ds/stepGranularity", { granularity: "pump" });
+        for (let i = 0; i < 3; i++) assert.ok((await c.request("next")).ok);
+        const path = join(DIR, "middle.trace");
+        const r = await c.request("ds/saveTrace", { path, timeline: "%0" });
+        assert.ok(r.ok, r.message);
+        assert.deepEqual(readFileSync(path), readFileSync(TRACE_PATH));
+        assert.equal(r.body.bytes, statSync(TRACE_PATH).size);
+        await c.request("disconnect");
+    });
+
+    // A fork's run is its parent's inputs to the fork point, its change, and
+    // what has run in the fork since: here nothing, so none of the parent's
+    // later inputs.
+    // @spec [NDBG.14.21.1]
+    test("a fork is written as its own run from its start, the injected fact among its inputs", async () => {
+        const c = await session(REPLAY());
+        await c.request("ds/stepGranularity", { granularity: "pump" });
+        await c.request("next");
+        const forked = await c.request("ds/assertFact", { schema: "Reading", slots: { sensor: "c", level: 95.0 } });
+        assert.equal(forked.body.timeline, "%1", forked.message);
+        await c.request("ds/switchTimeline", { timeline: "%0" });
+        const path = join(DIR, "fork.trace");
+        const r = await c.request("ds/saveTrace", { path, timeline: "%1" });
+        assert.ok(r.ok, r.message);
+        assert.equal(r.body.bytes, statSync(path).size);
+        await c.request("disconnect");
+        const fork = await replayed(path);
+        assert.equal(fork.high, 2, "Reading a's, the parent's first pump, and the injected Reading c's");
+        assert.equal(fork.alert, 2);
+        assert.equal(Object.values(fork).reduce((x, y) => x + y), 4, JSON.stringify(fork));
+        assert.equal((await replayed(TRACE_PATH)).noted, 1, "the parent's later inputs are not the fork's");
+    });
+
+    /**
+     * What the current timeline shows by gotoTargets: each rule's firings,
+     * and the asserts of Reading and Note.
+     * @param {Client} c
+     */
+    async function shown(c) {
+        const lines = TEXT.split("\n");
+        /** @param {RegExp} re */
+        const at = (re) => {
+            const i = lines.findIndex((l) => re.test(l));
+            assert.ok(i >= 0, `no line ${re} in the fixture`);
+            return i + 1;
+        };
+        /** @type {Record<string, string[]>} */
+        const out = {};
+        const where = [...RULES.map((r) => [r, new RegExp(`^rule ${r}[: ]`)]),
+                       ["Reading", /^schema Reading /], ["Note", /^schema Note /]];
+        for (const [name, re] of where) {
+            const t = await c.request("gotoTargets", { source: { path: SOURCE }, line: at(re) });
+            out[name] = t.body.targets.map((x) => x.label);
+        }
+        return out;
+    }
+
+    // A fork stepped at its end takes the real run's next input, Reading b,
+    // which fires nothing; Note is among the real run's inputs after it. The
+    // step is `Changes.pump`, then `Timelines.feedReality`; the save is
+    // `Adapter.saveTrace`, then `Timelines.trace`.
+    // @spec [NDBG.14.17.1] [NDBG.14.21.1]
+    test("a fork stepped one input past its change is written with that real-run input and none after it", async () => {
+        const c = await session(REPLAY());
+        await c.request("ds/stepGranularity", { granularity: "pump" });
+        await c.request("next");
+        const forked = await c.request("ds/assertFact", { schema: "Reading", slots: { sensor: "c", level: 95.0 } });
+        assert.equal(forked.body.timeline, "%1", forked.message);
+        const before = await shown(c);
+        assert.equal(before.Reading.length, 2, `Reading a and the injected c: ${JSON.stringify(before.Reading)}`);
+        assert.ok((await c.request("ds/stepGranularity", { granularity: "input" })).ok);
+        const step = await c.request("next");
+        assert.equal(step.stopped?.reason, "step", step.message);
+        const live = await shown(c);
+        assert.equal(live.Reading.length, 3, `the step took one real-run input, Reading b: ${JSON.stringify(live.Reading)}`);
+        assert.deepEqual(live.Reading.slice(0, 2), before.Reading);
+        assert.deepEqual(live.Note, [], "the fork took no input after Reading b");
+        const path = join(DIR, "fork-stepped.trace");
+        const r = await c.request("ds/saveTrace", { path, timeline: "%1" });
+        assert.ok(r.ok, r.message);
+        assert.equal(r.body.bytes, statSync(path).size);
+        await c.request("ds/switchTimeline", { timeline: "%0" });
+        assert.equal((await shown(c)).Note.length, 1, "the real run holds Note, an input after Reading b");
+        await c.request("disconnect");
+        const re = await session({ program: DSC_PATH, trace: path, source: SOURCE });
+        const replay = await shown(re);
+        await re.request("disconnect");
+        assert.deepEqual(replay, live, "the replay's firings and asserts are the live fork's");
+        assert.equal(replay.high.length, 2, "Reading a's and the injected c's");
+        assert.deepEqual(replay.Note, [], "no real-run input after the one the fork took");
+    });
+
+    // @spec [NDBG.14.21.1]
+    test("a relative path, an unknown timeline and a path that cannot be written are refused, writing nothing",
+         async () => {
+        const c = await session(REPLAY());
+        const relative = await c.request("ds/saveTrace", { path: "saved-relative.trace" });
+        assert.equal(relative.ok, false);
+        assert.match(relative.message, /absolute path/);
+        assert.equal(existsSync(join(process.cwd(), "saved-relative.trace")), false);
+        const nine = join(DIR, "nine.trace");
+        const unknown = await c.request("ds/saveTrace", { path: nine, timeline: "%9" });
+        assert.equal(unknown.ok, false);
+        assert.match(unknown.message, /no timeline %9/);
+        assert.equal(existsSync(nine), false);
+        const nowhere = join(DIR, "no-such-directory", "x.trace");
+        const unwritable = await c.request("ds/saveTrace", { path: nowhere });
+        assert.equal(unwritable.ok, false);
+        assert.ok(unwritable.message.startsWith(nowhere), unwritable.message);
+        assert.equal(existsSync(nowhere), false);
+        assert.equal((await c.request("ds/saveTrace", {})).ok, false, "a path is required");
+        await c.request("disconnect");
+    });
+
+    // `Adapter.saveTrace` writes through `replaceFile`. Here the write fails
+    // after the file is opened, as a full disk fails it, and the file already
+    // at `path` keeps every byte, with nothing left beside it.
+    // @spec [NDBG.14.21.1]
+    test("a write that fails after the open leaves the file at the path as it was, and nothing beside it", () => {
+        const dir = join(DIR, "full");
+        mkdirSync(dir);
+        const path = join(dir, "kept.trace");
+        writeFileSync(path, "the file that was there");
+        const full = Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+        let opened = 0;
+        const io = {
+            ...fs,
+            openSync: (/** @type {any[]} */ ...a) => { opened++; return fs.openSync(...a); },
+            writeFileSync: () => { throw full; },
+        };
+        assert.throws(() => replaceFile(path, new Uint8Array(64), { io }), (err) => err === full);
+        assert.equal(opened, 1, "the write failed after a file was opened");
+        assert.equal(readFileSync(path, "utf8"), "the file that was there");
+        assert.deepEqual(readdirSync(dir), ["kept.trace"]);
+    });
+
+    // `Adapter.saveTrace`, then `replaceFile`: what is at `path` is replaced
+    // whole, a symbolic link is written through to its file, which keeps its
+    // mode, and a directory is refused with nothing left beside it.
+    // @spec [NDBG.14.21.1]
+    test("a save replaces the file at the path, writes through a link, and refuses a directory, leaving nothing beside it",
+         async () => {
+        const dir = join(DIR, "replace");
+        mkdirSync(join(dir, "adir"), { recursive: true });
+        const file = join(dir, "old.trace");
+        writeFileSync(file, "x".repeat(statSync(TRACE_PATH).size * 2));
+        const real = join(dir, "real.trace");
+        writeFileSync(real, "y");
+        chmodSync(real, 0o640);
+        const link = join(dir, "link.trace");
+        symlinkSync(real, link);
+        const c = await session(REPLAY());
+        const r = await c.request("ds/saveTrace", { path: file, timeline: "%0" });
+        assert.ok(r.ok, r.message);
+        assert.deepEqual(readFileSync(file), readFileSync(TRACE_PATH), "the longer file there is replaced, not overwritten");
+        const l = await c.request("ds/saveTrace", { path: link, timeline: "%0" });
+        assert.ok(l.ok, l.message);
+        assert.ok(lstatSync(link).isSymbolicLink(), "the link stays a link");
+        assert.deepEqual(readFileSync(real), readFileSync(TRACE_PATH));
+        assert.equal(statSync(real).mode & 0o777, 0o640, "the file keeps its mode");
+        const d = await c.request("ds/saveTrace", { path: join(dir, "adir"), timeline: "%0" });
+        assert.equal(d.ok, false);
+        assert.match(d.message, /it is a directory/);
+        assert.deepEqual(readdirSync(dir).sort(), ["adir", "link.trace", "old.trace", "real.trace"]);
+        assert.deepEqual(readdirSync(join(dir, "adir")), []);
+        await c.request("disconnect");
+    });
+});
+
 describe("session lifecycle", { skip: NO_DSC }, () => {
+    // @spec [NDBG.9.3.2]
     test("restart opens the session again, keeps and re-verifies the breakpoints, and stops", async () => {
         const c = await session(REPLAY(), async (cl) => {
             await cl.request("setFunctionBreakpoints", { breakpoints: [{ name: "alert" }] });
@@ -1634,6 +1970,7 @@ describe("session lifecycle", { skip: NO_DSC }, () => {
         await c.request("disconnect");
     });
 
+    // @spec [NDBG.14.20.1]
     test("stream events: each kind as replay crosses it forward, none moving back; ds/streamEvents replaces the choice", async () => {
         const c = await session({ ...REPLAY(), events: ["factAsserted", "factRetracted", "logicalFactFlipped", "callMade",
                                                         "callAnswered"] });

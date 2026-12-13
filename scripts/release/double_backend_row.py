@@ -21,14 +21,24 @@ part 2 run at every release whether part 1 carries or not. The decision is
 made first, said, written to `.build/backend/<triple>.decision.json` for
 `backend_evidence.py record`, and repeated in the stamp.
 
-First, on every row, exclusions 2 and 3's census: every floating-to-integer
-conversion the row's archive compiles, declared in range or refused, with its
-negative fixture refused. Its plan is the row's own,
+First, on every row, the two censuses of the row's own compiles. Exclusions
+2 and 3's: every floating-to-integer conversion the row's archive compiles,
+declared in range or refused. Exclusion 1's (scripts/release/b2d_census.py):
+every site where bits become a double, each mapped to its source, the shipped
+archive's functions the closure its calls are judged against. Each refuses
+its negative fixture. Their plan is the row's own,
 `.build/f2u/<triple>.plan.json`, which release.build's `-f2u-plan` step wrote
 on the coordinator; this host compiles each unit again, through the row's
-scripts/release/libds_row.py. Part 1 relies on the exclusion the census bears out, so the
-census runs whatever parts 1 and 2 then say, and a row fails if any of the
-three refused. wasm32's emcc is clang, whose IR the census reads.
+scripts/release/libds_row.py. Part 1 relies on the exclusions the censuses
+bear out, so they run whatever parts 1 and 2 then say, and a row fails if
+any part refused. wasm32's emcc is clang, whose AST and IR the censuses read.
+
+## It runs at the cut, and must never join CI
+
+This step costs hours on each row. It runs when a release is cut, and nothing
+a merge's CI runs may ever run it: no CI workflow, no gate CI selects, no
+ci.build step. A change to it, or to a check it runs (the censuses, parts 1
+and 2), is tried by hand on the row's host before it merges.
 
 ## It tests the ARTIFACT, not the tree
 
@@ -92,9 +102,8 @@ def _device(triple: str) -> tuple[str, str]:
     """(the device's ssh alias, the directory a run goes under on it), from
     test_device_row.DEVICE_ROWS, the one place they are named. Imported here
     and not above: a hosted row's step never reads it."""
-    from test_device_row import DEVICE_ROWS
-    device, device_dir, _ = DEVICE_ROWS[triple]
-    return device, device_dir
+    from test_device_row import DEVICE_ROWS, device_alias
+    return device_alias(triple), DEVICE_ROWS[triple][1]
 
 # what the stamp keeps of each driver's output: its verdict lines
 TAIL = 12
@@ -195,14 +204,23 @@ def _decide(triple: str, staged: Path, nm: list[str]) -> backend_evidence.Decisi
     return decision
 
 
-def _census(triple: str, scratch: Path) -> tuple[str, list[str]]:
+def _censuses(triple: str, scratch: Path, lib: Path, nm: list[str]
+              ) -> list[tuple[str, list[str]]]:
+    """The two censuses of the row's own compiles, from one plan: exclusions
+    2 and 3's, every floating-to-integer conversion, and exclusion 1's, every
+    site where bits become a double, each mapped to its source. Exclusion 1's
+    takes the shipped archive's functions as the closure its calls are judged
+    against, read by the row's nm."""
     plan = REPO / ".build" / "f2u" / f"{triple}.plan.json"
     if not plan.is_file():
         sys.exit(f"double_backend_row: {plan} does not exist. release.build's "
                  f"`-f2u-plan` step writes it on the coordinator, and this "
                  f"step reads it; if it is missing, the graph edge is.")
-    return ("exclusions 2 and 3's census", [sys.executable, "scripts/release/f2u_census.py",
-            "run", "--plan", str(plan), "--out", str(scratch / "f2u")])
+    return [("exclusions 2 and 3's census", [sys.executable, "scripts/release/f2u_census.py",
+             "run", "--plan", str(plan), "--out", str(scratch / "f2u")]),
+            ("exclusion 1's census", [sys.executable, "scripts/release/b2d_census.py",
+             "run", "--plan", str(plan), "--archive", str(lib), "--nm", shlex.join(nm),
+             "--out", str(scratch / "b2d")])]
 
 
 def _stamp(triple: str, passed: str, decision_json: dict, kept: list[str],
@@ -236,14 +254,14 @@ def hosted(version: str, triple: str) -> int:
           f"archive, on {platform.machine()} ===", flush=True)
     both, part2 = _row_args(triple)
     jobs = str(max(2, (os.cpu_count() or 2) // 2))
-    census = _census(triple, scratch)
     nm = shlex.split(part2[part2.index("--nm") + 1]) if "--nm" in part2 else ["nm"]
+    censuses = _censuses(triple, scratch, lib, nm)
     decision = _decide(triple, staged, nm)
 
     drivers = [("part 2, the helpers", "scripts/release/helper_check.py", part2)]
     if decision.carry_from is None:
         drivers.insert(0, ("part 1, TestFloat", "scripts/release/testfloat_check.py", []))
-    parts = [census] + [(what, [sys.executable, driver, *both, *extra, "--libds", str(lib),
+    parts = censuses + [(what, [sys.executable, driver, *both, *extra, "--libds", str(lib),
                                 "--out", str(scratch / Path(driver).stem), "--jobs", jobs])
                         for what, driver, extra in drivers]
     failed, kept = _run_parts(parts, REPO)
@@ -286,10 +304,10 @@ def device_build(version: str, triple: str) -> int:
     device = _device(triple)[0]
     print(f"=== [NDET.1.4] the double-backend check on the SHIPPED {triple} "
           f"archive: built here for {device}, judged there ===", flush=True)
-    census = _census(triple, scratch)
+    censuses = _censuses(triple, scratch, lib, [row.nm])
     decision = _decide(triple, staged, [row.nm])
     run = [p for p in DEVICE_PARTS if p != "part 1, TestFloat" or decision.carry_from is None]
-    parts = [census] + [
+    parts = censuses + [
         (f"{what}, built",
          device_part_argv(triple, what, lib, scratch / DEVICE_PARTS[what][1]))
         for what in run]
@@ -377,7 +395,8 @@ def device_judge(triple: str) -> int:
               f"{device}: {', '.join(failed)}. The row is not admitted ([NDET.1.4]).",
               file=sys.stderr)
         return 1
-    passed = ", ".join(["exclusions 2 and 3's census", *plan["parts"]])
+    passed = ", ".join(["exclusions 2 and 3's census", "exclusion 1's census",
+                        *plan["parts"]])
     _stamp(triple, passed, plan["decision"], kept, f", judged on {device}")
     print(f"=== {triple}: {passed} passed against the shipped archive, on "
           f"{device} ===", flush=True)

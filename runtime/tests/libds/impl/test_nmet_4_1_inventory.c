@@ -15,10 +15,17 @@
  *       clock value: an input or a pump samples, and the sample is the first
  *       or either clock moved since the previous one (clock.c,
  *       ds_engine_clock_step). The setters count nothing.
+ *   ds.facts.nan_rejected_total{schema,slot} -- an assert refused for a NaN
+ *       Float (wm.c); an infinity is a value and counts nothing.
+ *   ds.json.nonfinite_total{verb}          -- a non-finite Float refused from
+ *       a JSON body: `cache` (FN_JSON_VALUE) and `call` (FN_JSON_BUILD), driven
+ *       through each builtin's dispatch slot, as no program is linked here
+ *       (rete/adapters.c, jt_refuse).
  *
  * Not here: the two `ds.samples.*` rows, which libds does not emit while the
  * samples plane (NSTG.5) is deferred.
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +33,9 @@
 #include "libds.h"
 
 #include "engine.h"
+#include "fn.h"
+#include "rete/eval.h"
+#include "rete/val.h"
 
 static int failures = 0;
 
@@ -111,7 +121,8 @@ static const ds_slot_desc_t CALL_ERROR_SLOTS[2] = {
       .identity_role = DS_IDENTITY_UNSPECIFIED },
 };
 
-static void test_code_invariant(void)
+/* @spec [NMET.2.2.1] [NMET.5.1] [NMET.6.1] */
+static void test_nmet_4_1__code_invariant(void)
 {
     seen_t s = { .watch = "ds.errors.code_invariant_total" };
     ds_engine_t *e = new_engine(&s);
@@ -134,7 +145,8 @@ static void test_code_invariant(void)
     ds_engine_free(e);
 }
 
-static void test_clock_advance(void)
+/* @spec [NMET.2.2.1] [NMET.6.1] */
+static void test_nmet_4_1__clock_advance(void)
 {
     seen_t s = { .watch = "ds.clock.advance_total" };
     ds_engine_t *e = new_engine(&s);
@@ -152,7 +164,8 @@ static const ds_slot_desc_t LEVEL_SLOTS[1] = {
       .identity_role = DS_IDENTITY_UNSPECIFIED },
 };
 
-static void test_recorder_events_emitted(void)
+/* @spec [NMET.5.1] [NMET.10.1.2] */
+static void test_nmet_4_1__recorder_events_emitted(void)
 {
     seen_t s = { .watch = "ds.recorder.events_emitted_total",
                  .match_v0 = "fact_assert" };
@@ -184,7 +197,8 @@ static void test_recorder_events_emitted(void)
        setter calls moved it;
      a sample after only the WALL clock moved counts too ("either clock");
      an input samples as a pump does ([LTIM.2.8.4]). */
-static void test_clock_tick(void)
+/* @spec [NMET.6.1] */
+static void test_nmet_4_1__clock_tick(void)
 {
     seen_t s = { .watch = "ds.clock.tick_total" };
     ds_engine_t *e = new_engine(&s);
@@ -231,12 +245,98 @@ static void test_clock_tick(void)
     ds_engine_free(e);
 }
 
+static const ds_slot_desc_t FLOAT_SLOTS[2] = {
+    { .name = "id", .type = DS_SLOT_TYPE_INT,
+      .identity_role = DS_IDENTITY_UNSPECIFIED },
+    { .name = "x",  .type = DS_SLOT_TYPE_FLOAT,
+      .identity_role = DS_IDENTITY_UNSPECIFIED },
+};
+
+/* An assert holding a NaN is refused and counted once, labelled with its
+   schema and slot; one holding an infinity is a value, asserted, and counted
+   nothing ([LEXP.4.2]). */
+/* @spec [NMET.2.2.1] [NMET.5.1] [NMET.6.1] */
+static void test_nmet_4_1__nan_rejected(void)
+{
+    seen_t s = { .watch = "ds.facts.nan_rejected_total" };
+    ds_engine_t *e = new_engine(&s);
+    if (!e) return;
+    const ds_schema_t *m = NULL;
+    CHECK_OK(ds_engine_register_schema(e, "Meter", DS_SCHEMA_LIFECYCLE_TTL,
+                                       1000000000ull, FLOAT_SLOTS, 2, &m),
+             "register Meter");
+    ds_slot_value_t v[2];
+    memset(v, 0, sizeof v);
+    v[0].kind = DS_SLOT_INT;   v[0].v.i = 1;
+    v[1].kind = DS_SLOT_FLOAT; v[1].v.f = INFINITY;
+    ds_fact_t *f = NULL;
+    CHECK_OK(ds_engine_assert(e, m, v, 2, &f), "assert an infinity");
+    CHECK(s.n == 0, "an infinity counts nothing");
+    v[1].v.f = NAN;
+    CHECK(ds_engine_assert(e, m, v, 2, &f).status == DS_ERR_NAN_REJECTED,
+          "a NaN is refused -- premise");
+    expect_counter(&s, 1, 2);
+    CHECK(strcmp(s.k[0], "schema") == 0 && strcmp(s.v[0], "Meter") == 0,
+          "label `schema` is the asserted fact's");
+    CHECK(strcmp(s.k[1], "slot") == 0 && strcmp(s.v[1], "x") == 0,
+          "label `slot` is the NaN's");
+    ds_engine_free(e);
+}
+
+/* Calls one builtin's dispatch slot with `args`; its status. */
+static ds_status_t call_fn(ds_engine_t *e, uint32_t fn, ds_rete_val_t *args,
+                           uint32_t n)
+{
+    const ds_fn_slot_t *slot = ds_lookup_fn(fn);
+    CHECK(slot != NULL && e->rete_engine != NULL,
+          "the builtin is registered -- premise");
+    if (slot == NULL || e->rete_engine == NULL) return DS_OK;
+    ds_rete_eval_ctx_t ctx;
+    memset(&ctx, 0, sizeof ctx);
+    ctx.engine = e->rete_engine;
+    ds_rete_val_t out = ds_rete_val_null();
+    return slot->fn(e->rete_engine, &ctx, args, n, &out).status;
+}
+
+/* A non-finite Float in a JSON body is refused at its verb and counted once
+   with that verb: `cache` for a cache value, `call` for a call's kwargs. A
+   finite one counts nothing. */
+/* @spec [NMET.5.1] [NMET.6.1] */
+static void test_nmet_4_1__json_nonfinite(void)
+{
+    seen_t cache = { .watch = "ds.json.nonfinite_total", .match_v0 = "cache" };
+    ds_engine_t *e = new_engine(&cache);
+    if (!e) return;
+    ds_rete_val_t finite[1] = { ds_rete_val_float(1.5) };
+    CHECK(call_fn(e, DS_FN_JSON_VALUE, finite, 1) == DS_OK,
+          "a finite cache value encodes");
+    ds_rete_val_t inf[1] = { ds_rete_val_float(INFINITY) };
+    CHECK(call_fn(e, DS_FN_JSON_VALUE, inf, 1) == DS_ERR_JSON_NONFINITE,
+          "an infinite cache value is refused -- premise");
+    expect_counter(&cache, 1, 1);
+    CHECK(strcmp(cache.k[0], "verb") == 0, "label key `verb`");
+    ds_engine_free(e);
+
+    seen_t call = { .watch = "ds.json.nonfinite_total", .match_v0 = "call" };
+    e = new_engine(&call);
+    if (!e) return;
+    ds_rete_val_t kwargs[2] = { ds_rete_val_str("level", 5),
+                                ds_rete_val_float(-INFINITY) };
+    CHECK(call_fn(e, DS_FN_JSON_BUILD, kwargs, 2) == DS_ERR_JSON_NONFINITE,
+          "an infinite kwarg is refused -- premise");
+    expect_counter(&call, 1, 1);
+    CHECK(strcmp(call.k[0], "verb") == 0, "label key `verb`");
+    ds_engine_free(e);
+}
+
 int main(void)
 {
-    test_code_invariant();
-    test_clock_advance();
-    test_recorder_events_emitted();
-    test_clock_tick();
+    test_nmet_4_1__code_invariant();
+    test_nmet_4_1__clock_advance();
+    test_nmet_4_1__recorder_events_emitted();
+    test_nmet_4_1__clock_tick();
+    test_nmet_4_1__nan_rejected();
+    test_nmet_4_1__json_nonfinite();
 
     if (failures == 0) {
         printf("OK  test_nmet_4_1_inventory\n");

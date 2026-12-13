@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.9.5_a_fire_guard_written_twice_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.9.5]: a body in which a singular message field occurs more than once is refused at load with DS_ERR_DSC_DECODE (-503). Rule `r` declares `cooldown 10_s`, so its `TerminalNode` carries a `fire_guard` (field 7), the rate gate ([RDSC.4a.8.2.1]). The program has one rule, so the first `TerminalNode` atom (270) is its terminal. `runtime_error`'s `tamper: {repeat_field: {atom: [270, 0], path: [7]}}` ([RCTS.1.2.21]) writes that `fire_guard` a second time right after the first, and re-seals `dsc_sha256` ([RDSC.3.6]). What it discriminates: a loader that keeps either guard, or merges the two, loads the artefact and would gate firings by whichever it kept; [RDSC.9.5] refuses it. PATHS: libds's `TerminalNode` body decode; the Mercury runtime's `.dsc` decode, through test_behave.m's `field_set` with `fv_repeat` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Trig scope logical:\n    k: Int key\n\nrule r cooldown 10_s:\n    Trig t\n->\n    log info \"fire {t.k}\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"repeat_field": {"atom": [270, 0], "path": [7]}},
+        "code": "-503"
+    }
+}

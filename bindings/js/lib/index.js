@@ -13,8 +13,14 @@
 // caller that chooses (dsdb does, and says which it chose). A caller that
 // names no target gets the one installed here, chosen before anything loads
 // and never swapped after: native where it is, else wasm where its compiler
-// is beside it (the npm package carries wasm alone), else a refusal naming
-// each path. `api.target` says which it got.
+// is beside it, else a refusal naming each path. `api.target` says which it
+// got.
+//
+// WHERE NATIVE IS. `DS_JS_NATIVE` if it names one; else the package's own
+// build/ds.node, a build from the tree; else this machine's platform package,
+// which npm installs from the package's `optionalDependencies` where one fits
+// (compile.js). The npm package carries wasm, so a machine no platform
+// package fits runs wasm.
 //
 // EACH TARGET COMPILES WITH ITS OWN RUNNER. Native, the `dsc` binary
 // (compile.js). Wasm, ds_dsc (dsc-wasm.js), async, as in a page: it is
@@ -38,7 +44,7 @@ import {
     attach, Cache, Clock, CompileRefused, DsError, Engine, EngineEvent, Fact, InternalCompilerError, JsonText,
     STREAM_EVENT_KINDS, status,
 } from "./bind.js";
-import { compile, compileFile } from "./compile.js";
+import { compile, compileFile, platformDir, platformPackage } from "./compile.js";
 import { compileWasm, runDsc } from "./dsc-wasm.js";
 
 /** @import { Api, CompileOptions, FileSink, Target } from "./types.js" */
@@ -55,8 +61,23 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 
 // Each target's build: DS_JS_NATIVE / DS_JS_WASM / DS_JS_DSC name
 // one explicitly (the gates and the tests set them); otherwise the package's
-// own build directory.
-const nativePath = () => process.env.DS_JS_NATIVE ?? join(HERE, "..", "build", "ds.node");
+// own build directory, and for native, the platform package after it.
+const nativePath = () => {
+    const named = process.env.DS_JS_NATIVE;
+    if (named !== undefined) return named;
+    const built = join(HERE, "..", "build", "ds.node");
+    if (existsSync(built)) return built;
+    const dir = platformDir();
+    return dir === null ? built : join(dir, "ds.node");
+};
+
+/**
+ * Where native was looked for, for a refusal: the path, and the platform
+ * package where no variable names one.
+ * @returns {string}
+ */
+const nativeWhere = () => (process.env.DS_JS_NATIVE !== undefined ? nativePath()
+    : `${nativePath()}, or the package ${platformPackage()}`);
 const wasmPath = () => process.env.DS_JS_WASM ?? join(HERE, "..", "build", "ds_wasm.mjs");
 const dscPath = () => process.env.DS_JS_DSC ?? join(HERE, "..", "build", "ds_dsc", "ds_dsc.mjs");
 
@@ -253,7 +274,7 @@ function defaultTarget() {
     const here = installed();
     if (here.native !== null) return "native";
     if (here.wasm !== null && here.wasmCompiler !== null) return "wasm";
-    throw new Error(`@ds-lang/ds: no target is installed: neither the native target (${nativePath()}) `
+    throw new Error(`@ds-lang/ds: no target is installed: neither the native target (${nativeWhere()}) `
                     + `nor the wasm target (${wasmPath()}) with its compiler (${dscPath()})`);
 }
 
@@ -261,7 +282,7 @@ function defaultTarget() {
 function loadNative() {
     const path = nativePath();
     if (!existsSync(path))
-        throw new Error(`@ds-lang/ds: the native target is not installed (${path})`);
+        throw new Error(`@ds-lang/ds: the native target is not installed (${nativeWhere()})`);
     return createRequire(import.meta.url)(path);
 }
 

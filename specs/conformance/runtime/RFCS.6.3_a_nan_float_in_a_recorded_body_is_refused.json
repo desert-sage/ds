@@ -1,0 +1,17 @@
+{
+    "id": "RFCS.6.3_a_nan_float_in_a_recorded_body_is_refused",
+    "clauses": ["RFCS.6.3"],
+    "category": "runtime",
+    "scenario": "[RFCS.6.3]: \"A reader **must** refuse with `DS_ERR_PARSE` a body in which a `Float` field's 64 bits are a NaN, of any payload, quiet or signalling, judged on the bits\", and \"**must not** read such a field as another value\". The harness ([RCTS.1.2.18]) records the session with the runtime's own recorder: one In is asserted with x 1.5 and pumped, and rule `r` emits an Out copying x. `float_nan` then writes the quiet NaN 7ff8000000000000 over the first `Float` field of the recording's first FactAssert, In's x. The unaltered recording must replay, so the refusal is the edit's. The altered one must be refused with DS_ERR_PARSE (-100) by the reader, before the fact is asserted. What it discriminates: a reader that copies the bits into the slot leaves the refusal to the assert, which refuses a NaN with DS_ERR_NAN_REJECTED (-216); one that reads a NaN as another value (0.0) asserts it, and the replay's re-derived Out then differs from the recorded one, DS_ERR_FS_DIVERGENCE (-725). runtime/RFCS.6.3_a_signalling_nan_float_in_a_recorded_body_is_refused is the signalling twin, and runtime/RFCS.6.3_an_infinite_float_in_a_recorded_body_is_read the infinity, which is not refused. PATHS: libds's `Engine.replay` through `ds_rfcs_decode_fact_body_resolving`, whose shared `decode_body` (rfcs/codec.c) tests a `Float` field's bits with `rfcs_6_3_nan_bits` before the copy; the Mercury runtime's `ds.rfcs.read_fcem`, whose `decode_fact_body` fails at `slot_value`'s `k_float` clause on `ds.wire.nan_bits`, before `float_from_bits`.",
+    "rules_ds": "schema In scope logical:\n    k: Int key\n    x: Float mutable\n\nschema Out scope logical:\n    k: Int key\n    x: Float mutable\n\nrule r:\n    In i\n->\n    emit Out logical k: i.k x: i.x\n",
+    "expect": {
+        "kind": "replay_refused",
+        "steps": [
+            { "op": "set", "now_ns": 0 },
+            { "op": "assert", "schema": "In", "slots": { "k": 1, "x": 1.5 } },
+            { "op": "pump" }
+        ],
+        "mutation": { "op": "float_nan", "index": 0, "bits": "7ff8000000000000" },
+        "code": "-100"
+    }
+}

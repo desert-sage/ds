@@ -61,8 +61,9 @@ install need not ship `node_api.h`), the wasm target's emnapi, the type
 check's TypeScript and Node types, and the TextMate grammar check's tokenizer (`vscode-textmate`,
 `vscode-oniguruma`); and the tree-sitter grammar check's CLI, tree-sitter's own
 release binary for this machine, refused unless its sha512 matches. Node-API is ABI-stable, so the headers build a module every Node at or
-above the NAPI_VERSION in ds.c loads. A verified tarball is kept in
-the directory `DS_NPM_STORE` names, and read from there first.
+above the NAPI_VERSION in ds.c loads. Each pin, with where it is fetched from,
+is `fetch.lock`'s, beside this file (`fetch_pins`). A verified tarball is kept
+in the directory `DS_NPM_STORE` names, and read from there first.
 """
 from __future__ import annotations
 
@@ -73,11 +74,13 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import time
+import typing
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -88,27 +91,98 @@ PKG = ROOT / "bindings" / "js"
 BINDINGS = ROOT / "runtime" / "src" / "bindings"
 WORK = ROOT / ".build" / "js"
 
-# nodejs/node-api-headers -- MIT. npm's own dist.integrity for this version.
-NODE_API_HEADERS = (
-    "1.9.0",
-    "https://registry.npmjs.org/node-api-headers/-/node-api-headers-1.9.0.tgz",
-    "2oNILP4jXwRB4ywnYKjVk1YyJ96n2D4EOVJO6S3oYZ5PtbJrw3Yt9TpAuX3nBLMuzn74rnfGQrv13pS9vC+YiA==",
-)
+# EVERY FILE THE JAVASCRIPT LANES DOWNLOAD IS fetch.lock's, beside this file:
+# its path in a store, the store's address, and its digest. FETCH_STORES names,
+# per section, the environment variable that names another store serving the
+# same paths; FETCH_DIGESTS, the digest each section's lines carry, a sha512 as
+# npm states one (base64, without `sha512-`) or a sha256 (hex).
+FETCH_LOCK = Path(__file__).resolve().with_name("fetch.lock")
+FETCH_STORES = {
+    "npm": "DS_NPM_REGISTRY",
+    "protocol-schemas": "DS_PROTOCOL_SCHEMA_STORE",
+    "tree-sitter": "DS_TREE_SITTER_STORE",
+    "mercury": "DS_MERCURY_STORE",
+    "node": "DS_NODE_DIST",
+}
+FETCH_DIGESTS = {"npm": "sha512", "protocol-schemas": "sha256", "tree-sitter": "sha512",
+                 "mercury": "sha256", "node": "sha256"}
+
+
+class Pins(typing.NamedTuple):
+    """A fetch.lock section: its `version` ("" where it has none), the store
+    its files are fetched from, and {name: (address, digest)}."""
+    version: str
+    store: str
+    files: dict[str, tuple[str, str]]
+
+
+def _digest_ok(kind: str, digest: str) -> bool:
+    if kind == "sha256":
+        return len(digest) == 64 and not set(digest) - set("0123456789abcdef")
+    try:
+        return len(base64.b64decode(digest, validate=True)) == 64
+    except ValueError:
+        return False
+
+
+def fetch_pins(section: str, path: Path = FETCH_LOCK, environ=os.environ) -> Pins:
+    """`section` of the lock at `path`, each address in the store
+    FETCH_STORES[section] names in `environ`, else in the lock's. Refuses a
+    line that is not `<name> <path> <digest>`, a name given twice, a path that
+    is absolute, climbs or does not hold the section's version, and a digest
+    not of the section's kind."""
+    import configparser
+    cp = configparser.ConfigParser(interpolation=None)
+    if not cp.read(path, encoding="utf-8") or section not in cp or section not in FETCH_STORES:
+        raise SystemExit(f"js: {path.name} has no [{section}], or it is no section "
+                         f"FETCH_STORES names")
+    row = cp[section]
+    version, store = row.get("version", "").strip(), row.get("store", "").strip()
+    if "://" not in store:
+        raise SystemExit(f"js: {path.name} [{section}] names no store address")
+    override = environ.get(FETCH_STORES[section], "").strip()
+    base = (override or store).rstrip("/")
+    files: dict[str, tuple[str, str]] = {}
+    for line in row.get("files", "").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if (len(parts) != 3 or parts[0] in files or parts[1].startswith("/")
+                or "://" in parts[1] or ".." in parts[1].split("/")
+                or (version and version not in parts[1])
+                or not _digest_ok(FETCH_DIGESTS[section], parts[2])):
+            raise SystemExit(f"js: {path.name} [{section}] line {line.strip()!r} is not "
+                             f"`<name> <path> <{FETCH_DIGESTS[section]}>`, with a "
+                             f"relative path holding the section's version, or it "
+                             f"names a file twice")
+        files[parts[0]] = (f"{base}/{parts[1]}", parts[2])
+    if not files:
+        raise SystemExit(f"js: {path.name} [{section}] pins no file")
+    return Pins(version, store, files)
+
+
+# npm's packages, by the name each is unpacked under.
+NPM = fetch_pins("npm").files
+
+
+
+def _npm_version(name: str) -> str:
+    """The version an npm tarball's address names, `<name>-<version>.tgz`."""
+    m = re.fullmatch(r".*-(\d[^/]*)\.tgz", NPM[name][0])
+    if m is None:
+        raise SystemExit(f"js: fetch.lock's {name} is no `<name>-<version>.tgz`")
+    return m[1]
+
+
+# The Node-API headers' version, and their address and integrity.
+NODE_API_HEADERS = (_npm_version("node-api-headers"), *NPM["node-api-headers"])
 
 # The type check (JS_STYLE.md JS.13), pinned and fetched as the headers are.
 # TypeScript 6.0 is JavaScript, so Node runs it on either architecture. Node's
 # types are at the floor package.json declares (node >= 20), so a call newer
 # than Node 20 fails the check; undici-types is @types/node's one dependency,
-# laid beside it so tsc finds it as npm would. npm's dist.integrity for each,
-# without its `sha512-`.
-TYPECHECK = {
-    "typescript": ("https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
-                   "y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="),
-    "@types/node": ("https://registry.npmjs.org/@types/node/-/node-20.19.43.tgz",
-                    "6oYBAi5ikg4Pl+kGsoYtawUMBT2zZMCvPNF7pVLnHZfd1zf38DRiWn/gT01RYCdUqkv7Fhr+C9ot4/tb+2sVvA=="),
-    "undici-types": ("https://registry.npmjs.org/undici-types/-/undici-types-6.21.0.tgz",
-                     "iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="),
-}
+# laid beside it so tsc finds it as npm would.
+TYPECHECK = {name: NPM[name] for name in ("typescript", "@types/node", "undici-types")}
 
 
 
@@ -357,14 +431,8 @@ def build_native(libds: Path, link_libs: list[str], out: Path | None = None, *,
 # release graph and has RE2 and Abseil folded into it; this one links them
 # beside it, which a module link cannot tell apart.
 
-# emnapi — Node-API for Emscripten (MIT). npm's own dist.integrity; the pins
-# the R0 probe measured, and the CI lane's.
-EMNAPI = {
-    "emnapi": ("https://registry.npmjs.org/emnapi/-/emnapi-1.11.3.tgz",
-               "+/ZS90YK/rYfVOHtGLHkGffVsnmD/MAKaBHio+Y4XAtg75RLr4cveV/w0jTkUdLM1CcAlaRgG76mpIemWAlk0A=="),
-    "emnapi-runtime": ("https://registry.npmjs.org/@emnapi/runtime/-/runtime-1.11.3.tgz",
-                       "Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="),
-}
+# emnapi — Node-API for Emscripten (MIT), the wasm target's.
+EMNAPI = {name: NPM[name] for name in ("emnapi", "emnapi-runtime")}
 
 # The pinned set's one recipe: what fetches, verifies and builds Abseil, RE2
 # and protobuf-c at vendor/deps.lock's pins, for every libds.a there is.
@@ -669,11 +737,13 @@ def compile_fixtures(dsc: str, extra: list[Path] | None = None) -> Path:
 
 def run_suite(target: str, fixtures: Path, junit: str | None = None, *,
               node: str = "node", extra_tests: list[Path] | None = None,
-              extra_env: dict | None = None, lcov: str | None = None) -> None:
+              extra_env: dict | None = None, lcov: str | None = None,
+              native: Path | None = None) -> None:
     """test/*.test.mjs, and any `extra_tests`, on one target: the `spec`
     reporter to the log, junit to `junit` when one is named, and, when `lcov`
     is named, Node's own line coverage of every module the suite loaded, as
-    lcov, to that file (the `coverage` gate's JavaScript figures, ITST.10.9)."""
+    lcov, to that file (the `coverage` gate's JavaScript figures, ITST.10.9).
+    On the native target the module is `native`, by default build/ds.node."""
     say(f"js: the suite on the {target} target")
     tests = sorted(str(p) for p in (PKG / "test").glob("*.test.mjs")) \
         + [str(p) for p in (extra_tests or [])]
@@ -682,7 +752,7 @@ def run_suite(target: str, fixtures: Path, junit: str | None = None, *,
     env = {"DS_JS_TARGET": target, "DS_JS_FIXTURES": str(fixtures),
            **(extra_env or {})}
     if target == "native":
-        env["DS_JS_NATIVE"] = str(PKG / "build" / "ds.node")
+        env["DS_JS_NATIVE"] = str(native or PKG / "build" / "ds.node")
     reporters = ["--test-reporter=spec", "--test-reporter-destination=stdout"]
     if junit:
         reporters += ["--test-reporter=junit", f"--test-reporter-destination={junit}"]

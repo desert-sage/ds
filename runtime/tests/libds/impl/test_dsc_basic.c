@@ -718,6 +718,7 @@ out:
     return r;
 }
 
+/* @spec [RDSC.16.2.2] [RDSC.16.2.3] [RDSC.16.2.4] [RDSC.16.2.5] [RDSC.16.2.7] */
 static int test_rdsc_16_2__capb(void)
 {
     static const int logical_call[] = { 4, 8 };
@@ -2706,6 +2707,7 @@ static int test_srcs_round_trip(void)
    is no display path, and the position stays: ds_schema_get_source answers a
    NULL file with SchemaSource's line and column. The Mercury runtime's
    `schema_source_for` is held to this. */
+/* @spec [RDSC.5.7.3] [RDSC.4.7] */
 static int test_rdsc_5_7__srcs_without_dsrc_keeps_position(void)
 {
     ds_engine_t *e = NULL; if (new_engine(&e)) return 1;
@@ -3081,6 +3083,51 @@ static int test_rdsc_11_1__an_unknown_field_number_after_the_header_is_decode(vo
     return 0;
 }
 
+/* [RDSC.11.1], [RFCS.19.3] — a number proto/atom.proto reserves, one an atom
+   once had, is refused at its frame as any number that names no atom is, so
+   no decoder reads its body. The frame is regress_dscrash1.dsc's bytes
+   556-565 as fuzz-dsc captured them (runtime/tests/fuzz/corpus): atom 271,
+   ELIT in the retired portable IR's numbering, whose 5-byte body declares, at
+   field 4, a string of 254 bytes. pir_loader.c's handle_elit believed that
+   length and read 254 bytes past the input (DSCRASH1). That decoder is gone,
+   and 271 is reserved; this is where those bytes stop now. fuzz-dsc re-stamps
+   271 to a DocString so its pins read past it, so no pin there reaches this. */
+static int test_rdsc_11_1__the_dscrash1_elit_frame_is_refused_unread(void)
+{
+    static const uint8_t elit[] = {
+        0x0A, 0x08, 0xFA, 0x10, 0x05, 0x08, 0x01, 0x22, 0xFE, 0x01
+    };
+    if (ds_pbf_lookup(271u) != NULL) {
+        fprintf(stderr, "FAIL: fixture: atom 271 is allocated; it was retired with "
+                        "the portable IR and is reserved in proto/atom.proto\n");
+        return 1;
+    }
+    ds_engine_t *e = NULL; if (new_engine(&e)) return 1;
+    dsc_load_log_t p = {0};
+    if (ds_engine_set_log_callback(e, dsc_load_log_cb, &p).status != DS_OK) {
+        fprintf(stderr, "FAIL: set_log_callback\n"); return 1;
+    }
+    buf_t hb; if (build_dsco_body(&hb) != 0) return 1;
+    buf_t f; buf_init(&f);
+    if (buf_append_atom(&f, DS_ATOM_DSC_HEADER, hb.data, hb.len) != 0) return 1;
+    if (buf_append(&f, elit, sizeof elit) != 0) return 1;
+    ds_result_t r = load_sealed(e, &f);
+    EXPECT_LOAD_STATUS("[RDSC.11.1] DSCRASH1's ELIT frame", r, DS_ERR_DSC_DECODE);
+    if (r.detail == NULL || strstr(r.detail, "names no atom") == NULL) {
+        fprintf(stderr, "FAIL: DSCRASH1's ELIT frame refused, but not as naming no "
+                        "atom: %s\n", r.detail ? r.detail : "(null)");
+        return 1;
+    }
+    if (p.n != 0) {
+        fprintf(stderr, "FAIL: DSCRASH1's ELIT frame wrote %d dsc-load log(s), the "
+                        "last: %s\n", p.n, p.last);
+        return 1;
+    }
+    buf_free(&hb); buf_free(&f);
+    ds_engine_free(e);
+    return 0;
+}
+
 /* [RDSC.9.4] — DocString is one of the atoms a loader skips by name: stepped
    over, and logged at info, category `dsc-load`, naming the atom and the byte
    offset its frame starts at. */
@@ -3106,6 +3153,40 @@ static int test_rdsc_9_4__doc_string_is_skipped_and_logged(void)
             || strstr(p.last, want) == NULL) {
         fprintf(stderr, "FAIL: %d dsc-load log(s), want 1 naming DocString and %s; "
                 "the last: %s\n", p.n, want, p.last);
+        return 1;
+    }
+    buf_free(&hb); buf_free(&f);
+    ds_engine_free(e);
+    return 0;
+}
+
+/* [RDSC.11.1], [RDSC.9.4], [RFCS.17.3]: a FactAssert is an atom of the fact
+   stream's alone, and in a `.dsc` it is refused with DS_ERR_DSC_SEMANTIC, not
+   stepped over. It is judged on its number before its body is decoded: the
+   body here is one byte no protobuf decodes (field 1, wire type 7), so a
+   loader that decodes first answers -503. The detail names the atom and its
+   frame's offset. The DocString test above is the control: a `.dsc` atom the
+   loader steps over still loads. */
+static int test_rdsc_11_1__a_stream_only_atom_is_semantic(void)
+{
+    ds_engine_t *e = NULL; if (new_engine(&e)) return 1;
+    buf_t hb; if (build_dsco_body(&hb) != 0) return 1;
+    buf_t f; buf_init(&f);
+    if (buf_append_atom(&f, DS_ATOM_DSC_HEADER, hb.data, hb.len) != 0) return 1;
+    size_t at = f.len;
+    uint8_t undecodable[] = { 0x0F };
+    if (buf_append_frame(&f, DS_ATOM_FACT_ASSERT, undecodable,
+                         sizeof undecodable) != 0)
+        return 1;
+    ds_result_t r = load_sealed(e, &f);
+    EXPECT_LOAD_STATUS("[RDSC.11.1] FactAssert in a .dsc", r,
+                       DS_ERR_DSC_SEMANTIC);
+    char want[64];
+    snprintf(want, sizeof want, "at offset %zu", at);
+    if (r.detail == NULL || strstr(r.detail, "FactAssert") == NULL
+            || strstr(r.detail, want) == NULL) {
+        fprintf(stderr, "FAIL: the refusal does not name FactAssert and %s: "
+                "%s\n", want, r.detail ? r.detail : "(null)");
         return 1;
     }
     buf_free(&hb); buf_free(&f);
@@ -6108,7 +6189,9 @@ int main(void)
     RUN(test_dialect_info_loads_without_a_log);
     RUN(test_rdsc_15_6__two_dialect_infos_load);
     RUN(test_rdsc_11_1__an_unknown_field_number_after_the_header_is_decode);
+    RUN(test_rdsc_11_1__the_dscrash1_elit_frame_is_refused_unread);
     RUN(test_rdsc_9_4__doc_string_is_skipped_and_logged);
+    RUN(test_rdsc_11_1__a_stream_only_atom_is_semantic);
     RUN(test_unread_known_atom_log_names_it);
     RUN(test_rdsc_4c_3__compiled_code_atom_is_skipped);
     RUN(test_introspection_round_trip);

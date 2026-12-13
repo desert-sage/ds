@@ -20,6 +20,7 @@
 #include "telemetry.h"
 #include "wm.h"
 #include "rete/engine.h"
+#include "rete/fault_fact.h"  /* the per-pump cap ([LERR.9.5]) */
 #include "rete/token.h"     /* current_fire_token's creation_timetag ([RFCS.27.1]) */
 #include "rete/wm_rete.h"
 extern ds_result_t ds_register_builtins(ds_rete_engine_t *engine);
@@ -1046,5 +1047,12 @@ static ds_result_t engine_pump_body(ds_engine_t *engine)
 ds_result_t ds_engine_pump(ds_engine_t *engine)
 {
     ds_api_enter(engine);
-    return ds_api_leave(engine, engine_pump_body(engine));
+    /* [LERR.9.5]: the pump lasts until the drain ds_api_leave runs has asserted
+       what the run left queued. */
+    ds_rete_engine_t *re = engine != NULL && engine->api_depth == 1
+                         ? engine->rete_engine : NULL;
+    ds_rete_fault_fact_pump_begin(re);
+    ds_result_t r = ds_api_leave(engine, engine_pump_body(engine));
+    ds_rete_fault_fact_pump_end(re);
+    return r;
 }

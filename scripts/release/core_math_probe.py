@@ -537,11 +537,11 @@ def row_device(a: argparse.Namespace) -> int:
             f"on its device")
         return 0
     # Imported here and not above: no other step reads it.
-    from test_device_row import DEVICE_ROWS
+    from test_device_row import DEVICE_ROWS, device_alias
     if a.triple not in DEVICE_ROWS:
         sys.exit(f"core_math_probe: {a.triple} is no device row; DEVICE_ROWS names "
                  f"{sorted(DEVICE_ROWS)}")
-    device, device_dir, _ = DEVICE_ROWS[a.triple]
+    device, device_dir = device_alias(a.triple), DEVICE_ROWS[a.triple][1]
     bins = OUT / "bin"
     missing = [fn for fn in FUNCTIONS if not (bins / f"{fn}.bin").is_file()]
     if missing:

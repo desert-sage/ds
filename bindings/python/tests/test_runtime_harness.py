@@ -59,6 +59,7 @@ def test_retract_removes_fact():
     assert len(eng.facts) == 0
 
 
+# @spec [NFCT.5.1]
 def test_retract_emits_fact_retract_stream_event():
     eng = _engine_with("schema Trig scope logical:\n    v: Int key\n")
     events = []
@@ -252,6 +253,7 @@ def test_assert_bool_rejected_for_int_slot():
         eng.assert_("Trig", v=True)
 
 
+# @spec [NFCT.2.3]
 @pytest.mark.parametrize("value", [3, 2**53 + 1, True])
 def test_assert_int_passed_for_float_slot_rejected(value):
     """An int or a bool is refused for a Float slot (NFCT.2.3, no implicit conversion).
@@ -271,6 +273,7 @@ def test_assert_float_passed_for_float_slot_accepted():
     assert len(eng.facts) == 1
 
 
+# @spec [NFCT.2.3]
 @pytest.mark.parametrize("slot", ["n", "t"])
 @pytest.mark.parametrize("value", [1.9, 1.0, float("nan")])
 def test_assert_float_passed_for_int_slot_rejected(slot, value):
@@ -323,6 +326,7 @@ _DERIVES = (
 )
 
 
+# @spec [NLFC.2.2]
 def test_pump_refuses_a_positional_budget_and_runs_nothing():
     """pump() takes no argument (NLFC.2.2), and one is a TypeError before the engine.
 
@@ -392,6 +396,7 @@ def test_a_mode_that_is_not_a_str_is_a_type_error(mode):
     assert eng.clock.mode is pyds.ClockMode.LIVE
 
 
+# @spec [NTST.3.1]
 def test_clock_set_in_mock_mode():
     """Mock mode lets the harness pin the clock to an absolute value."""
     eng = _engine_with("schema Trig scope logical:\n    v: Int key\n")
@@ -400,6 +405,7 @@ def test_clock_set_in_mock_mode():
     assert eng.clock.now_ns == 123_456
 
 
+# @spec [NTST.3.1]
 def test_clock_advance_in_mock_mode():
     eng = _engine_with("schema Trig scope logical:\n    v: Int key\n")
     eng.clock.mode = "mock"
@@ -408,6 +414,7 @@ def test_clock_advance_in_mock_mode():
     assert eng.clock.now_ns == 1_500
 
 
+# @spec [NTST.3.2]
 def test_clock_set_in_live_mode_rejected():
     """Setting the clock in live mode is refused with DS_ERR_STATE.
 
@@ -420,6 +427,7 @@ def test_clock_set_in_live_mode_rejected():
     assert caught.value.status is pyds.Status.STATE
 
 
+# @spec [NFCT.5.1] [NFCT.5.2]
 def test_stream_callback_receives_fact_assert():
     """Asserting a fact streams a `fact_assert` with its seq, clock_ns and FactId."""
     eng = _engine_with("schema Trig scope logical:\n    v: Int key\n")
@@ -439,6 +447,7 @@ def test_stream_callback_receives_fact_assert():
     assert isinstance(asserts[0].fact_id, pyds.FactId)
 
 
+# @spec [NCBK.1.9]
 def test_on_event_can_be_replaced():
     """Assigning on_event again replaces the callback, and the old one stops receiving."""
     eng = _engine_with("schema Trig scope logical:\n    v: Int key\n")
@@ -452,6 +461,7 @@ def test_on_event_can_be_replaced():
     assert sum(1 for ev in b if isinstance(ev, pyds.events.FactAssert)) == 1
 
 
+# @spec [NCBK.1.9]
 def test_on_event_can_be_cleared():
     """Assigning None clears the callback, and it reads back as None."""
     eng = _engine_with("schema Trig scope logical:\n    v: Int key\n")
@@ -541,6 +551,7 @@ def test_call_callback_receives_request():
     assert req["args"] == {"entity_id": "switch.fan"}
 
 
+# @spec [NERR.7.1]
 def test_call_without_callback_surfaces_error():
     """A call with no call callback registered fails the pump (IDSP.6.4).
 
@@ -568,6 +579,7 @@ def test_call_without_callback_surfaces_error():
     assert caught.value.status is pyds.Status.STORAGE_UNAVAILABLE
 
 
+# @spec [NSTG.2.3]
 def test_cache_set_callback_receives_value():
     """A rule's cache write reaches on_cache_set as JSON text, with its TTL in nanoseconds."""
     src = (
@@ -593,6 +605,7 @@ def test_cache_set_callback_receives_value():
     assert sets[0][2] == 3600000000000
 
 
+# @spec [NSTG.2.4]
 def test_cache_delete_callback():
     src = (
         "schema Trig scope logical:\n"
@@ -616,6 +629,7 @@ def test_cache_delete_callback():
     assert deletes[0][1] is pyds.CacheRemovalReason.DELETE
 
 
+# @spec [NSTG.2.4.2] [NSTG.2.4]
 def test_cache_delete_callback_ttl_reason():
     """The pump-entry TTL sweep reaches on_cache_delete, with reason "ttl" ([NSTG.2.4.2]).
 
@@ -680,6 +694,7 @@ def test_call_callback_rejects_non_callable():
         eng.set_call_callback("not a function")
 
 
+# @spec [NFCT.4.1]
 def test_ttl_fact_retracts_after_clock_advance():
     """A TTL fact lives until its deadline, and a pump past it retracts the fact.
 

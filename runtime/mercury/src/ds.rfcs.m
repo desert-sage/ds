@@ -2049,7 +2049,14 @@ collect_slot(Num, Value, Acc, [Num - Value | Acc]) :-
 rebuild([], _, _, [], !IT).
 rebuild([body_slot(Kind, Nullable) | Shapes], Fields, Num, [Value | Values],
         !IT) :-
-    ( if assoc_list.search(Fields, Num, FV) then
+    ( if list.split_last(rfcs_6_3_occurrences(Fields, Num), Earlier, FV) then
+        % [RFCS.6.3]: every occurrence decodes as the slot's kind, and the last
+        % is the field's value. An earlier one is judged and adds nothing to
+        % the intern table.
+        IT0 = !.IT,
+        list.all_true(
+            ( pred(E::in) is semidet :- slot_value(Kind, E, _, IT0, _) ),
+            Earlier),
         slot_value(Kind, FV, Read, !IT),
         % A root-null `Json` document is the canonical `null` ([RFCS.6.3], [LNUL.3.4]):
         % a refused body in a non-nullable slot.
@@ -2073,6 +2080,17 @@ rebuild([body_slot(Kind, Nullable) | Shapes], Fields, Num, [Value | Values],
         )
     ),
     rebuild(Shapes, Fields, Num + 1u32, Values, !IT).
+
+    % Every occurrence of field `Num`, in wire order.
+    %
+    %@spec [RFCS.6.3]
+:- func rfcs_6_3_occurrences(assoc_list(uint32, field_value), uint32)
+    = list(field_value).
+
+rfcs_6_3_occurrences([], _) = [].
+rfcs_6_3_occurrences([N - V | Fields], Num) = Occurrences :-
+    Rest = rfcs_6_3_occurrences(Fields, Num),
+    ( if N = Num then Occurrences = [V | Rest] else Occurrences = Rest ).
 
     % A non-nullable slot's absent field: proto3's default, not `null`. `rebuild`
     % refuses `Json` and a fact reference before this is asked.
@@ -2100,7 +2118,10 @@ slot_value(k_time, fv_varint(V), int(int64.cast_from_uint64(V)), !IT).
 slot_value(k_date, fv_varint(V), int(int64.cast_from_uint64(V)), !IT).
 slot_value(k_duration, fv_varint(V), int(int64.cast_from_uint64(V)), !IT).
 slot_value(k_bool, fv_varint(V), bool(bool_of_uint(V)), !IT).
-slot_value(k_float, fv_fixed64(Bits), float(float_from_bits(Bits)), !IT).
+    % [RFCS.6.3]: a NaN's bits refuse the body, judged before `float_from_bits`,
+    % which reads a NaN as 0.0.
+slot_value(k_float, fv_fixed64(Bits), float(float_from_bits(Bits)), !IT) :-
+    not nan_bits(Bits).
 slot_value(k_string, fv_bytes(R), str(Ref), !IT) :-
     reader_string(R, S),
     intern(S, Ref, !IT).

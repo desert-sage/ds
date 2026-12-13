@@ -1,0 +1,20 @@
+{
+  "id": "LGRA.5.7a.4",
+  "prefix": "LGRA",
+  "doc": "GRAMMAR.md",
+  "parent": "LGRA.5.7a",
+  "seq": 637,
+  "depth": 3,
+  "kind": "normative",
+  "compiler_only": true,
+  "heading": null,
+  "text": "[LGRA.5.7a.4] **A schema's fact references are acyclic and bounded.** Each\nfact-reference slot of a schema $S$ names a schema $T$ ([LGRA.5.7a.1]). Over\nevery schema the program declares, an imported library's included:\n\n- no schema reaches itself through its fact-reference slots, directly or through\n  other schemas;\n- $\\mathrm{depth}(S) \\le 16$, where $\\mathrm{depth}(S) = 0$ for a schema with no\n  fact-reference slot, and otherwise\n  $\\mathrm{depth}(S) = 1 + \\max_{T} \\mathrm{depth}(T)$ over the schemas its\n  fact-reference slots name;\n- $\\mathrm{facts}(S) \\le 256$, where\n  $\\mathrm{facts}(S) = 1 + \\sum_{k} \\mathrm{facts}(T_k)$ over $S$'s fact-reference\n  slots $k$, $T_k$ the schema slot $k$ names, one term per slot.\n\nThe compiler **must** refuse a program in which any schema breaks one of the\nthree, with `DS_VALIDATE_FACT_REF_UNBOUNDED`, naming the schema, the bound it\nbreaks and, for a cycle, the schemas on it.\n\n$\\mathrm{depth}(S)$ is the deepest a fact of $S$ nests when written as a\n`FactExternal`, and $\\mathrm{facts}(S)$ the most facts that `FactExternal`\ncarries ([RFCS.23.4]). So every `FactExternal` an engine writes, for a\n`publish`, a call argument or a recorded host input ([RFCS.24.1]), is one a\nreceiver accepts and a replay reproduces.\n\n",
+  "refs": [
+    "LGRA.5.7a.1",
+    "RFCS.23.4",
+    "RFCS.24.1"
+  ],
+  "errors": [
+    "DS_VALIDATE_FACT_REF_UNBOUNDED"
+  ]
+}

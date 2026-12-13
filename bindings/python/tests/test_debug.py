@@ -65,6 +65,7 @@ def test_the_old_method_spellings_are_gone(run):
 # ---- justifiers ------------------------------------------------------------
 
 
+# @spec [NDBG.5.1]
 def test_a_derived_fact_is_justified_by_the_rule_that_emitted_it(run):
     eng, _, alarm = run
     (just,) = eng.debug.justifiers(alarm)
@@ -75,6 +76,7 @@ def test_a_derived_fact_is_justified_by_the_rule_that_emitted_it(run):
         just.rule_name = "x"  # type: ignore[misc]  # the assignment under test
 
 
+# @spec [NDBG.5.2]
 def test_a_fact_the_host_asserted_has_no_justifiers(run):
     eng, sensor, _ = run
     assert eng.debug.justifiers(sensor) == []
@@ -109,6 +111,7 @@ def test_a_retracted_fact_is_a_key_error(run):
 # ---- the network -----------------------------------------------------------
 
 
+# @spec [NDBG.4.1]
 def test_the_network_is_a_value_of_nodes_and_edges(run):
     eng, _, _ = run
     net = eng.debug.network()
@@ -124,11 +127,13 @@ def test_the_network_is_a_value_of_nodes_and_edges(run):
     assert hash(net) == hash(eng.debug.network())
 
 
+# @spec [NDBG.4.1]
 def test_occupancy_is_none_unless_asked_for(run):
     eng, _, _ = run
     assert all(n.occupancy is None for n in eng.debug.network().nodes)
 
 
+# @spec [NDBG.4.1]
 def test_a_rule_filter_keeps_that_rules_terminal(run):
     eng, _, _ = run
     whole = eng.debug.network()
@@ -157,6 +162,7 @@ def test_the_networks_options_are_keyword_only_and_typed(run):
 # ---- the match trace -------------------------------------------------------
 
 
+# @spec [NDBG.4.2]
 def test_a_match_trace_is_one_step_per_alpha_node(run):
     eng, sensor, _ = run
     steps = eng.debug.match_trace(sensor)
@@ -169,6 +175,7 @@ def test_a_match_trace_is_one_step_per_alpha_node(run):
 # ---- refraction ------------------------------------------------------------
 
 
+# @spec [NDBG.4.3]
 def test_each_fired_rule_is_refracted_with_the_facts_it_bound(run):
     # [NDBG.4.3]: terminals in ordinal order, each entry naming the facts the
     # author's patterns bound; the negated pattern binds none.
@@ -189,6 +196,7 @@ def test_each_fired_rule_is_refracted_with_the_facts_it_bound(run):
     ]
 
 
+# @spec [NDBG.4.3]
 def test_a_rule_filter_keeps_that_rules_entries(run):
     eng, _, _ = run
     assert [r.rule_name for r in eng.debug.refracted(rule_filter="note_alarm")] == ["note_alarm"]

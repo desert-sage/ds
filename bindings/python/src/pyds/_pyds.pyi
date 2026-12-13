@@ -23,6 +23,13 @@ _ADMIT_FALSE_ONLY: int
 def build_capabilities() -> tuple[int, ...]: ...
 def _names() -> dict[str, tuple[str, ...]]: ...
 
+# A build with DS_DEBUG (meson.options' `debug_checks`) has `lawful_default`,
+# and any other build has not: `_DEBUG_CHECKS` says which. The gates build
+# with it, and stubtest runs there.
+_DEBUG_CHECKS: bool
+
+def lawful_default(sink: Callable[[str, str], object] | None, /) -> None: ...
+
 # ---- atoms.c ----------------------------------------------------------------
 
 def next_atom(buf: Buffer, pos: int, partial: bool, /) -> tuple[int, bytes, int] | None: ...

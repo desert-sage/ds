@@ -1,0 +1,10 @@
+{
+    "id": "LCYC.6.1_no_pattern_keeps_the_edge",
+    "category": "compiler",
+    "scenario": "LCYC.6.1: `t` reads `A` only as `no A b where b.kind == \"x\"`, with `kind` a non-key slot, and `s` emits `A kind: \"y\"`. The literal refutes the `no` pattern, and the edge s -> t is kept: an edge into a rule with a `no` pattern on the schema is never dropped. It enables `t` rather than defeating it (LCYC.3.4.1). `t` emits `B`, which `s` reads, so t -> s -> t is a cycle. Refused with DS_VALIDATE_RULE_CYCLE; DS_VALIDATE_RULE_DEFEAT is not pinned absent. PATH PINNED: edge_to, with lcyc_6_1_dropped_edge keeping the edge into the negated-only target.",
+    "rules_ds": "schema A scope logical:\n    id: Int key\n    kind: String mutable\n\nschema B scope logical:\n    n: Int key\n\nschema C scope logical:\n    n: Int key\n\nrule t:\n    C c\n    no A b where b.kind == \"x\"\n->\n    emit B logical n: c.n\n\nrule s:\n    B g\n->\n    emit A logical id: g.n kind: \"y\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_RULE_CYCLE"
+    }
+}

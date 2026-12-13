@@ -46,7 +46,7 @@
 table ObjCxx
   """One C++ compile unit: ds_re2.cc, the RE2 seam, from the top-level `*.cc` glob, and the two Float-text units, float_text/float_parse.cc over fast_float and float_text/float_shortest.cc over Dragonbox, rows because no build may lack them. `seam` is the LibdsRow `re2` value a row needs to compile the unit, or empty for every row. A separate schema from Obj because the C++ compile takes a different tool, -std and link deps."""
   obj                           src                            iflags                                                                                          seam
-  float_text/float_parse.o      float_text/float_parse.cc      "-DNDEBUG -I../../../vendor -fno-exceptions -fno-rtti"                                                    ""
+  float_text/float_parse.o      float_text/float_parse.cc      "-DNDEBUG -I../../../vendor -fno-exceptions -fno-rtti -Dfast_float=ds::fast_float"                       ""
   float_text/float_shortest.o   float_text/float_shortest.cc   "-DNDEBUG -I../../../vendor/dragonbox/include -I../../../vendor -fno-exceptions -fno-rtti -Djkj=ds::jkj"  ""
 
 # ── build params: -D overrides with defaults.
@@ -472,6 +472,13 @@ each glob runtime/src/libds/port/ds_re2_stub.c m
 # vendored source the token `jkj` is only the namespace's name; its macros are
 # `JKJ_*`. runtime/tests/libds/source/test_exports_ds_prefixed.py names any
 # export without the prefix.
+#
+# fast_float's namespace is renamed the same way, `fast_float` to
+# `ds::fast_float`. Every fast_float function is inline or a template, so each
+# is a weak definition, which an integrator's own fast_float would replace at
+# link with no error. In the vendored header the token `fast_float` is only the
+# namespace's name, in its declarations and in qualified names inside it.
+# scripts/release/b2d_census.py refuses a symbol still in `fast_float`.
 
 each LibdsRow r
   extend {r.id}float_text/float_parse.o
@@ -855,7 +862,7 @@ each glob runtime/src/libds/*.cc m
 
 # lint — the IALC alloc-routing guard. `stamp` turns its pass/fail into a stamp
 # Product. It and the completeness guard below are in scripts/libds/, which
-# the public tree keeps (PUBLICATION.toml).
+# is in the public tree.
 step build_lint.stamp
   cwd   runtime/src/libds
   stamp
@@ -946,9 +953,9 @@ each LibdsRow r
           runtime/src/libds/recorder.h runtime/src/libds/rete/adapters.h
           runtime/src/libds/rete/agenda.h runtime/src/libds/rete/arena.h
           runtime/src/libds/rete/engine.h runtime/src/libds/rete/fact.h
-          runtime/src/libds/rete/intern.h runtime/src/libds/rete/pool.h
-          runtime/src/libds/rete/schema.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
+          runtime/src/libds/rete/fault_fact.h runtime/src/libds/rete/intern.h
+          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
           runtime/src/libds/rete/wm_rete.h runtime/src/libds/rfcs/atoms.h
           runtime/src/libds/rfcs/rfcs.h runtime/src/libds/schema.h
           runtime/src/libds/series/backend.h runtime/src/libds/series/builtin_backends.h
@@ -973,16 +980,16 @@ each LibdsRow r
     reads runtime/include/libds.h runtime/src/libds/builtin_fn.h runtime/src/libds/cache.h
           runtime/src/libds/clock.h runtime/src/libds/dispatcher.h runtime/src/libds/ds_alloc.h
           runtime/src/libds/ds_re2.h runtime/src/libds/ds_text.h runtime/src/libds/engine.h
-          runtime/src/libds/fn.h runtime/src/libds/internal/json.h runtime/src/libds/oa.h
-          runtime/src/libds/recorder.h runtime/src/libds/rete/action.h
+          runtime/src/libds/float_bits.h runtime/src/libds/fn.h runtime/src/libds/internal/json.h
+          runtime/src/libds/oa.h runtime/src/libds/recorder.h runtime/src/libds/rete/action.h
           runtime/src/libds/rete/adapters.h runtime/src/libds/rete/agenda.h
           runtime/src/libds/rete/alpha.h runtime/src/libds/rete/arena.h
           runtime/src/libds/rete/beta.h runtime/src/libds/rete/engine.h
           runtime/src/libds/rete/eval.h runtime/src/libds/rete/expr.h runtime/src/libds/rete/fact.h
-          runtime/src/libds/rete/intern.h runtime/src/libds/rete/pool.h
-          runtime/src/libds/rete/schema.h runtime/src/libds/rete/schema_reg.h
-          runtime/src/libds/rete/terminal.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
+          runtime/src/libds/rete/intern.h runtime/src/libds/rete/lawful.h
+          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
+          runtime/src/libds/rete/schema_reg.h runtime/src/libds/rete/terminal.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
           runtime/src/libds/rete/wm_rete.h runtime/src/libds/rfcs/atoms.h
           runtime/src/libds/rfcs/rfcs.h runtime/src/libds/schema.h
           runtime/src/libds/series/backend.h runtime/src/libds/series/dispatch.h
@@ -995,7 +1002,8 @@ each LibdsRow r
           runtime/src/libds/rete/val.h
   extend {r.id}json.o
     reads runtime/include/libds.h runtime/src/libds/ds_alloc.h runtime/src/libds/ds_text.h
-          runtime/src/libds/float_fmt.h runtime/src/libds/internal/json.h
+          runtime/src/libds/float_bits.h runtime/src/libds/float_fmt.h
+          runtime/src/libds/internal/json.h
   extend {r.id}oa.o
     reads runtime/include/libds.h runtime/src/libds/ds_alloc.h runtime/src/libds/oa.h
   extend {r.id}platform.o
@@ -1037,9 +1045,9 @@ each LibdsRow r
     reads runtime/include/libds.h runtime/src/libds/cache.h runtime/src/libds/clock.h
           runtime/src/libds/date_range.h runtime/src/libds/dispatcher.h
           runtime/src/libds/ds_alloc.h runtime/src/libds/ds_text.h runtime/src/libds/engine.h
-          runtime/src/libds/internal/json.h runtime/src/libds/oa.h runtime/src/libds/recorder.h
-          runtime/src/libds/rete/intern.h runtime/src/libds/rfcs/atoms.h
-          runtime/src/libds/rfcs/rfcs.h runtime/src/libds/schema.h
+          runtime/src/libds/float_bits.h runtime/src/libds/internal/json.h runtime/src/libds/oa.h
+          runtime/src/libds/recorder.h runtime/src/libds/rete/intern.h
+          runtime/src/libds/rfcs/atoms.h runtime/src/libds/rfcs/rfcs.h runtime/src/libds/schema.h
           runtime/src/libds/series/backend.h runtime/src/libds/series/dispatch.h
           runtime/src/libds/series/registry.h runtime/src/libds/series/state.h
           runtime/src/libds/telemetry.h runtime/src/libds/wm.h
@@ -1133,9 +1141,9 @@ each LibdsRow r
           runtime/src/libds/rete/engine.h runtime/src/libds/rete/eval.h
           runtime/src/libds/rete/expr.h runtime/src/libds/rete/fact.h
           runtime/src/libds/rete/fault_fact.h runtime/src/libds/rete/intern.h
-          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
-          runtime/src/libds/rete/terminal.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
+          runtime/src/libds/rete/lawful.h runtime/src/libds/rete/pool.h
+          runtime/src/libds/rete/schema.h runtime/src/libds/rete/terminal.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
           runtime/src/libds/rete/wm_rete.h runtime/src/libds/rfcs/atoms.h
           runtime/src/libds/rfcs/rfcs.h
   extend {r.id}rete/eval.o
@@ -1161,14 +1169,25 @@ each LibdsRow r
           runtime/src/libds/rete/arena.h runtime/src/libds/rete/beta.h
           runtime/src/libds/rete/engine.h runtime/src/libds/rete/expr.h
           runtime/src/libds/rete/fact.h runtime/src/libds/rete/fault_fact.h
-          runtime/src/libds/rete/intern.h runtime/src/libds/rete/pool.h
-          runtime/src/libds/rete/schema.h runtime/src/libds/rete/schema_reg.h
-          runtime/src/libds/rete/terminal.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
+          runtime/src/libds/rete/intern.h runtime/src/libds/rete/lawful.h
+          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
+          runtime/src/libds/rete/schema_reg.h runtime/src/libds/rete/terminal.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
           runtime/src/libds/rete/wm_rete.h runtime/src/libds/rfcs/atoms.h
           runtime/src/libds/rfcs/rfcs.h
   extend {r.id}rete/intern.o
     reads runtime/include/libds.h runtime/src/libds/ds_alloc.h runtime/src/libds/rete/intern.h
+  extend {r.id}rete/lawful.o
+    reads runtime/include/libds.h runtime/src/libds/builtin_fn.h runtime/src/libds/ds_alloc.h
+          runtime/src/libds/ds_re2.h runtime/src/libds/ds_text.h runtime/src/libds/fn.h
+          runtime/src/libds/oa.h runtime/src/libds/rete/action.h runtime/src/libds/rete/adapters.h
+          runtime/src/libds/rete/agenda.h runtime/src/libds/rete/alpha.h
+          runtime/src/libds/rete/arena.h runtime/src/libds/rete/beta.h
+          runtime/src/libds/rete/engine.h runtime/src/libds/rete/expr.h
+          runtime/src/libds/rete/fact.h runtime/src/libds/rete/intern.h
+          runtime/src/libds/rete/lawful.h runtime/src/libds/rete/pool.h
+          runtime/src/libds/rete/schema.h runtime/src/libds/rete/terminal.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
   extend {r.id}rete/loader.o
     reads runtime/include/libds.h runtime/src/libds/builtin_fn.h runtime/src/libds/ds_alloc.h
           runtime/src/libds/ds_re2.h runtime/src/libds/ds_text.h runtime/src/libds/fn.h
@@ -1178,10 +1197,10 @@ each LibdsRow r
           runtime/src/libds/rete/dispatch.h runtime/src/libds/rete/engine.h
           runtime/src/libds/rete/expr.h runtime/src/libds/rete/fact.h
           runtime/src/libds/rete/fault_fact.h runtime/src/libds/rete/intern.h
-          runtime/src/libds/rete/loader.h runtime/src/libds/rete/pool.h
-          runtime/src/libds/rete/schema.h runtime/src/libds/rete/schema_reg.h
-          runtime/src/libds/rete/terminal.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
+          runtime/src/libds/rete/lawful.h runtime/src/libds/rete/loader.h
+          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
+          runtime/src/libds/rete/schema_reg.h runtime/src/libds/rete/terminal.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
           runtime/src/libds/rete/wm_rete.h
   extend {r.id}rete/pool.o
     reads runtime/include/libds.h runtime/src/libds/ds_alloc.h runtime/src/libds/rete/pool.h
@@ -1229,9 +1248,9 @@ each LibdsRow r
           runtime/src/libds/rete/clone.h runtime/src/libds/rete/dispatch.h
           runtime/src/libds/rete/engine.h runtime/src/libds/rete/expr.h
           runtime/src/libds/rete/fact.h runtime/src/libds/rete/intern.h
-          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
-          runtime/src/libds/rete/terminal.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
+          runtime/src/libds/rete/lawful.h runtime/src/libds/rete/pool.h
+          runtime/src/libds/rete/schema.h runtime/src/libds/rete/terminal.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
           runtime/src/libds/rete/wm_rete.h runtime/src/libds/telemetry.h
   extend {r.id}series/builtin_backends.o
     reads runtime/include/libds.h runtime/src/libds/ds_alloc.h runtime/src/libds/rfcs/atoms.h
@@ -1342,8 +1361,9 @@ each LibdsRow r
           runtime/src/libds/dsc/series_backend_reservoir.pb-c.h
           runtime/src/libds/dsc/series_backend_ring_buffer.pb-c.h
           runtime/src/libds/dsc/series_backend_welford_ewma.pb-c.h
-          runtime/src/libds/dsc/slot.pb-c.h runtime/src/libds/engine.h runtime/src/libds/fn.h
-          runtime/src/libds/oa.h runtime/src/libds/recorder.h runtime/src/libds/rete/adapters.h
+          runtime/src/libds/dsc/slot.pb-c.h runtime/src/libds/engine.h
+          runtime/src/libds/float_bits.h runtime/src/libds/fn.h runtime/src/libds/oa.h
+          runtime/src/libds/recorder.h runtime/src/libds/rete/adapters.h
           runtime/src/libds/rete/agenda.h runtime/src/libds/rete/alpha.h
           runtime/src/libds/rete/arena.h runtime/src/libds/rete/engine.h
           runtime/src/libds/rete/expr.h runtime/src/libds/rete/fact.h
@@ -1367,15 +1387,15 @@ each LibdsRow r
           runtime/src/libds/dsc/beta.pb-c.h runtime/src/libds/dsc/builtin_fn.pb-c.h
           runtime/src/libds/dsc/ds_pb_alloc.h runtime/src/libds/dsc/rete_expr.pb-c.h
           runtime/src/libds/dsc/rete_loader.h runtime/src/libds/dsc/term.pb-c.h
-          runtime/src/libds/fn.h runtime/src/libds/oa.h runtime/src/libds/rete/action.h
-          runtime/src/libds/rete/adapters.h runtime/src/libds/rete/agenda.h
-          runtime/src/libds/rete/alpha.h runtime/src/libds/rete/arena.h
-          runtime/src/libds/rete/beta.h runtime/src/libds/rete/engine.h
-          runtime/src/libds/rete/expr.h runtime/src/libds/rete/fact.h
-          runtime/src/libds/rete/intern.h runtime/src/libds/rete/loader.h
-          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
-          runtime/src/libds/rete/schema_reg.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
+          runtime/src/libds/float_bits.h runtime/src/libds/fn.h runtime/src/libds/oa.h
+          runtime/src/libds/rete/action.h runtime/src/libds/rete/adapters.h
+          runtime/src/libds/rete/agenda.h runtime/src/libds/rete/alpha.h
+          runtime/src/libds/rete/arena.h runtime/src/libds/rete/beta.h
+          runtime/src/libds/rete/engine.h runtime/src/libds/rete/expr.h
+          runtime/src/libds/rete/fact.h runtime/src/libds/rete/intern.h
+          runtime/src/libds/rete/loader.h runtime/src/libds/rete/pool.h
+          runtime/src/libds/rete/schema.h runtime/src/libds/rete/schema_reg.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/token.h runtime/src/libds/rete/val.h
   extend {r.id}rfcs/codec.o
     reads runtime/include/libds.h runtime/src/libds/binding.h runtime/src/libds/builtin_fn.h
           runtime/src/libds/cache.h runtime/src/libds/clock.h runtime/src/libds/date_range.h
@@ -1385,25 +1405,25 @@ each LibdsRow r
           runtime/src/libds/dsc/common.pb-c.h runtime/src/libds/dsc/ds_pb_alloc.h
           runtime/src/libds/dsc/pbf_reader.h runtime/src/libds/dsc/pbf_writer.h
           runtime/src/libds/dsc/rete_expr.pb-c.h runtime/src/libds/dsc/schema_def.pb-c.h
-          runtime/src/libds/dsc/slot.pb-c.h runtime/src/libds/engine.h runtime/src/libds/fn.h
-          runtime/src/libds/internal/json.h runtime/src/libds/oa.h runtime/src/libds/recorder.h
-          runtime/src/libds/rete/adapters.h runtime/src/libds/rete/agenda.h
-          runtime/src/libds/rete/arena.h runtime/src/libds/rete/engine.h
-          runtime/src/libds/rete/fact.h runtime/src/libds/rete/intern.h
-          runtime/src/libds/rete/pool.h runtime/src/libds/rete/schema.h
-          runtime/src/libds/rete/schema_reg.h runtime/src/libds/rete/tms.h
-          runtime/src/libds/rete/val.h runtime/src/libds/rete/wm_rete.h
-          runtime/src/libds/rfcs/atoms.h runtime/src/libds/rfcs/bounds_error.pb-c.h
-          runtime/src/libds/rfcs/cache_seed.pb-c.h runtime/src/libds/rfcs/call_issued.pb-c.h
-          runtime/src/libds/rfcs/engine_error.pb-c.h runtime/src/libds/rfcs/engine_fault.pb-c.h
-          runtime/src/libds/rfcs/fact_assert.pb-c.h runtime/src/libds/rfcs/fact_emit.pb-c.h
-          runtime/src/libds/rfcs/fact_external.pb-c.h runtime/src/libds/rfcs/fact_publish.pb-c.h
-          runtime/src/libds/rfcs/fact_retract.pb-c.h runtime/src/libds/rfcs/fact_withdraw.pb-c.h
-          runtime/src/libds/rfcs/rfcs.h runtime/src/libds/rfcs/stream_header.pb-c.h
-          runtime/src/libds/rfcs/type_error.pb-c.h runtime/src/libds/schema.h
-          runtime/src/libds/series/backend.h runtime/src/libds/series/dispatch.h
-          runtime/src/libds/series/registry.h runtime/src/libds/series/state.h
-          runtime/src/libds/sha256.h runtime/src/libds/telemetry.h
+          runtime/src/libds/dsc/slot.pb-c.h runtime/src/libds/engine.h
+          runtime/src/libds/float_bits.h runtime/src/libds/fn.h runtime/src/libds/internal/json.h
+          runtime/src/libds/oa.h runtime/src/libds/recorder.h runtime/src/libds/rete/adapters.h
+          runtime/src/libds/rete/agenda.h runtime/src/libds/rete/arena.h
+          runtime/src/libds/rete/engine.h runtime/src/libds/rete/fact.h
+          runtime/src/libds/rete/intern.h runtime/src/libds/rete/pool.h
+          runtime/src/libds/rete/schema.h runtime/src/libds/rete/schema_reg.h
+          runtime/src/libds/rete/tms.h runtime/src/libds/rete/val.h
+          runtime/src/libds/rete/wm_rete.h runtime/src/libds/rfcs/atoms.h
+          runtime/src/libds/rfcs/bounds_error.pb-c.h runtime/src/libds/rfcs/cache_seed.pb-c.h
+          runtime/src/libds/rfcs/call_issued.pb-c.h runtime/src/libds/rfcs/engine_error.pb-c.h
+          runtime/src/libds/rfcs/engine_fault.pb-c.h runtime/src/libds/rfcs/fact_assert.pb-c.h
+          runtime/src/libds/rfcs/fact_emit.pb-c.h runtime/src/libds/rfcs/fact_external.pb-c.h
+          runtime/src/libds/rfcs/fact_publish.pb-c.h runtime/src/libds/rfcs/fact_retract.pb-c.h
+          runtime/src/libds/rfcs/fact_withdraw.pb-c.h runtime/src/libds/rfcs/rfcs.h
+          runtime/src/libds/rfcs/stream_header.pb-c.h runtime/src/libds/rfcs/type_error.pb-c.h
+          runtime/src/libds/schema.h runtime/src/libds/series/backend.h
+          runtime/src/libds/series/dispatch.h runtime/src/libds/series/registry.h
+          runtime/src/libds/series/state.h runtime/src/libds/sha256.h runtime/src/libds/telemetry.h
           runtime/src/libds/version_series.h runtime/src/libds/wm.h
   extend {r.id}reader/atom_descriptors.o
     reads runtime/src/libds/dsc/alfa.pb-c.h runtime/src/libds/dsc/atom_registry.h
@@ -1613,6 +1633,8 @@ table ImplTest
   test_engine_rete_integration ""   yes  no
   test_fact_stamps            ""    yes  no
   test_fault_emission         ""    yes  no
+  # vg "no": valgrind does not track the exception flags its second half reads.
+  test_float_bits             ""    no   no
   test_float_fmt              ""    yes  no
   # vg "no": valgrind does not emulate a non-nearest rounding mode faithfully,
   # which is the test's subject.
@@ -1655,6 +1677,7 @@ table ImplTest
   test_nfct_6_4_fact_find     ""    yes  no
   test_nmet_4_4_owed_metrics  ""    yes  no
   test_nmet_4_1_inventory     ""    yes  no
+  test_nmet_surface           ""    yes  no
   test_nooprec_volume         ""    yes  no
   test_nrtm_3_1_wm_max_advisory ""  yes  no
   test_nrtm_6_3_contract_dump ""    yes  no
@@ -1684,6 +1707,8 @@ table ImplTest
   test_rete_expr_eval         ""    yes  no
   test_rete_go_live           ""    yes  no
   test_rete_intern_seal       ""    yes  yes
+  test_rete_lawful            ""    yes  no
+  test_replay_lawful          ""    yes  no
   test_rete_loader            ""    yes  no
   # vg "no": the test asks which patterns RE2 accepts, which valgrind cannot
   # answer, and a compile under valgrind needs valgrind-re2.supp.
@@ -1721,6 +1746,9 @@ table ImplTest
   # leak "yes": a body that fails on an absent Json field after an earlier Json
   # field parsed must free that tree.
   test_rfcs_6_3_absent_json   ""    yes  yes
+  # leak "yes": a body refused for a mistyped field after a Json field parsed
+  # must free that tree.
+  test_rfcs_6_3_field_wire    ""    yes  yes
   # leak "yes": the asan lane's subset reads each body past its end if a
   # decoder's bound check wraps.
   test_rfcs_len_wrap          ""    yes  yes
@@ -1781,6 +1809,10 @@ extend test_pbf_reader
 
 extend test_pbf_writer
   reads runtime/tests/libds/impl/pbf_vectors.h
+
+# It #includes the fuzz replay's main, built with its step-check door.
+extend test_replay_lawful
+  reads runtime/tests/fuzz/replay_main.c
 
 # [LDET.1.10] — the tests that #include test_ds_version.h, named per test for
 # the same reason. The header lets them ask the linked libds for its version:

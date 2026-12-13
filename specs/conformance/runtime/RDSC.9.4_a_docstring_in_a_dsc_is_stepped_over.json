@@ -1,0 +1,15 @@
+{
+    "id": "RDSC.9.4_a_docstring_in_a_dsc_is_stepped_over",
+    "category": "runtime",
+    "scenario": "[RDSC.9.4]: a loader steps over a `DocString`, an atom no runtime consumes, and loads the rest of the artefact as it would without it. The control of RDSC.11.1_a_stream_only_atom_is_semantic: the same program and the same place, with an atom a `.dsc` admits. `runtime_fact_count`'s `tamper: {insert_bytes: {at: 1, hex: \"0a03821300\"}}` ([RCTS.1.2.21]) puts an empty `DocString` frame, `Atom` field 304 in `proto/atom.proto`, after the compiled artefact's DscHeader and before its second atom: outer tag 0x0A, outer length 3, inner tag 0x82 0x13 (field 304, length-delimited), inner length 0. `dsc_sha256` is re-sealed over the edited artefact. The artefact loads; one NoKey is asserted and the pump fires `touch`, which emits an Out, so two facts are live. Fails on: a loader that refuses every atom it does not consume, or that judges container-legality wrongly and refuses a `DocString` in a `.dsc`, which refuses the load; one that stops reading at the atom it steps over, which loses `touch`'s nodes and leaves one fact. The info-level log line [RDSC.9.4] asks for is not compared. PATHS: libds's `ds_dsc_load` atom walk (`dsc/loader.c`), which admits a `DocString` in the DSC container and steps over it; the Mercury runtime's `ds.dsc.dispatch_atom`, through test_behave.m's `bytes_inserted`.",
+    "rules_ds": "use default\n\nschema NoKey scope logical:\n    entity_id: String mutable\n    v: Int mutable\n\nschema Out scope ttl 1_h:\n    tag: String\n\nrule touch:\n    NoKey\n->\n    emit Out tag: \"seen\"\n",
+    "expect": {
+        "kind": "runtime_fact_count",
+        "tamper": {"insert_bytes": {"at": 1, "hex": "0a03821300"}},
+        "asserts": [
+            { "schema": "NoKey", "slots": { "entity_id": "a", "v": 1 } }
+        ],
+        "pump": true,
+        "fact_count_after": 2
+    }
+}

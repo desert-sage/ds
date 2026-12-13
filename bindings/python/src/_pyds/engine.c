@@ -311,7 +311,16 @@ pyds_live_check(PydsEngineObject *self)
 
 /* The live fact `obj` names. `obj` is a FactId, or anything with __index__
    but bool. NULL with KeyError when no live fact has that id -- retracted,
-   expired, superseded, or never asserted -- and nothing is dereferenced. */
+   expired, superseded, or never asserted -- and nothing is dereferenced.
+
+   A HALTED ENGINE IS ASKED FIRST. A lookup by id is a read of working memory,
+   which a halted engine refuses with ENGINE_HALTED ([NCBK.2.9]), and the table
+   answers from what the stream told it, not from the engine. So the latch is
+   read before the table. Inside a callback that read is re-entry, answered
+   DS_ERR_STATE ([RARC.13.16]), and the table answers: that is the window in
+   which [NCBK.2.9] still answers a handle read. Without this, a lookup after a
+   halt was refused only if the table happened to be stale, which a delivery
+   that halted (assert_external, [NCBK.10.4]) did not leave it. */
 static ds_fact_t *
 pyds_live_find(PydsEngineObject *self, PyObject *obj)
 {
@@ -321,6 +330,12 @@ pyds_live_find(PydsEngineObject *self, PyObject *obj)
             PyErr_Format(PyExc_TypeError, "a fact is named by its FactId, not %U", tn);
             Py_DECREF(tn);
         }
+        return NULL;
+    }
+    bool halted = false;
+    if (ds_engine_halted(self->engine, &halted, NULL).status == DS_OK && halted) {
+        (void)pyds_raise_status(DS_ERR_ENGINE_HALTED,
+                                "engine halted; a fact lookup by id is refused");
         return NULL;
     }
     if (self->live_stale && pyds_live_rebuild(self) < 0) return NULL;
@@ -2848,9 +2863,7 @@ PydsEngine_session_header(PydsEngineObject *self, PyObject *Py_UNUSED(args))
 
     PyObject *d = PyDict_New();
     if (d == NULL) return NULL;
-    /* [LDET.1.10] — `ds_version` replaces the `version` key. One version, and
-       it is the DS version; the fact-stream format number it used to carry is
-       struck. */
+    /* [LDET.1.10] — `ds_version`: one version, the DS version. */
     if (pyds_dict_set_steal(d, "ds_version",
             PyUnicode_FromString(hdr.ds_version ? hdr.ds_version : "")) < 0)
         goto fail;
@@ -3650,12 +3663,9 @@ static int replay_feed_obj(ds_rfcs_replay_ctx_t *ctx, PyObject *obj,
  * tier's daily recording at 4GB-40GB, which is the whole reason this takes a
  * stream rather than a buffer.
  *
- * PYRFCS3 removed a `replay_bufs` list that used to retain the stream and a
- * 2*len decode arena, per call, for the engine's lifetime — the engine
- * borrowed replayed facts' String/Bytes slot bytes out of both, so nothing
- * could be released without risking a use-after-free on slot readback. The
- * engine now copies those slots into its intern at assert, so there is
- * nothing to retain and the method has no lifetime story left.
+ * Nothing is retained past the call: the engine copies replayed facts'
+ * String/Bytes slots into its intern at assert, so no slot borrows from the
+ * stream or a decode arena.
  */
 static PyObject *
 PydsEngine_replay_stream(PydsEngineObject *self, PyObject *args, PyObject *kwds)

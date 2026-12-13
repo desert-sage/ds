@@ -473,6 +473,7 @@ static int test_idsp_7_10__volatile_delete(void)
 
 /* LSTO.4.7 — wired persistence hooks mirror writes/deletes: set_cb sees the
    key/value-kind/ttl; delete_cb sees the key. */
+/* @spec [NSTG.2.3] [NSTG.2.4] */
 static int test_lsto_4_7__persistence_hooks_invoked(void)
 {
     stream_probe_t sp = {0};

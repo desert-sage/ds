@@ -89,8 +89,9 @@ compile(Source) = Result :-
 :- func test_atoms(string) = list(atom).
 
 test_atoms(Source) = Atoms :-
-    ( if compile(Source) = compiled(Bytes, _, _) then
-        Atoms = list.filter(is_test_atom, all_atoms(Bytes))
+    ( if compile(Source) = compiled(ArtefactBM, _, _) then
+        Atoms = list.filter(is_test_atom,
+            all_atoms(bytes_of_bitmap(ArtefactBM)))
     else
         Atoms = []
     ).
@@ -361,6 +362,7 @@ cases(!T, !IO) :-
               then yes else no ), !T, !IO),
         check("TestCase carries the file module's module_id",
             ( if varint(Case, 4u32) > 0u64 then yes else no ), !T, !IO),
+        % @spec [LTSL.3.1]
         check("[LTSL.3.1] the first input is at 0, the second at 5 minutes",
             ( if varint0(Fact1, 3u32) = 0u64,
                  varint(Fact2, 3u32) = 300000000000u64
@@ -530,7 +532,10 @@ cases(!T, !IO) :-
         "    produces:\n" ++
         "        activated cold_detected\n" ++
         "        emitted HeaterOn h where h.zone == \"cellar\"\n"),
-    ( if compile(WhereSrc) = compiled(WhereBytes, _, _) then
+    ( if
+        compile(WhereSrc) = compiled(ArtefactBM, _, _),
+        WhereBytes = bytes_of_bitmap(ArtefactBM)
+    then
         check("the oracle rule is named $dstest_oracle_1_1",
             ( if bytes_contain(WhereBytes, "$dstest_oracle_1_1")
               then yes else no ), !T, !IO),
@@ -646,7 +651,10 @@ cases(!T, !IO) :-
         "    produces:\n" ++
         "        activated cold_detected\n" ++
         "        emitted HeaterOn h where h.zone == \"attic\"\n",
-    ( if compile(TwoTests) = compiled(TwoBytes, _, _) then
+    ( if
+        compile(TwoTests) = compiled(TwoArtefactBM, _, _),
+        TwoBytes = bytes_of_bitmap(TwoArtefactBM)
+    then
         check("[RTIM.14.13] test 1's first assertion is $dstest_oracle_1_0",
             ( if bytes_contain(TwoBytes, "$dstest_oracle_1_0")
               then yes else no ), !T, !IO),

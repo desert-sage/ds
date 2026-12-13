@@ -1,0 +1,18 @@
+{
+    "id": "LNUL.5.6_a_null_time_receiver_yields_null",
+    "clauses": ["LNUL.5.6", "LNUL.4.3", "LTIM.3.1.1", "LTIM.6.1"],
+    "category": "logical",
+    "dead_rules_expected": ["early", "type_fault", "computation_fault"],
+    "scenario": "[LNUL.5.6]: on a `Time?` slot `t`, `t.utc.hour` is an `Int?`, `null` where `t` is, and a comparison on it does not fire ([LNUL.4.3]); nothing faults. Rule `late` fires where `r.t.utc.hour > 8`, rule `early` where `r.t.utc.hour <= 8`, and rule `unknown` where `r.t.utc.hour is null`. Pump 1: fact 1 has no `t`, so only `unknown` fires: `unknown 1`. Pump 2: fact 2 has `t` at 10:00 UTC on 1970-01-01 (36 000 s), so only `late` fires: `late 2`. Rules `type_fault` and `computation_fault` log any TypeError or ComputationError and must stay silent. Fails on: a component or `utc` that classes a `null` receiver as a type mismatch, which faults fact 1's tests and logs `type late`, `type early` or `type unknown` in place of `unknown 1`; one that reads `null` as the epoch, whose hour 0 fires `early` on fact 1. PATH PINNED: the compiler's member typing (`lgra_9_6_2_member_read`) and its lowering of `t.utc.hour` to FN_HOUR over FN_UTC and \"UTC\" (`dsc.rete`, `ltim_6_5_zone`); then FN_UTC's null arm (libds `rete/adapters.c` `adapter_ds_utc`, Mercury `ds.eval.apply_builtin`) and FN_HOUR's (libds `time_component`, Mercury `ds.eval.ltim_6_5_component`).",
+    "rules_ds": "schema Probe scope logical:\n    id: Int key\n    t: Time? mutable\n\nrule late:\n    Probe r where r.t.utc.hour > 8\n->\n    log info \"late {r.id}\"\n\nrule early:\n    Probe r where r.t.utc.hour <= 8\n->\n    log info \"early {r.id}\"\n\nrule unknown:\n    Probe r where r.t.utc.hour is null\n->\n    log info \"unknown {r.id}\"\n\nrule type_fault:\n    TypeError e\n->\n    log critical \"type {e.rule}\"\n\nrule computation_fault:\n    ComputationError e\n->\n    log critical \"{e.kind} {e.rule}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Probe", "slots": { "id": 1 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "Probe", "slots": { "id": 2, "t": 36000000000000 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["unknown 1", "late 2"]
+    }
+}

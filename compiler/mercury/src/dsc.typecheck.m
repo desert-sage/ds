@@ -1543,7 +1543,8 @@ lexp_5_3_call(Env, Callee, Args, Pos) = Type :-
         type_of_expr(Env, DateReceiver) = ty_known(DateType),
         DateType ^ dt_leaf = lk_time
     then
-        Type = ltim_3_3_2_date(DateMethod)
+        Type = lnul_5_1_member_call(Env, DateReceiver, DateMethod, Args, Pos,
+            ltim_3_3_2_date(DateMethod))
     else if
         Callee = ex_name(Id),
         CursorType = lser_16_1_cursor_call(Env, Id, Args)
@@ -1598,7 +1599,8 @@ lexp_5_3_call(Env, Callee, Args, Pos) = Type :-
         ; ReceiverType ^ dt_leaf = lk_date
         )
     then
-        Type = ltim_8_1_2_to_string(ReceiverType, Args)
+        Type = lnul_5_1_member_call(Env, Receiver, Method, Args, Pos,
+            ltim_8_1_2_to_string(ReceiverType, Args))
     else if
         Callee = ex_slot(Receiver, Method, _),
         Method ^ id_name = "date",
@@ -1606,13 +1608,15 @@ lexp_5_3_call(Env, Callee, Args, Pos) = Type :-
         type_of_expr(Env, Receiver) = ty_known(ReceiverType),
         ReceiverType ^ dt_leaf = lk_time
     then
-        Type = ltim_3_3_1_date(Env, ReceiverType, Args)
+        Type = lnul_5_1_member_call(Env, Receiver, Method, Args, Pos,
+            ltim_3_3_1_date(Env, ReceiverType, Args))
     else if
         Callee = ex_slot(Receiver, Method, _),
         ReceiverType = type_of_expr(Env, Receiver),
         member_receiver(ReceiverType)
     then
-        Type = lgra_9_6_2_member_call(Env, ReceiverType, Method, Args, Pos)
+        Type = lnul_5_1_member_call(Env, Receiver, Method, Args, Pos,
+            lgra_9_6_2_member_call(Env, ReceiverType, Method, Args, Pos))
     else if
         Callee = ex_name(Id),
         lgra_9_6_3_retired(Env, Id, Args, Retired)
@@ -2765,6 +2769,48 @@ lnul_5_1_builtin_arguments(Env, Name, Args, ArgTypes, Pos) = Errors :-
                 "an argument of `" ++ Name ++ "()`") ),
             Args, ArgTypes))
     ).
+
+    % A member call's receiver and arguments are concrete-value positions, as a
+    % function-form builtin's arguments are: method form and function form denote
+    % one builtin. The bit-field members propagate a `null` receiver or argument
+    % instead ([LEXP.3.7.3]). A call already refused keeps its own diagnostics,
+    % and a receiver or argument of unknown type is not judged.
+    %
+    %@spec [LNUL.5.1]
+    %@spec [LTIM.10.5.3]
+:- func lnul_5_1_member_call(type_env, lgra_9_3_1_expr, ident,
+                             list(lgra_9_3_1_expr), pos, lexp_7_type)
+    = lexp_7_type.
+
+lnul_5_1_member_call(Env, Receiver, Method, Args, Pos, Type0) = Type :-
+    Name = Method ^ id_name,
+    ( if
+        Type0 = ty_known(_),
+        not lexp_3_7_3_propagating_member(Name),
+        Errors = list.condense([
+            lnul_5_1_concrete(Env, Receiver, type_of_expr(Env, Receiver), Pos,
+                "the receiver of `." ++ Name ++ "()`")
+            | list.map(
+                ( func(Arg) = lnul_5_1_concrete(Env, Arg, type_of_expr(Env, Arg),
+                    Pos, "an argument of `." ++ Name ++ "()`") ),
+                Args)
+            ]),
+        Errors = [_ | _]
+    then
+        Type = ty_error(Errors)
+    else
+        Type = Type0
+    ).
+
+    % The bit-field members that take an argument list: a `null` receiver or
+    % argument yields `null`.
+    %
+    %@spec [LEXP.3.7.3]
+:- pred lexp_3_7_3_propagating_member(string::in) is semidet.
+
+lexp_3_7_3_propagating_member("bits").
+lexp_3_7_3_propagating_member("sign_extend").
+lexp_3_7_3_propagating_member("swap_bytes").
 
     % The root is the innermost operand of the path's projections that types as
     % `Json`.

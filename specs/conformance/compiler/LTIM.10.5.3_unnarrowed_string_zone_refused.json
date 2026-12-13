@@ -1,0 +1,11 @@
+{
+    "id": "LTIM.10.5.3_unnarrowed_string_zone_refused",
+    "clauses": ["LNUL.5.1"],
+    "category": "compiler",
+    "scenario": "[LTIM.10.5.3]: the zone of `.local(tz)` is an argument of a builtin that demands a `String`, so it is a concrete-value position ([LNUL.5.1]), and a `String?` zone the rule has not narrowed is refused with DS_VALIDATE_NULLABLE_UNNARROWED. `e.tz` is a `String?` slot, read bare in a `let` after the arrow, where no `where` guard narrows it ([LNUL.5.2]). A compiler that checks only function-form builtin arguments compiles the program, and a `null` zone then faults at runtime. PATH PINNED: `dsc.typecheck.lexp_5_3_call`'s member arm, through `lnul_5_1_member_call` around `lgra_9_6_2_member_call` / `member_call_type`, which calls `lnul_5_1_concrete` on the receiver and each argument.",
+    "rules_ds": "schema Event scope logical:\n    id: Int key\n    seen: Time mutable\n    tz: String? mutable\n\nrule zoned:\n    Event e\n->\n    let d = e.seen.local(e.tz) - e.seen\n    log info \"zoned d=[{d}]\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_NULLABLE_UNNARROWED"
+    }
+}

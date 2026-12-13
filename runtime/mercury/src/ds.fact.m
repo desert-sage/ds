@@ -358,8 +358,11 @@ first_json_limit([_ | Cs], [V | Vs], I, Index, Breach) :-
 :- pred first_nan(list(slot_common)::in, list(ds_value)::in, int::in,
                   int::out) is semidet.
 
+    % On the bits ([NDET.1.4]): a host's signalling NaN is the operand of no
+    % comparison before it is refused.
+    %
 first_nan([_ | Cs], [V | Vs], I, Index) :-
-    ( if V = float(F), float.is_nan(F) then
+    ( if V = float(F), float_nan(F) then
         Index = I
     else
         first_nan(Cs, Vs, I + 1, Index)

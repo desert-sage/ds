@@ -126,8 +126,8 @@ HARNESSES: tuple[Harness, ...] = (
     # The behavioural categories run on libds in `conformance` and on the Mercury
     # runtime in `compiler`'s behaviour suite,
     # each against the vector's expectation. Both fail on any vector
-    # that neither passes nor is deprecated, so a live vector passes on
-    # both wherever CI is green.
+    # that does not pass ([RCTS.1.2.12]), so a vector passes on both
+    # wherever CI is green.
     _h("specs/conformance/runtime/", "conformance + compiler", "runtime",
        {"libds", "mercury"}, True),
     _h("specs/conformance/logical/", "conformance + compiler", "runtime",
@@ -249,13 +249,6 @@ def _vector(path: str, root: str) -> dict[str, Any] | None:
     return _VECTORS[full]
 
 
-def vector_deprecated(path: str, root: str = ROOT) -> bool:
-    """Whether a vector carries `deprecated` ([RCTS.1.2.12]): kept, never run,
-    so it checks nothing. Read from the vector itself."""
-    obj = _vector(path, root)
-    return obj is not None and "deprecated" in obj
-
-
 def vector_expect(path: str, root: str = ROOT) -> str | None:
     """A vector's `expect.kind`, or None if it has none."""
     obj = _vector(path, root)
@@ -281,27 +274,37 @@ def compile_observable(clauses: Iterable[Mapping[str, Any]]) -> frozenset[str]:
                      if c.get("kind") == "grammar" or c.get("compiler_only") is True)
 
 
+def tooling_owned(clauses: Iterable[Mapping[str, Any]]) -> frozenset[str]:
+    """The ids of the clauses marked `tooling_only` ([STYL.5.3.11.2]): those a
+    `tooling` test counts for whatever their tree ([STYL.5.3.11] condition 3).
+    Every caller of `why_not` passes it."""
+    return frozenset(c["id"] for c in clauses if c.get("tooling_only") is True)
+
+
 def why_not(link: Link, pinned: set[str], root: str = ROOT, *,
-            observable: frozenset[str]) -> str | None:
+            observable: frozenset[str], tool_owned: frozenset[str]) -> str | None:
     """None when `link` counts toward ratifying its clause; else the reason it
     does not. Deferral and whether the clause's kind has a ratification state
-    are the caller's. The one clause fact read here is `observable`
+    are the caller's. The clause facts read here are `observable`
     (`compile_observable`): a `compile_ok` vector counts only for those
-    clauses, whatever harness runs it. A file several harnesses run counts when
-    any one of them meets every condition; otherwise the first harness's reason
-    is given."""
+    clauses, whatever harness runs it, and a `compiler` test counts for them in
+    any tree; and `tool_owned` (`tooling_owned`): a `tooling` test counts for
+    those clauses in any tree. A file several harnesses run counts when any one
+    of them meets every condition; otherwise the first harness's reason is
+    given."""
     hs = harnesses_of(link.path)
     if not hs:
         return "no harness runs this file"
     unobservable = _compile_ok_refusal(link, root, observable)
     if unobservable:
         return unobservable
-    reasons = [_why_not_by(h, link, pinned, root) for h in hs]
+    reasons = [_why_not_by(h, link, pinned, root, observable, tool_owned) for h in hs]
     return None if None in reasons else reasons[0]
 
 
 def counting_products(link: Link, pinned: set[str], root: str = ROOT, *,
-                      observable: frozenset[str]) -> frozenset[str]:
+                      observable: frozenset[str],
+                      tool_owned: frozenset[str]) -> frozenset[str]:
     """The products a link counts for ([ITST.10.1]): every product of the class
     of each harness through which it counts. Empty exactly when `why_not` gives
     a reason.
@@ -316,7 +319,7 @@ def counting_products(link: Link, pinned: set[str], root: str = ROOT, *,
         return frozenset()
     products: set[str] = set()
     for h in hs:
-        if _why_not_by(h, link, pinned, root) is None:
+        if _why_not_by(h, link, pinned, root, observable, tool_owned) is None:
             products |= CLASSES[h.klass].products
     return frozenset(products)
 
@@ -332,20 +335,23 @@ def _compile_ok_refusal(link: Link, root: str, observable: frozenset[str]) -> st
     return None
 
 
-def _why_not_by(h: Harness, link: Link, pinned: set[str], root: str) -> str | None:
+def _why_not_by(h: Harness, link: Link, pinned: set[str], root: str,
+                observable: frozenset[str], tool_owned: frozenset[str]) -> str | None:
     """`why_not` for the one harness `h`. A live vector is not asked whether it
-    passes: its harness's gate fails on one that does not."""
+    passes: its harness's gate fails on one that does not. A `compiler` harness
+    covers a grammar or `compiler_only` clause in any tree ([STYL.5.3.11.1]),
+    and a `tooling` harness a `tooling_only` clause ([STYL.5.3.11.2]); no other
+    class's trees widen."""
     klass = CLASSES[h.klass]
-    if link.clause_id[:1] not in klass.trees:
+    widened = ((h.klass == "tooling" and link.clause_id in tool_owned)
+               or (h.klass == "compiler" and link.clause_id in observable))
+    if link.clause_id[:1] not in klass.trees and not widened:
         return f"a {h.klass} test does not cover a {link.clause_id[:1]} clause"
     if not h.per_pr:
         return f"{h.name} is not run per PR"
     missing = klass.products - h.runs_on
     if missing:
         return f"{h.name} does not run it on {', '.join(sorted(missing))}"
-    if link.path.startswith("specs/conformance/") and link.path.endswith(".json"):
-        if vector_deprecated(link.path, root):
-            return "the vector is deprecated, so no harness runs it"
     if link.path.endswith(".scn"):
         scenario = os.path.splitext(os.path.basename(link.path))[0]
         if scenario in pinned:

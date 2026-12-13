@@ -1,0 +1,10 @@
+{
+    "id": "LCYC.6.1_interpolated_call_corr_keeps_the_edge",
+    "category": "compiler",
+    "scenario": "[LCYC.6.1] drops an edge only for an emitted value that is a literal, and a string with an interpolation site is not one. `ask` matches `Trig t` and calls `svc.op` as \"req-{t.n}\"; `answer` matches the response `Reply r where r.corr == \"req-1\"` and emits `Trig n: 1`, which `ask` matches. When `t.n` is 1 the correlation is \"req-1\", so the two rules are one SCC that consumes what it produces, and [LCYC.3.1.1] refuses it with DS_VALIDATE_RULE_CYCLE. PATH PINNED: `dsc.cycle.lcyc_6_1_literal_of`, through the call outcome's `corr` (`lcyc_3_2_2_call_args`), which reads an interpolated `as` as no literal, so it pins nothing and the edge `ask -> answer` stays. The break is a literal break that compares the raw text \"req-{t.n}\" with \"req-1\", finds them different, drops the edge and compiles a program that loops.",
+    "rules_ds": "schema Trig scope ttl 1_h:\n    n: Int\n\nschema Reply scope ttl 1_h:\n    corr: String\n\nservice svc.op:\n    \"\"\"stub\"\"\"\n    response Reply\n\nrule ask:\n    Trig t\n->\n    call svc.op nocooldown as \"req-{t.n}\"\n\nrule answer:\n    Reply r where r.corr == \"req-1\"\n->\n    emit Trig n: 1\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_RULE_CYCLE"
+    }
+}

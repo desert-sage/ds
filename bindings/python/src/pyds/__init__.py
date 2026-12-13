@@ -67,6 +67,7 @@ from pyds.errors import (
     Error,
     ExecutionError,
     InputError,
+    InternalCompilerError,
     LoadError,
     ReteError,
     StorageError,
@@ -101,6 +102,7 @@ __all__ = [
     "Facts",
     "IdentityRole",
     "InputError",
+    "InternalCompilerError",
     "JsonText",
     "Justifier",
     "Lifecycle",
@@ -261,8 +263,10 @@ def compile(
     order given: a program names its dialect in its ``use`` line, and these
     make a dialect the language does not define available to it.
 
-    Raises ``CompileRefusedError`` when ``dsc`` refuses the source,
-    ``RuntimeError`` when there is no ``dsc`` or it fails otherwise,
+    Raises ``CompileRefusedError`` when ``dsc`` refuses the source (its exit
+    status 1), ``InternalCompilerError`` when ``dsc`` stops before it
+    finishes (its exit status 3), ``RuntimeError`` when there is no ``dsc``
+    or it fails otherwise,
     ``OSError`` when one is there and cannot be started, and ``TypeError``
     for one path where a sequence of paths belongs.
     """
@@ -307,8 +311,12 @@ def _run_dsc(
             f"none -- set DS_MERCURY_DSC or put dsc on PATH"
         ) from e
     stderr = proc.stderr.decode(errors="replace").strip()
+    # [RCLI.3.1]'s statuses: 1 refused the source, 3 stopped before finishing.
+    # Whatever 3 wrote to standard output is no artefact.
     if proc.returncode == 1:
         raise CompileRefusedError(file, stderr)
+    if proc.returncode == 3:
+        raise InternalCompilerError(file, stderr)
     if proc.returncode != 0:
         raise RuntimeError(f"dsc exited {proc.returncode} on {file}:\n{stderr}")
     return proc.stdout

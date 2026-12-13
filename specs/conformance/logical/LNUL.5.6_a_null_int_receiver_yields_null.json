@@ -1,0 +1,18 @@
+{
+    "id": "LNUL.5.6_a_null_int_receiver_yields_null",
+    "clauses": ["LNUL.5.6", "LEXP.3.7.1"],
+    "category": "logical",
+    "dead_rules_expected": ["type_fault", "computation_fault"],
+    "scenario": "[LNUL.5.6]: `Int`'s four zero-argument members propagate a `null` receiver, with no fault. `n` is an `Int?`. Rule `read` binds each member's value with a `let` and logs `c={bc} l={bl} z={lz} t={tz}` for every fact, and a `null` renders as `\"\"` ([LGRA.2.9.6.2]). Pump 1: fact 1 has no `n`, so every member is `null` and the line is `c= l= z= t=`. Pump 2: fact 2 has `n = 4` (binary 100), and the line is `c=1 l=3 z=61 t=2`. Rules `type_fault` and `computation_fault` log any TypeError or ComputationError and must stay silent. Fails on: a member that classes a `null` receiver as a type mismatch, which faults the action, logs `type read` and not `c= l= z= t=`; one that reads `null` as 0, which logs `c=0 l=0 z=64 t=64`. PATH PINNED: the compiler's member typing (`lgra_9_6_2_member_read`, an `Int?` receiver typing each member `Int?`); then FN_BIT_COUNT and FN_BIT_LENGTH's null arm ahead of the kind test (libds `builtins.c` `builtin_bit_count` / `builtin_bit_length`, Mercury `ds.eval.apply_builtin`), and FN_LEADING_ZEROS / FN_TRAILING_ZEROS's (libds `BIT_MEMBER_REQUIRE`, Mercury `ds.eval.lexp_3_7_3_member`).",
+    "rules_ds": "schema Probe scope logical:\n    id: Int key\n    n: Int? mutable\n\nrule read:\n    Probe r\n->\n    let bc = r.n.bit_count\n    let bl = r.n.bit_length\n    let lz = r.n.leading_zeros\n    let tz = r.n.trailing_zeros\n    log info \"c={bc} l={bl} z={lz} t={tz}\"\n\nrule type_fault:\n    TypeError e\n->\n    log critical \"type {e.rule}\"\n\nrule computation_fault:\n    ComputationError e\n->\n    log critical \"{e.kind} {e.rule}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Probe", "slots": { "id": 1 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "Probe", "slots": { "id": 2, "n": 4 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["c= l= z= t=", "c=1 l=3 z=61 t=2"]
+    }
+}

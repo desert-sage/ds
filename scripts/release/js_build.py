@@ -93,34 +93,20 @@ def compile_fixtures() -> Path:
 # The TextMate grammar's check (tools/textmate-ds): VS Code's own tokenizer
 # and the Oniguruma it runs regular expressions with, built to wasm. Both are
 # JavaScript and wasm, so they run wherever Node does, on either target's
-# lane. Pinned and fetched as the type check's are; the suite finds them under
-# the directory TEXTMATE_ENV names.
-TEXTMATE = {
-    "vscode-textmate": ("https://registry.npmjs.org/vscode-textmate/-/vscode-textmate-9.3.2.tgz",
-                        "n2uGbUcrjhUEBH16uGA0TvUfhWwliFZ1e3+pTjrkim1Mt7ydB41lV08aUvsi70OlzDWp6X7Bx3w/x3fAXIsN0Q=="),
-    "vscode-oniguruma": ("https://registry.npmjs.org/vscode-oniguruma/-/vscode-oniguruma-2.0.1.tgz",
-                         "poJU8iHIWnC3vgphJnrLZyI3YdqRlR27xzqDmpPXYzA93R4Gk8z7T6oqDzDoHjoikA2aS82crdXFkjELCdJsjQ=="),
-}
+# lane. Pinned and fetched as the type check's are (scripts/js/fetch.lock's
+# [npm]); the suite finds them under the directory TEXTMATE_ENV names.
+TEXTMATE = {name: check.NPM[name] for name in ("vscode-textmate", "vscode-oniguruma")}
 TEXTMATE_ENV = "DS_TEXTMATE_MODULES"
 
 # The tree-sitter grammar's check (tools/tree-sitter-ds): the
 # tree-sitter CLI, which generates the parser from grammar.js with Node and
 # compiles and tests it with the C compiler the lane has. It is a native binary,
-# so one per machine: tree-sitter's own release builds, pinned by the sha512 of
-# the .gz asset. GitHub states each asset's sha256, and these were checked
-# against it when pinned (v0.27.1: x64 d01042f9…c98b7d, arm64 404be5d5…139ec5).
-# Not npm's `tree-sitter-cli`, whose install script downloads this same binary
-# outside any pin. The suite finds it at the path TREE_SITTER_ENV names; on a
-# machine with no pinned build that is unset, and the run says so.
-TREE_SITTER_VERSION = "0.27.1"
-_TREE_SITTER_URL = ("https://github.com/tree-sitter/tree-sitter/releases/download/"
-                    f"v{TREE_SITTER_VERSION}/tree-sitter-linux-{{}}.gz")
-TREE_SITTER = {
-    "x86_64": (_TREE_SITTER_URL.format("x64"),
-               "N81I7eck2YnAHCla5ygdUOMuXj6gRa+a9HToGriCl+433bCW3+BwhWo7MyAhDR3t1I1mKKq8GcRD8qJ755guoA=="),
-    "aarch64": (_TREE_SITTER_URL.format("arm64"),
-                "Y8MHPdX4H+GYoLlIfhuIqkrkMm03+G0t3gs5Nq3D6vuz7st+Erq7lhxlkxEY/XxWAPN6f3aje1z3TapqAZWi5w=="),
-}
+# so one per machine, by platform.machine(): tree-sitter's own release builds,
+# scripts/js/fetch.lock's [tree-sitter], each held to the sha512 of its .gz
+# asset. Not npm's `tree-sitter-cli`, whose install script downloads this same
+# binary outside any pin. The suite finds it at the path TREE_SITTER_ENV names;
+# on a machine with no pinned build that is unset, and the run says so.
+TREE_SITTER_VERSION, _, TREE_SITTER = check.fetch_pins("tree-sitter")
 TREE_SITTER_ENV = "DS_TREE_SITTER"
 
 

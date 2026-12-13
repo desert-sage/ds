@@ -82,7 +82,7 @@ libcxx = cc.find_library('stdc++', required: static_cxx, static: static_cxx)
 if not libcxx.found()
     libcxx = cc.find_library('c++', required: true)
 endif
-# zlib retired ([RDSC.4.5]): .dsc bodies are uncompressed, so libds no longer links -lz.
+# No zlib ([RDSC.4.5]): .dsc bodies are uncompressed, so libds links no -lz.
 libpthread = cc.find_library('pthread', required: true)
 libm = cc.find_library('m', required: true)
 
@@ -162,23 +162,20 @@ pyds_proto = custom_target('pyds_proto',
 )
 py.install_sources('src/pyds/proto/__init__.py', subdir: 'pyds' / 'proto')
 
-# NO libdl SINCE [NSBK.2.3]: libds no longer dlopens a series backend, so the
-# only reason pyds linked it is gone.
+# NO libdl ([NSBK.2.3]): libds dlopens no series backend.
 pyds_deps = [libds_a, libprotobuf_c, libre2, libcxx, libpthread, libm]
 
-# No platform's workarounds (DARWINSPLIT1). This carried `-Wl,-no_uuid -Wl,-S`
-# under a `host_machine.system() == 'darwin'` guard.
-#
-# DS no longer builds darwin, and a flag DS never exercises does not belong in
-# DS's meson: nothing here would notice if ld64 stopped accepting it, renamed
-# it, or if a third non-determinism mechanism appeared. Carrying an untested
-# platform's workarounds is how a file comes to describe a build nobody runs.
+# No platform's workarounds. A flag no DS build exercises does not belong here:
+# nothing would notice if a linker stopped accepting it.
 #
 # What it carries is the glue's hardening: libds.build's two values on the
 # compile (meson.options says which), and on the link the GOT read-only after
 # relocation with every symbol bound at load. None of it touches a Float
 # result.
 pyds_c_args = get_option('harden').split() + get_option('harden_cfi').split()
+if get_option('debug_checks')
+    pyds_c_args += ['-DDS_DEBUG=']
+endif
 pyds_link_args = ['-Wl,-z,relro,-z,now']
 if static_cxx
     pyds_link_args += ['-static-libgcc']

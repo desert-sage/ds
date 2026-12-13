@@ -5,7 +5,7 @@
  * file and its source have drifted apart.
  *
  * Source: specs/conformance/PBF_FRAMING_VECTORS.json — the one
- * home for the format_major 3 byte vectors ([F.*], ratified 2026-08-04).
+ * home for the format_major 3 byte vectors ([F.*]).
  * The Python harness reads that file directly; this rendering exists so
  * the C tests need no JSON parser.
  *

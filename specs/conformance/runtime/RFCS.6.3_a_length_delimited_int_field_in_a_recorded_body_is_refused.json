@@ -1,0 +1,17 @@
+{
+    "id": "RFCS.6.3_a_length_delimited_int_field_in_a_recorded_body_is_refused",
+    "clauses": ["RFCS.6.3"],
+    "category": "runtime",
+    "scenario": "[RFCS.6.3]: a reader decodes `fact` with the descriptor its schema's `SchemaDef` gives, and an `Int` slot's field is an `int64` ([RDSC.5.8.7]), a varint. The harness ([RCTS.1.2.18]) records the session with the runtime's own recorder: one In is asserted with k 1 and n 7 and pumped, and rule `r` emits an Out copying n. `field_wire` then rewrites field 2 of the recording's first FactAssert, In's n (`10 07`), as a length-delimited field of length 0 (`12 00`), every length kept. The unaltered recording must replay, so the refusal is the edit's. The altered one must be refused with DS_ERR_PARSE (-100): the body does not decode with the descriptor. What it discriminates: a reader that marks the slot present whatever the field's wire type and reads only its own kind's wire type keeps n's seed, 0, asserts it, and the replay's re-derived Out (n 0) differs from the recorded one, DS_ERR_FS_DIVERGENCE (-725); one that skips the mistyped field reads the same. runtime/RFCS.6.3_a_fixed32_int_field_in_a_recorded_body_is_refused is the wire type 5 twin. PATHS: libds's `Engine.replay` through `decode_body` (rfcs/codec.c), which refuses a slot's field met with another wire type than its kind's; the Mercury runtime's `ds.rfcs.decode_fact_body`, whose `slot_value` has an arm only for the slot's own wire type.",
+    "rules_ds": "schema In scope logical:\n    k: Int key\n    n: Int mutable\n\nschema Out scope logical:\n    k: Int key\n    n: Int mutable\n\nrule r:\n    In i\n->\n    emit Out logical k: i.k n: i.n\n",
+    "expect": {
+        "kind": "replay_refused",
+        "steps": [
+            { "op": "set", "now_ns": 0 },
+            { "op": "assert", "schema": "In", "slots": { "k": 1, "n": 7 } },
+            { "op": "pump" }
+        ],
+        "mutation": { "op": "field_wire", "index": 0, "field": 2, "wire": 2 },
+        "code": "-100"
+    }
+}

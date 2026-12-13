@@ -122,6 +122,7 @@ static int test_idat_5_2__count_reflects_declared(void)
 /* IDAT.5 / IARC — registries are per-engine. A schema loaded into engine A
    is invisible to engine B, and B's do not affect A: no global schema
    state. */
+/* @spec [IDAT.5.5] */
 static int test_idat_5__multiple_engines_independent_registries(void)
 {
     ds_engine_t *a = NULL, *b = NULL;

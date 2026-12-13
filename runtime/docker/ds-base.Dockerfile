@@ -9,17 +9,16 @@
 # against this image, so the engine under test matches the commit. What it
 # builds is toolchain: glibc's link-time half and Mercury.
 #
-# Digest-pinned: `python:3.14-slim` is a moving tag, and dsdev.core.images tags
-# an image by its Dockerfile chain, not by what it installed, so an unpinned base
-# would give two different environments the same tag.
+# Digest-pinned: `python:3.14-slim` is a moving tag, and an image is tagged by
+# its Dockerfile chain, not by what it installed, so an unpinned base would give
+# two different environments the same tag.
 #
 # To bump:
 #     docker buildx imagetools inspect python:3.14-slim | grep '^Digest:'
 # and paste. Take the digest of the index, not of one architecture: this image
 # builds on amd64, arm64 and riscv64.
 #
-# dev/dsdev/tests/test_base_images_pinned.py fails if any FROM here loses its
-# digest.
+# A gate fails if any FROM here loses its digest.
 FROM python:3.14-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea54bca189ce14a6
 
 # ── APT POINTS AT snapshot.debian.org ────────────────────────────────────────
@@ -54,8 +53,8 @@ FROM python:3.14-slim@sha256:cea0e6040540fb2b965b6e7fb5ffa00871e632eef63719f0ea5
 #
 # `Acquire::Retries "0"`: apt's own retry of a failed download is off. apt 3.0.3
 # can leave a retried download queued and never started, and then spins in its
-# download loop, storing a warning on every pass until it exhausts memory
-# (Debian #1111554). A failed download fails the step instead, and every apt
+# download loop, storing a warning on every pass until it exhausts memory.
+# A failed download fails the step instead, and every apt
 # step below runs under `timeout`, so a fetch that never completes fails it too.
 ARG DEBIAN_SNAPSHOT=20260713T000000Z
 ARG APT_PROXY=
@@ -162,8 +161,7 @@ ARG LLVM_VERSION=22.1.8
 # A GitHub release asset can be replaced in place, so each tarball is pinned by
 # digest, one per architecture because the URL is arch-selected. The download
 # is also verified against its sigstore bundle with cosign, below.
-# dev/dsdev/tests/test_downloads_are_checksummed.py holds every download to a
-# digest.
+# A gate holds every download to a digest.
 ARG LLVM_SHA256_X64=df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384
 ARG LLVM_SHA256_ARM64=805efad2bb91cb4967fa569e0881d10c0f69c04461cf671cccbae19f547acc34
 # curl and xz-utils, for the downloads below.

@@ -26,6 +26,7 @@ rule outer:
 """
 
 
+# @spec [NCBK.6.3]
 def test_call_literal_correlation_threads_to_callback():
     eng = pyds.from_source(_LITERAL)
     calls: list[dict] = []
@@ -57,6 +58,7 @@ rule outer:
 """
 
 
+# @spec [NCBK.6.3]
 def test_call_dynamic_correlation_resolves_to_slot_value():
     """`as t.entity_id` makes the bound slot value the outbound call's correlation."""
     eng = pyds.from_source(_DYNAMIC)
@@ -85,6 +87,7 @@ rule outer:
 """
 
 
+# @spec [NCBK.6.3] [NCBK.6.9]
 def test_a_call_with_no_as_has_the_generated_correlation():
     """A call with no `as` carries the correlation the compiler generates (LCRS.3.1, LCCO.3.4).
 

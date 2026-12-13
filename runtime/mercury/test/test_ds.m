@@ -657,7 +657,10 @@ run_suite(!IO) :-
     test_frames(T14, T15, !IO),
     test_real_artefact(T15, T15b, !IO),
     test_encoder_roundtrip(T15b, T15bb, !IO),
-    test_rdsc_16_2_8(T15bb, T15c, !IO),
+    test_builder_text(T15bb, T15bt0, !IO),
+    test_wbuf(T15bt0, T15bt, !IO),
+    test_sha256_bitmap(T15bt, T15bs, !IO),
+    test_rdsc_16_2_8(T15bs, T15c, !IO),
     test_rfcs_writer(T15c, T15c2, !IO),
     test_rfcs_retired_atoms_refused(T15c2, T15c3, !IO),
     test_rfcs_nullable(T15c3, T15d, !IO),
@@ -680,7 +683,8 @@ run_suite(!IO) :-
     test_scopes(T20hb, T20b, !IO),
     test_series(T20b, T20d, !IO),
     test_reservoir(T20d, T20e, !IO),
-    test_signal_aggs(T20e, T20f, !IO),
+    test_signal_aggs(T20e, T20fn, !IO),
+    test_float_nan(T20fn, T20f, !IO),
     test_regex_match(T20f, T20f2, !IO),
     test_rdsc_4a_9_6_conversion(T20f2, T20g, !IO),
     test_implemented_matches_eval(T20g, T21, !IO),
@@ -1572,6 +1576,14 @@ test_ltim_components(!T, !IO) :-
     check("[LTIM.10.8] hour(UTC) needs no row, as utc(t) needs none",
         ( if eval(e_call(fn_hour, [Jan2, UTC]), ectx, ev_ok(int(3i64)))
           then yes else no ), !T, !IO),
+    % [LNUL.5.6]: a component takes no arguments, so a `null` instant is
+    % `null`, with no fault, in any zone.
+    check("[LNUL.5.6] hour(null, UTC) is null",
+        ( if eval(e_call(fn_hour, [lit_null, UTC]), ectx, ev_ok(null))
+          then yes else no ), !T, !IO),
+    check("[LNUL.5.6] year(null, Tokyo) is null, before the zone's rows",
+        ( if eval(e_call(fn_year, [lit_null, Tokyo]), ectx, ev_ok(null))
+          then yes else no ), !T, !IO),
     % A component in a zone is a `local()` evaluation, so with no row it is
     % DOMAIN, as `local()` is.
     check("[LTIM.10.5.3] hour(Tokyo) with no rows is DOMAIN",
@@ -1943,12 +1955,16 @@ test_live_clock(I0, !T, !IO) :-
         check("clock_observe works on a live clock", no, !T, !IO)
     ).
 
+    % A reading whose monotonic part is past R0's, or the last of `Tries`:
+    % only that part moves a live clock ([LTIM.2.8.2]), and the wall part can
+    % turn while it stands.
+    %
 :- pred next_reading(wall_reading::in, int::in, wall_reading::out,
     io::di, io::uo) is det.
 
 next_reading(R0, Tries, R, !IO) :-
     read_wall_clock(R1, !IO),
-    ( if R1 = R0, Tries > 0 then
+    ( if not reading_moved(R0, R1), Tries > 0 then
         next_reading(R0, Tries - 1, R, !IO)
     else
         R = R1
@@ -2817,6 +2833,343 @@ test_encoder_roundtrip(!T, !IO) :-
          "fixtures/50_call_cont.dsc",
          "fixtures/51_after.dsc"], !T, !IO).
 
+    % A string of 16 code units or more is held by the builder as a chunk of its
+    % own, not consed a byte at a time. It reaches the wire as a short one
+    % does: its tag, its length and its UTF-8, between the bytes around it, in the
+    % list and in the packed form alike. The first case is the threshold itself,
+    % the third has code points of two and of three code units, the fourth of
+    % four, and the fifth is U+FFFD itself; the control is a string just under
+    % the threshold.
+    %
+    % A chunk is written a code point at a time, which gives a text's code
+    % units only where the text is well-formed, so no other text is held as
+    % one. The cases after those are texts of sixteen code units or more built
+    % from code units as they are, each holding a sequence that is not UTF-8,
+    % and each must reach the wire with every code unit it was built from.
+    %
+:- pred test_builder_text(tally::in, tally::out, io::di, io::uo) is det.
+
+test_builder_text(!T, !IO) :-
+    list.foldl2(builder_text_case,
+        ["sixteen ascii ch",
+         "a longer ASCII line, well past sixteen",
+         "Grüße aus der Wüste — ünïcödé",
+         "four code units each: \U0001F600 \U0001F680",
+         "U+FFFD as itself: �, no stand-in",
+         "fifteen ascii c"], !T, !IO),
+    string.to_utf8_code_unit_list("code units as they are: ", Lead),
+    string.to_utf8_code_unit_list(" and é after", Tail),
+    list.foldl2(builder_units_case,
+        [{"a lone FF", Lead ++ [0xFF] ++ Tail},
+         {"an overlong C0 AF", Lead ++ [0xC0, 0xAF] ++ Tail},
+         {"a three-unit code point cut short, E2 82",
+            Lead ++ [0xE2, 0x82] ++ Tail},
+         {"an encoded surrogate, ED A0 80",
+            Lead ++ [0xED, 0xA0, 0x80] ++ Tail},
+         {"a code point past U+10FFFF, F4 90 80 80",
+            Lead ++ [0xF4, 0x90, 0x80, 0x80] ++ Tail},
+         {"a continuation unit first and a lead unit last",
+            [0x80] ++ Lead ++ [0xE2]}], !T, !IO).
+
+    % One write, as a script `wbuf_ops` and `builder_ops` both perform.
+    %
+:- type wop
+    --->    wo_byte(uint8)
+    ;       wo_bytes(list(uint8))
+    ;       wo_delimited(uint32, list(uint8))
+    ;       wo_string(uint32, string)
+    ;       wo_string_always(uint32, string)
+    ;       wo_uint32(uint32, uint32)
+    ;       wo_uint64(uint32, uint64)
+    ;       wo_uint64_always(uint32, uint64)
+    ;       wo_bool(uint32, bool)
+    ;       wo_bool_always(uint32, bool)
+    ;       wo_int32(uint32, int)
+    ;       wo_int64(uint32, int64)
+    ;       wo_int64_always(uint32, int64)
+    ;       wo_double(uint32, float)
+    ;       wo_double_always(uint32, float)
+    ;       wo_message(uint32, list(wop)).
+
+    % `semidet` only because `put_double` is.
+    %
+:- pred builder_ops(list(wop)::in, builder::in, builder::out) is semidet.
+
+builder_ops([], !B).
+builder_ops([Op | Ops], !B) :-
+    builder_op(Op, !B),
+    builder_ops(Ops, !B).
+
+:- pred builder_op(wop::in, builder::in, builder::out) is semidet.
+
+builder_op(wo_byte(X), !B) :- put_byte(X, !B).
+builder_op(wo_bytes(Xs), !B) :- put_bytes(Xs, !B).
+builder_op(wo_delimited(N, Xs), !B) :- put_delimited(N, Xs, !B).
+builder_op(wo_string(N, S), !B) :- put_string(N, S, !B).
+builder_op(wo_string_always(N, S), !B) :- put_string_always(N, S, !B).
+builder_op(wo_uint32(N, V), !B) :- put_uint32(N, V, !B).
+builder_op(wo_uint64(N, V), !B) :- put_uint64(N, V, !B).
+builder_op(wo_uint64_always(N, V), !B) :- put_uint64_always(N, V, !B).
+builder_op(wo_bool(N, V), !B) :- put_bool(N, V, !B).
+builder_op(wo_bool_always(N, V), !B) :- put_bool_always(N, V, !B).
+builder_op(wo_int32(N, V), !B) :- put_int32(N, V, !B).
+builder_op(wo_int64(N, V), !B) :- put_int64(N, V, !B).
+builder_op(wo_int64_always(N, V), !B) :- put_int64_always(N, V, !B).
+builder_op(wo_double(N, V), !B) :- put_double(N, V, !B).
+builder_op(wo_double_always(N, V), !B) :- put_double_always(N, V, !B).
+builder_op(wo_message(N, Ops), !B) :-
+    builder_ops(Ops, init_builder, Body),
+    put_message(N, Body, !B).
+
+:- pred wbuf_ops(list(wop)::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+wbuf_ops([], !W).
+wbuf_ops([Op | Ops], !W) :-
+    wbuf_op(Op, !W),
+    wbuf_ops(Ops, !W).
+
+:- pred wbuf_op(wop::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+wbuf_op(wo_byte(X), !W) :- wbuf_put_byte(X, !W).
+wbuf_op(wo_bytes(Xs), !W) :- wbuf_put_bytes(Xs, !W).
+wbuf_op(wo_delimited(N, Xs), !W) :- wbuf_put_delimited(N, Xs, !W).
+wbuf_op(wo_string(N, S), !W) :- wbuf_put_string(N, S, !W).
+wbuf_op(wo_string_always(N, S), !W) :- wbuf_put_string_always(N, S, !W).
+wbuf_op(wo_uint32(N, V), !W) :- wbuf_put_uint32(N, V, !W).
+wbuf_op(wo_uint64(N, V), !W) :- wbuf_put_uint64(N, V, !W).
+wbuf_op(wo_uint64_always(N, V), !W) :- wbuf_put_uint64_always(N, V, !W).
+wbuf_op(wo_bool(N, V), !W) :- wbuf_put_bool(N, V, !W).
+wbuf_op(wo_bool_always(N, V), !W) :- wbuf_put_bool_always(N, V, !W).
+wbuf_op(wo_int32(N, V), !W) :- wbuf_put_int32(N, V, !W).
+wbuf_op(wo_int64(N, V), !W) :- wbuf_put_int64(N, V, !W).
+wbuf_op(wo_int64_always(N, V), !W) :- wbuf_put_int64_always(N, V, !W).
+wbuf_op(wo_double(N, V), !W) :- wbuf_put_double(N, V, !W).
+wbuf_op(wo_double_always(N, V), !W) :- wbuf_put_double_always(N, V, !W).
+wbuf_op(wo_message(N, Ops), !W) :-
+    begin_message(N, Mark, !W),
+    wbuf_ops(Ops, !W),
+    end_message(Mark, !W).
+
+    % `N` bytes, none of them zero.
+    %
+:- func filler(int) = list(uint8).
+
+filler(N) = list.map((func(I) = uint8.cast_from_int(I mod 251 + 1)), 1 .. N).
+
+    % The buffer written in place writes what the builder writes, byte for
+    % byte and in length: each scalar writer at zero and away from it, -0.0
+    % (written) and +0.0 (omitted), a two-byte tag, strings well-formed and
+    % not, and nested messages whose bodies take a length of one, two and three
+    % varint bytes, so `end_message` moves a body up by one and by two. The
+    % last script writes past the first capacity, so the buffer grows.
+    %
+:- pred test_wbuf(tally::in, tally::out, io::di, io::uo) is det.
+
+test_wbuf(!T, !IO) :-
+    Scalars = [
+        wo_uint32(1u32, 0u32), wo_uint32(1u32, 5u32), wo_uint32(2047u32, 7u32),
+        wo_uint64(2u32, 0u64), wo_uint64(2u32, 1u64 << 40),
+        wo_uint64_always(3u32, 0u64),
+        wo_bool(4u32, no), wo_bool(4u32, yes),
+        wo_bool_always(5u32, no), wo_bool_always(5u32, yes),
+        wo_int32(6u32, 0), wo_int32(6u32, -3),
+        wo_int64(7u32, 0i64), wo_int64(7u32, -1i64),
+        wo_int64_always(8u32, 0i64),
+        wo_double(9u32, 0.0), wo_double(9u32, -0.0), wo_double(9u32, 1.5),
+        wo_double_always(10u32, 0.0),
+        wo_byte(0x2Au8), wo_bytes([]), wo_bytes(filler(20)),
+        wo_delimited(11u32, filler(3))],
+    string.to_utf8_code_unit_list("code units as they are: ", Lead),
+    ( if string.from_code_unit_list_allow_ill_formed(Lead ++ [0xFF, 0xE2], Ill)
+    then
+        Strings = [wo_string(1u32, ""), wo_string_always(1u32, ""),
+            wo_string(2u32, "sixteen ascii ch"),
+            wo_string_always(3u32, "Grüße aus der Wüste — ünïcödé"),
+            wo_string_always(4u32, "four code units each: \U0001F600"),
+            wo_string_always(5u32, Ill)]
+    else
+        Strings = []
+    ),
+    Messages = list.map(
+        (func(N) = wo_message(12u32, [wo_bytes(filler(N))])),
+        [0, 1, 126, 127, 128, 300, 16382, 16383, 16384, 20000]),
+    Nested = [wo_message(1u32, [
+        wo_uint32(1u32, 9u32),
+        wo_message(2u32, [wo_bytes(filler(200)),
+            wo_message(3u32, [wo_string_always(1u32, "deep")])]),
+        wo_message(4u32, []),
+        wo_string_always(5u32, "after the nested ones")])],
+    Grows = list.map((func(I) = wo_uint32(1u32, uint32.det_from_int(I + 1))),
+        1 .. 3000),
+    list.foldl2(wbuf_case,
+        [{"each scalar writer", Scalars},
+         {"strings, well-formed and not (" ++
+            string.int_to_string(list.length(Strings)) ++ " of them)", Strings},
+         {"a message per body length", Messages},
+         {"nested messages", Nested},
+         {"a buffer grown past its first capacity", Grows ++ Messages}],
+        !T, !IO),
+    check("the strings case holds a text that is not UTF-8",
+        ( if list.length(Strings) = 6 then yes else no ), !T, !IO),
+    test_wbuf_builder(!T, !IO),
+    test_wbuf_overwrite(!T, !IO).
+
+:- pred wbuf_case({string, list(wop)}::in, tally::in, tally::out,
+                  io::di, io::uo) is det.
+
+wbuf_case({What, Ops}, !T, !IO) :-
+    wbuf_ops(Ops, init_wbuf, W),
+    Len = wbuf_length(W),
+    Got = bytes_of_bitmap(wbuf_bitmap(W)),
+    check("wbuf writes what the builder writes: " ++ What,
+        ( if
+            builder_ops(Ops, init_builder, B),
+            builder_bytes(B) = Got,
+            builder_length(B) = Len
+          then yes else no ), !T, !IO).
+
+    % A builder's bytes appended to a buffer: every kind of chunk it holds, a
+    % short run, a run of sixteen or more and a text.
+    %
+:- pred test_wbuf_builder(tally::in, tally::out, io::di, io::uo) is det.
+
+test_wbuf_builder(!T, !IO) :-
+    put_byte(1u8, init_builder, B1),
+    put_bytes(filler(40), B1, B2),
+    put_string_always(2u32, "a text of more than sixteen code units: é", B2, B3),
+    put_bytes([7u8, 8u8], B3, B),
+    wbuf_put_byte(0x2Au8, init_wbuf, W1),
+    wbuf_put_builder(B, W1, W),
+    check("a builder appended to a buffer is its bytes",
+        ( if bytes_of_bitmap(wbuf_bitmap(W)) = [0x2Au8 | builder_bytes(B)]
+          then yes else no ), !T, !IO),
+    list.foldl2(wbuf_message_case, [0, 1, 127, 128, 16383, 16384], !T, !IO),
+    string.to_utf8_code_unit_list("ill-formed: ", Lead),
+    ( if string.from_code_unit_list_allow_ill_formed(Lead ++ [0xFF], Ill) then
+        IllCases = [[Ill, " and after"]]
+    else
+        IllCases = []
+    ),
+    check("the strings cases hold a text that is not UTF-8",
+        ( if IllCases = [_] then yes else no ), !T, !IO),
+    list.foldl2(wbuf_strings_case,
+        [[], [""], ["", ""], ["a"], ["syntax = ", "\"proto3\"", ";\n"],
+         ["Grüße", " ", "\U0001F600"], [string.duplicate_char('x', 200)]]
+            ++ IllCases, !T, !IO).
+
+    % Strings written as one field: the bytes `put_string` writes for their
+    % concatenation, and nothing for an empty one.
+    %
+:- pred wbuf_strings_case(list(string)::in, tally::in, tally::out,
+                          io::di, io::uo) is det.
+
+wbuf_strings_case(Ss, !T, !IO) :-
+    put_string(7u32, string.append_list(Ss), init_builder, Want),
+    wbuf_put_strings(7u32, Ss, init_wbuf, W),
+    check("wbuf_put_strings writes what put_string writes for "
+            ++ string.string(Ss),
+        ( if bytes_of_bitmap(wbuf_bitmap(W)) = builder_bytes(Want)
+          then yes else no ), !T, !IO).
+
+    % A builder as a nested message: the bytes `put_message` writes, with
+    % bodies whose length takes one, two and three varint bytes.
+    %
+:- pred wbuf_message_case(int::in, tally::in, tally::out, io::di, io::uo)
+    is det.
+
+wbuf_message_case(N, !T, !IO) :-
+    put_bytes(filler(N), init_builder, Body),
+    put_uint32(1u32, 3u32, init_builder, Before),
+    put_message(12u32, Body, Before, Want),
+    wbuf_put_uint32(1u32, 3u32, init_wbuf, W1),
+    wbuf_put_message(12u32, Body, W1, W),
+    check("wbuf_put_message writes what put_message writes: a body of "
+            ++ string.int_to_string(N) ++ " bytes",
+        ( if
+            bytes_of_bitmap(wbuf_bitmap(W)) = builder_bytes(Want)
+          then yes else no ), !T, !IO).
+
+:- pred test_wbuf_overwrite(tally::in, tally::out, io::di, io::uo) is det.
+
+test_wbuf_overwrite(!T, !IO) :-
+    wbuf_put_bytes([0u8, 0u8, 0u8, 0u8, 0u8, 0u8], init_wbuf, W1),
+    wbuf_overwrite(2, [1u8, 2u8, 3u8], W1, W),
+    check("bytes written over a buffer's are there, and nothing else moves",
+        ( if
+            wbuf_length(W) = 6,
+            bytes_of_bitmap(wbuf_bitmap(W)) = [0u8, 0u8, 1u8, 2u8, 3u8, 0u8]
+          then yes else no ), !T, !IO).
+
+    % `sha256_bitmap` hashes whole blocks from the bitmap with no list and the
+    % tail through `sha256`'s own path. It must give `sha256`'s digest
+    % for every length either side of a block and of the padding's boundary
+    % (55 and 56 bytes left over), and for none.
+    %
+:- pred test_sha256_bitmap(tally::in, tally::out, io::di, io::uo) is det.
+
+test_sha256_bitmap(!T, !IO) :-
+    list.foldl2(sha256_bitmap_case, [0, 1, 55, 56, 63, 64, 65, 119, 120, 128,
+        1000], !T, !IO).
+
+:- pred sha256_bitmap_case(int::in, tally::in, tally::out,
+                           io::di, io::uo) is det.
+
+sha256_bitmap_case(Len, !T, !IO) :-
+    Bytes = list.map((func(I) = uint8.cast_from_int((I * 37 + 11) mod 256)),
+        0 .. (Len - 1)),
+    put_bytes(Bytes, init_builder, B),
+    check("sha256_bitmap gives sha256's digest for " ++ string.int_to_string(Len)
+            ++ " bytes",
+        ( if sha256_bitmap(builder_bitmap(B), Digest), Digest = sha256(Bytes)
+          then yes else no ), !T, !IO).
+
+:- pred builder_text_case(string::in, tally::in, tally::out,
+                          io::di, io::uo) is det.
+
+builder_text_case(S, !T, !IO) :-
+    put_byte(0x2Au8, init_builder, B0),
+    put_string_always(3u32, S, B0, B1),
+    put_byte(0x2Bu8, B1, B),
+    string.to_utf8_code_unit_list(S, Codes),
+    Units = list.map(uint8.det_from_int, Codes),
+    % Field 3, wire type 2, is the tag byte 0x1A; every case is under 128 bytes,
+    % so its length is one varint byte.
+    Want = [0x2Au8, 0x1Au8, uint8.det_from_int(list.length(Units))]
+        ++ Units ++ [0x2Bu8],
+    check("a string of " ++ string.int_to_string(list.length(Units))
+            ++ " bytes is written as its tag, length and UTF-8: " ++ S,
+        ( if
+            builder_bytes(B) = Want,
+            bytes_of_bitmap(builder_bitmap(B)) = Want,
+            builder_length(B) = list.length(Want)
+          then yes else no ), !T, !IO).
+
+    % The same for a text built from `Codes` as they are, which must be the
+    % code units written.
+    %
+:- pred builder_units_case({string, list(int)}::in, tally::in, tally::out,
+                           io::di, io::uo) is det.
+
+builder_units_case({What, Codes}, !T, !IO) :-
+    ( if string.from_code_unit_list_allow_ill_formed(Codes, S) then
+        put_byte(0x2Au8, init_builder, B0),
+        put_string_always(3u32, S, B0, B1),
+        put_byte(0x2Bu8, B1, B),
+        Units = list.map(uint8.det_from_int, Codes),
+        Want = [0x2Au8, 0x1Au8, uint8.det_from_int(list.length(Units))]
+            ++ Units ++ [0x2Bu8],
+        check("a text of " ++ string.int_to_string(list.length(Units))
+                ++ " code units holding " ++ What
+                ++ " is written as its tag, length and code units",
+            ( if
+                builder_bytes(B) = Want,
+                bytes_of_bitmap(builder_bitmap(B)) = Want,
+                builder_length(B) = list.length(Want)
+              then yes else no ), !T, !IO)
+    else
+        check("a text holding " ++ What ++ " could be built", no, !T, !IO)
+    ).
+
 :- pred reframe_fixture(string::in, tally::in, tally::out,
                         io::di, io::uo) is det.
 
@@ -3497,7 +3850,144 @@ test_rfcs_reader_ref(!T, !IO) :-
         !T, !IO),
     test_rfcs_6_3_an_absent_json_field_is_malformed(!T, !IO),
     test_rfcs_6_3_ill_formed_text_is_malformed(!T, !IO),
-    test_rfcs_6_3_a_root_null_json_field(!T, !IO).
+    test_rfcs_6_3_a_root_null_json_field(!T, !IO),
+    test_rfcs_6_3_mistyped_and_repeated_fields(!T, !IO).
+
+    % @spec [RFCS.6.3]
+    % A slot's field has its kind's wire type in every occurrence, and a field
+    % written twice takes its last value; a reference resolves that value's
+    % handle alone. A written stream's fact body is edited with its lengths
+    % intact. libds's `test_rfcs_6_3_field_wire` pins the same bodies' shapes.
+    % Path: `read_fcem` -> `decode_fact_body` -> `rebuild`, its
+    % `rfcs_6_3_occurrences` and `slot_value` on each, then `refs_recorded`.
+    %
+:- pred test_rfcs_6_3_mistyped_and_repeated_fields(tally::in, tally::out,
+    io::di, io::uo) is det.
+
+test_rfcs_6_3_mistyped_and_repeated_fields(!T, !IO) :-
+    Meta = stream_meta(ds.version.ds_version, [], [], [], "", ""),
+    Decode = (pred(Bytes::in, Result::out) is det :-
+        decode_stream(from_bytes(list.map(uint8.cast_to_int, Bytes)),
+            init_interns, Result)),
+    % Doc: n Int (f1), m Int? (f2), k Int? (f3); written 1, 7, 9.
+    intern("Doc", DocRef, init_interns, ITD),
+    Doc = schema(make_schema_id(1u32), make_schema_name(DocRef),
+        lc_logical([rslot(0, k_int), nslot(1, k_int), nslot(2, k_int)], no),
+        no, no),
+    encode_stream(Meta, rfcs_ctx([Doc], ITD), from_ns(0u64),
+        [{make_seq(0u64), se_fact_assert(make_fact_id(1u64),
+            make_schema_id(1u32), [int(1i64), int(7i64), int(9i64)], no)}],
+        Ints, _),
+    IntBody = [0x08u8, 0x01u8, 0x10u8, 0x07u8, 0x18u8, 0x09u8],
+    % The same, k written 2^21, a four-byte varint: room for a fixed32.
+    encode_stream(Meta, rfcs_ctx([Doc], ITD), from_ns(0u64),
+        [{make_seq(0u64), se_fact_assert(make_fact_id(1u64),
+            make_schema_id(1u32), [int(1i64), int(7i64), int(2097152i64)],
+            no)}],
+        Wide, _),
+    WideK = [0x18u8, 0x80u8, 0x80u8, 0x80u8, 0x01u8],
+    % Tag: n Int (f1), owner Owner (f2), alt Owner? (f3); written 1, 5, 5,
+    % after the Owner recorded as fact 5.
+    intern("Owner", OwnerRef, init_interns, IT1),
+    intern("Tag", TagRef, IT1, ITT),
+    OwnerName = make_schema_name(OwnerRef),
+    Owner = schema(make_schema_id(1u32), OwnerName,
+        lc_logical([rslot(0, k_int)], no), no, no),
+    Tag = schema(make_schema_id(2u32), make_schema_name(TagRef),
+        lc_logical([rslot(0, k_int), rslot(1, k_schema(OwnerName)),
+            nslot(2, k_schema(OwnerName))], no), no, no),
+    encode_stream(Meta, rfcs_ctx([Owner, Tag], ITT), from_ns(0u64),
+        [{make_seq(0u64), se_fact_assert(make_fact_id(5u64),
+            make_schema_id(1u32), [int(1i64)], no)},
+         {make_seq(1u64), se_fact_assert(make_fact_id(6u64),
+            make_schema_id(2u32),
+            [int(1i64), fact_ref(make_fact_id(5u64)),
+                fact_ref(make_fact_id(5u64))], no)}],
+        Refs, _),
+    RefBody = [0x08u8, 0x01u8, 0x10u8, 0x05u8, 0x18u8, 0x05u8],
+    ( if
+        % m as a length-delimited field: neither null nor 0.
+        replace_run(IntBody,
+            [0x08u8, 0x01u8, 0x12u8, 0x00u8, 0x18u8, 0x09u8], Ints, IntAsLen),
+        % m written twice, 7 then 9; k absent.
+        replace_run(IntBody,
+            [0x08u8, 0x01u8, 0x10u8, 0x07u8, 0x10u8, 0x09u8], Ints, IntTwice),
+        % m mistyped first, then well-typed.
+        replace_run(IntBody,
+            [0x08u8, 0x01u8, 0x12u8, 0x00u8, 0x10u8, 0x09u8], Ints, LenThenInt),
+        % k as a fixed32; and a fixed32 field 4, which no slot reads, k absent.
+        replace_run(WideK, [0x1Du8, 0x00u8, 0x00u8, 0x00u8, 0x00u8], Wide,
+            KAsFixed32),
+        replace_run(WideK, [0x25u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8], Wide,
+            UnknownFixed32),
+        % owner as a length-delimited field.
+        replace_run(RefBody,
+            [0x08u8, 0x01u8, 0x12u8, 0x00u8, 0x18u8, 0x05u8], Refs, RefAsLen),
+        % owner written twice: 9, which no record gave, then 5; alt absent.
+        replace_run(RefBody,
+            [0x08u8, 0x01u8, 0x10u8, 0x09u8, 0x10u8, 0x05u8], Refs,
+            UnknownThenKnown),
+        % and 5 then 9.
+        replace_run(RefBody,
+            [0x08u8, 0x01u8, 0x10u8, 0x05u8, 0x10u8, 0x09u8], Refs,
+            KnownThenUnknown)
+    then
+        Decode(Ints, IntsResult),
+        check("RFCS.6.3: the unedited Int fact decodes (the control)",
+            ( if
+                IntsResult = decoded(ID),
+                ID ^ dsm_events = [{_, se_fact_assert(_, _,
+                    [int(1i64), int(7i64), int(9i64)], _)}]
+              then yes else no ), !T, !IO),
+        Decode(IntAsLen, IntAsLenResult),
+        check("RFCS.6.3: an Int slot's field of wire type 2 refuses the stream",
+            ( if IntAsLenResult = decode_failed("RFCS.19.3", _)
+              then yes else no ), !T, !IO),
+        Decode(IntTwice, IntTwiceResult),
+        check("RFCS.6.3: an Int field written twice is its last value",
+            ( if
+                IntTwiceResult = decoded(TD),
+                TD ^ dsm_events = [{_, se_fact_assert(_, _,
+                    [int(1i64), int(9i64), null], _)}]
+              then yes else no ), !T, !IO),
+        Decode(LenThenInt, LenThenIntResult),
+        check("RFCS.6.3: a mistyped occurrence before the last refuses the "
+                ++ "stream",
+            ( if LenThenIntResult = decode_failed("RFCS.19.3", _)
+              then yes else no ), !T, !IO),
+        Decode(KAsFixed32, KAsFixed32Result),
+        check("RFCS.6.3: an Int slot's field of wire type 5 refuses the stream",
+            ( if KAsFixed32Result = decode_failed("RFCS.19.3", _)
+              then yes else no ), !T, !IO),
+        Decode(UnknownFixed32, UnknownFixed32Result),
+        check("RFCS.6.3: a fixed32 field no slot reads is passed over",
+            ( if
+                UnknownFixed32Result = decoded(UD),
+                UD ^ dsm_events = [{_, se_fact_assert(_, _,
+                    [int(1i64), int(7i64), null], _)}]
+              then yes else no ), !T, !IO),
+        Decode(RefAsLen, RefAsLenResult),
+        check("RFCS.6.3: a reference's field of wire type 2 refuses the stream",
+            ( if RefAsLenResult = decode_failed("RFCS.19.3", _)
+              then yes else no ), !T, !IO),
+        Decode(UnknownThenKnown, UnknownThenKnownResult),
+        check("RFCS.6.3: a reference written twice resolves its last handle "
+                ++ "alone",
+            ( if
+                UnknownThenKnownResult = decoded(RD),
+                RD ^ dsm_events = [_, {_, se_fact_assert(_, _,
+                    [int(1i64), fact_ref(F), null], _)}],
+                fact_id_value(F) = 5u64
+              then yes else no ), !T, !IO),
+        Decode(KnownThenUnknown, KnownThenUnknownResult),
+        check("RFCS.6.3: and its last handle naming no record refuses the "
+                ++ "stream",
+            ( if KnownThenUnknownResult = decode_failed("RFCS.19.3", _)
+              then yes else no ), !T, !IO)
+    else
+        check("RFCS.6.3: the written streams carry the fact bodies", no, !T,
+            !IO)
+    ).
 
     % @spec [RFCS.6.3]
     % A `String` or `Json` field's text that is not well-formed UTF-8 refuses
@@ -5141,6 +5631,23 @@ test_loader(!T, !IO) :-
         ( if load_dsc(sealed(dsco_frame), loaded(P2c)), load_logs(P2c) = []
           then yes else no ), !T, !IO),
 
+    % @spec [RDSC.11.1]
+    % [RDSC.11.1], [RDSC.9.4], [RFCS.17.3]: a FactAssert is an atom of the
+    % fact stream's alone, and in a `.dsc` it is refused, `lek_semantic`
+    % (DS_ERR_DSC_SEMANTIC) under the clause, naming the atom and its frame's
+    % offset, not stepped over. It is judged on its number before its body is
+    % decoded: the body is the one byte 0x0F (field 1, wire type 7), which no
+    % protobuf decodes, so a loader that decodes first answers `lek_decode`.
+    % Field 1 -> inner tag 0A. The DocString checks above are the control.
+    check("[RDSC.11.1] a stream-only atom in a .dsc is semantic, on its number",
+        ( if load_dsc(sealed(dsco_frame ++ [0x0A, 0x03, 0x0A, 0x01, 0x0F]),
+                load_failed(EStream)),
+             EStream ^ le_kind = lek_semantic,
+             clause_id_string(EStream ^ le_clause) = "RDSC.11.1",
+             EStream ^ le_atom = yes("FactAssert"),
+             EStream ^ le_offset = yes(SkipAt)
+          then yes else no ), !T, !IO),
+
     % [RFCS.19.2]: for a `Dsc`, truncation is an error, not EOF. A `Stream`
     % reader decides the other way, which is why ds.wire does not decide it.
     check("a truncated Dsc is an error, not EOF",
@@ -6549,9 +7056,9 @@ test_network(!T, !IO) :-
          0x01, 0x53, 0x1A, 0x08, 0x08, 0x02, 0x10, 0x00,
          0x2A, 0x02, 0x61, 0x28],
 
-    % [IRET.6.3]: the pattern is compiled at load, so one RE2 refuses fails
-    % the load (`ds.dsc.invalid_alpha_regex`), as libds refuses it in
-    % `rete/loader.c`. The same bytes with another pattern load above, so
+    % [RLOW.5.2.3]: the pattern is compiled at load, so one RE2 refuses fails
+    % the load (`ds.dsc.rlow_5_2_3_refused_in_network`), as libds refuses it
+    % in `rete/loader.c`. The same bytes with another pattern load above, so
     % this failure is the pattern's.
     check("a REGEX alpha test whose pattern RE2 refuses REFUSES the bundle",
         ( if load_dsc(sealed(RegexDsco ++ AlfaBadRegex ++ Beta ++ Term),
@@ -8642,14 +9149,13 @@ check_resend_round_trip(P, !T, !IO) :-
         st_assert("N0", ["n" - rv_int(0i64)]), st_pump,
         st_assert("SendMain", ["n" - rv_int(1i64)]),
         st_assert("SendPair", ["n" - rv_int(1i64)]),
-        st_assert("SendN16", ["n" - rv_int(1i64)]),
-        st_assert("SendN17", ["n" - rv_int(1i64)]), st_pump,
+        st_assert("SendN16", ["n" - rv_int(1i64)]), st_pump,
         st_resend(0), st_resend(1), st_resend(2),
-        st_resend(3),
+        st_resend_deeper(2),
         st_assert("Ref", ["id" - rv_string("a"), "note" - rv_string("y")]),
         st_pump,
         st_resend(0),
-        st_retract(7), st_pump,
+        st_retract(6), st_pump,
         st_resend(1), st_pump,
         st_retract(2), st_pump,
         st_resend(2), st_pump],
@@ -9505,19 +10011,22 @@ check_assert_external(P, !T, !IO) :-
         ),
 
         % 2d. [RFCS.23.4]: N0 at depth 16 is accepted, at depth 17 refused
-        % whole as malformed.
+        % whole as malformed. No schema of an admitted program nests 17 deep
+        % ([LGRA.5.7a.4]), so the deeper record is N16's with its N15 replaced
+        % by the N16 record itself (`nest_deeper`), which a schema check would
+        % refuse as a slot of the wrong schema: DS_ERR_PARSE says the depth is
+        % checked first.
         ( if
             chain_fe(P, 16, Chain16),
-            chain_fe(P, 17, Chain17),
             body_of(Chain16, Deep16),
-            body_of(Chain17, Deep17)
+            nest_deeper(from_bytes(Deep16), Deep17)
         then
             engine_use_mock_clock(init_engine(P), H0),
             assert_external(from_bytes(Deep16), Res16, _, H0, H16),
             check("[RFCS.23.4] references nested 16 deep are accepted",
                 ( if Res16 = ext_asserted, engine_fact_count(H16) = 17
                   then yes else no ), !T, !IO),
-            assert_external(from_bytes(Deep17), Res17, _, H0, H17),
+            assert_external(Deep17, Res17, _, H0, H17),
             check("[RFCS.23.4] 17 deep is DS_ERR_PARSE, nothing asserted",
                 ( if Res17 = ext_refused(xr_parse), engine_fact_count(H17) = 0
                   then yes else no ), !T, !IO)
@@ -15807,9 +16316,12 @@ test_kleene_tables(!T, !IO) :-
         e_call(fn_bit_count, [lit_int(-1i64)]), int(64i64), !T, !IO),
     evals("[LEXP.3.7.1] bit_count(INT64_MIN) is 1",
         e_call(fn_bit_count, [lit_int(int64.min_int64)]), int(1i64), !T, !IO),
-    check("[LNUL.5.1] a bit builtin on null is a TypeError",
-        ( if eval(e_call(fn_bit_count, [lit_null]), ectx, ev_fault(rf_type_error))
-          then yes else no ), !T, !IO),
+    % [LNUL.5.6]: a member that takes no arguments propagates its receiver's
+    % `null`, with no fault.
+    evals("[LNUL.5.6] bit_count of null is null",
+        e_call(fn_bit_count, [lit_null]), null, !T, !IO),
+    evals("[LNUL.5.6] bit_length of null is null",
+        e_call(fn_bit_length, [lit_null]), null, !T, !IO),
     % A type mismatch, which `eval` classifies by provenance: untainted, the
     % compiler's type check should have made it impossible, so it is the
     % artefact lying (an EngineError), as `"1" == 1` is below.
@@ -19599,6 +20111,95 @@ test_reservoir(!T, !IO) :-
 absorb_at(D, K, V, I, I + 1, !S) :-
     absorb(D, K, float(V), at(I * 1000000), !S).
 
+    % [RDSC.9.10], [NDET.1.4]: `ds.value.float_nan`, and the bits it reads,
+    % over every class of double: a NaN of each kind, both infinities, the
+    % largest finite, the least subnormal, both zeros and a normal. A
+    % signalling NaN cannot be made as a Mercury value without foreign code,
+    % so its class is checked on the bits (`ds.wire.nan_bits`), and every
+    % other class both ways: `bits_of_float` gives back the bits
+    % `float_from_bits` read.
+    %
+:- pred test_float_nan(tally::in, tally::out, io::di, io::uo) is det.
+
+test_float_nan(!T, !IO) :-
+    Inf = float.infinity,
+    QuietNaN = float.unchecked_quotient(0.0, 0.0),
+    check("[RDSC.9.10] a quiet NaN is a NaN, on its bits",
+        ( if float_nan(QuietNaN) then yes else no ), !T, !IO),
+    check("[RDSC.9.10] a signalling NaN's bits are a NaN's, of either sign "
+        ++ "and any payload",
+        ( if
+            nan_bits(0x7FF0000000000001u64),
+            nan_bits(0xFFF0000000000001u64),
+            nan_bits(0x7FF8000000000000u64),
+            nan_bits(0x7FFFFFFFFFFFFFFFu64)
+          then yes else no ), !T, !IO),
+    check("[RDSC.9.10] an infinity's bits are no NaN's",
+        ( if
+            ( nan_bits(0x7FF0000000000000u64)
+            ; nan_bits(0xFFF0000000000000u64)
+            )
+          then no else yes ), !T, !IO),
+    Others = [
+        {"+infinity", 0x7FF0000000000000u64},
+        {"-infinity", 0xFFF0000000000000u64},
+        {"largest finite", 0x7FEFFFFFFFFFFFFFu64},
+        {"-largest finite", 0xFFEFFFFFFFFFFFFFu64},
+        {"least subnormal", 0x0000000000000001u64},
+        {"-0", 0x8000000000000000u64},
+        {"1.0", 0x3FF0000000000000u64}
+    ],
+    list.foldl2(
+        ( pred({Name, Bits}::in, T0::in, T1::out, IO0::di, IO1::uo) is det :-
+            F = float_from_bits(Bits),
+            check("[RDSC.9.10] " ++ Name ++ " is no NaN, and its bits "
+                ++ "come back",
+                ( if not float_nan(F), bits_of_float(F) = Bits
+                  then yes else no ), T0, T1, IO0, IO1)),
+        Others, !T, !IO),
+    check("[RDSC.9.10] +0 and the two infinities built in Mercury are no NaN",
+        ( if ( float_nan(0.0) ; float_nan(Inf) ; float_nan(-Inf) )
+          then no else yes ), !T, !IO),
+    % [LGRA.5.8.10], [LGRA.5.8.8], [NDET.1.4]: a host's Json float is refused
+    % when it is not finite, and its zero's sign folded, on its bits, by the
+    % same classes. A signalling NaN's class is the exponent test's, checked on
+    % the bits above; every class Mercury can make is checked through the term.
+    NonFinite = [{"quiet NaN", QuietNaN}, {"+infinity", Inf}, {"-infinity", -Inf}],
+    list.foldl2(
+        ( pred({Name, F}::in, T0::in, T1::out, IO0::di, IO1::uo) is det :-
+            check("[LGRA.5.8.10] a Json " ++ Name ++ " is not finite",
+                ( if holds_non_finite(j_float(F)) then yes else no ),
+                T0, T1, IO0, IO1)),
+        NonFinite, !T, !IO),
+    list.foldl2(
+        ( pred({Name, Bits}::in, T0::in, T1::out, IO0::di, IO1::uo) is det :-
+            F = float_from_bits(Bits),
+            Finite = ( if holds_non_finite(j_float(F)) then no else yes ),
+            Expect = ( if (Bits >> 52) /\ 0x7FFu64 = 0x7FFu64 then no else yes ),
+            check("[LGRA.5.8.10] a Json " ++ Name ++ " is finite iff its "
+                ++ "exponent field is not all ones",
+                ( if Finite = Expect then yes else no ), T0, T1, IO0, IO1)),
+        Others, !T, !IO),
+    check("[LGRA.5.8.10] a non-finite leaf deep in an array is found",
+        ( if holds_non_finite(j_array([j_int(1i64), j_array([j_float(Inf)])]))
+          then yes else no ), !T, !IO),
+    check("[LGRA.5.8.8] -0 folds to +0, on its bits",
+        ( if
+            unsigned_zeros(j_float(float_from_bits(0x8000000000000000u64)))
+                = j_float(Z),
+            bits_of_float(Z) = 0u64
+          then yes else no ), !T, !IO),
+    check("[LGRA.5.8.8] a nonzero float keeps its bits, the least subnormal "
+        ++ "and 1.0 among them",
+        ( if
+            list.all_true(
+                ( pred(B::in) is semidet :-
+                    unsigned_zeros(j_float(float_from_bits(B))) = j_float(G),
+                    bits_of_float(G) = B
+                ),
+                [0x0000000000000001u64, 0x8000000000000001u64, 0x3FF0000000000000u64])
+          then yes else no ), !T, !IO).
+
 :- pred test_signal_aggs(tally::in, tally::out, io::di, io::uo) is det.
 
 test_signal_aggs(!T, !IO) :-
@@ -19814,6 +20415,42 @@ test_signal_aggs(!T, !IO) :-
     check("[LSIG.1.5.1] a pre-window sample's held value is integrated from the window start",
         ( if query(agg_integral, KC, at(2 * S10), C2,
                 cold_value(agg_integral, no), float(70.0))
+          then yes else no ), !T, !IO),
+
+    % [LSIG.2.3.3]: `S` and the open term are value * ns, and the result is
+    % divided by 10^9 once, last. 0.1 at 0 s and 0.2 at 1 s, read at 2 s, is
+    % (1e8 + 2e8) / 1e9 = 0.3; summing per-interval seconds gives
+    % 0.1 + 0.2 = 0.30000000000000004.
+    OneS = 1000000000,
+    DR = DC ^ sd_window := 600000000000u64,
+    absorb(DR, KC, float(0.1), at(0), init_series_state, NR1),
+    absorb(DR, KC, float(0.2), at(OneS), NR1, NR2),
+    check("[LSIG.2.3.3] an integral is divided by 10^9 once, last",
+        ( if query(agg_integral, KC, at(2 * OneS), NR2,
+                cold_value(agg_integral, no), float(0.3))
+          then yes else no ), !T, !IO),
+
+    % [LSIG.2.3.1], [LSIG.2.3.4]: `S` holds the bits its updates leave. 1e18
+    % held for 1 s puts 1e27 in `S`, which absorbs the 1 s areas of 1.0 and
+    % 2.0 that follow, and evicting it leaves +0, 3e9 below the ring's sum.
+    % Rates k at k s for k = 1..130 under a 2 s window evict one entry per
+    % sample from the third on: after the 127th eviction `S` is still 3e9
+    % short, so a read at 129 s is 252 where the ring holds 255; the 128th
+    % recomputes `S` from the ring, so a read at 130 s is 257.
+    DK = DC ^ sd_window := 2000000000u64,
+    absorb(DK, KC, float(1.0e18), at(0), init_series_state, K0),
+    list.foldl(
+        (pred(Sec::in, S0::in, S::out) is det :-
+            absorb(DK, KC, float(float.float(Sec)), at(Sec * OneS), S0, S)),
+        1 .. 129, K0, K129),
+    absorb(DK, KC, float(130.0), at(130 * OneS), K129, K130),
+    check("[LSIG.2.3.1] before the K-th eviction S keeps the cancellation: 252",
+        ( if query(agg_integral, KC, at(129 * OneS), K129,
+                cold_value(agg_integral, no), float(252.0))
+          then yes else no ), !T, !IO),
+    check("[LSIG.2.3.4] the K-th eviction recomputes S from the ring: 257",
+        ( if query(agg_integral, KC, at(130 * OneS), K130,
+                cold_value(agg_integral, no), float(257.0))
           then yes else no ), !T, !IO),
 
     % `LSIG.AF-2`: true from exactly `t - W`, read at `t`, is the whole window.
@@ -20517,6 +21154,11 @@ emit_trace(ArtefactPath, ScenarioPath, !IO) :-
             % K-th fact, from 0, this run has sent as a call argument, in
             % issue order and then argument order. Each runtime feeds back the
             % bytes it wrote, so nothing is hand-encoded.
+    ;       st_resend_deeper(int)
+            % `st_resend` of the K-th sent fact with every fact it inlines one
+            % level deeper (`nest_deeper`): a record no admitted program
+            % writes ([LGRA.5.7a.4]), which a receiver still refuses
+            % ([RFCS.23.4]).
     ;       st_convert(string, string, unit_direction, raw_value)
             % `convert <Schema> <slot> <to_stored|from_stored> <number>`:
             % [NFCT.1.4.6]'s conversion of a slot that names a unit
@@ -20666,6 +21308,11 @@ parse_step(Line) = Step :-
         Rest = [KText],
         string.to_int(KText, K),
         Step = st_resend(K)
+    ;
+        Head = "resend_deeper",
+        Rest = [KText],
+        string.to_int(KText, K),
+        Step = st_resend_deeper(K)
     ;
         Head = "refracted",
         Rest = [],
@@ -20889,6 +21536,14 @@ run_step(Mode, P, st_assert(SchemaName, Assigns), !E, !Handles, !Acc, !IO) :-
                 true
             ),
             show_effects(Mode, engine_schemas(!.E), engine_interns(!.E), Effects, !IO),
+            % [NCBK.2.9]: an assert a halted engine refuses puts nothing on the
+            % stream; the marker is the refused-call `engine_error`
+            % `trace_libds.py` prints for libds's ENGINE_HALTED.
+            ( if Mode = rm_trace, Result = refused_halted(_) then
+                io.write_string("engine_error\n", !IO)
+            else
+                true
+            ),
             !:Acc = !.Acc ++ Effects
         )
     else
@@ -21047,12 +21702,81 @@ run_step(_Mode, _P, st_wall(Utc), !E, !Handles, !Acc, !IO) :-
     % clock and its tick carries the value.
     set_wall_clock(int64.from_int(Utc), !E).
 run_step(Mode, _P, st_resend(K), !E, !Handles, !Acc, !IO) :-
-    % The sent facts are read off the run's own effects, `!.Acc`. A handle is
-    % added for each fact the delivery put into working memory, in assertion
-    % order, as `trace_libds.apply_step` adds them, so a later `retract N`
-    % names the same fact in both.
+    run_resend(Mode, no, K, !E, !Handles, !Acc, !IO).
+run_step(Mode, _P, st_resend_deeper(K), !E, !Handles, !Acc, !IO) :-
+    run_resend(Mode, yes, K, !E, !Handles, !Acc, !IO).
+run_step(Mode, P, st_pump, !E, !Handles, !Acc, !IO) :-
+    % A pump boundary marker, printed by both drivers from the scenario, so a
+    % bare `retract` line shows which pump it fell in ([IRET.12.3],
+    % `12_multi_justifier`).
+    (
+        Mode = rm_trace,
+        io.write_string("-- pump\n", !IO)
+    ;
+        Mode = rm_tms_audit,
+        true
+    ;
+        Mode = rm_silent,
+        true
+    ;
+        Mode = rm_order_audit,
+        io.format("-- pump (refraction holds %d)\n",
+            [i(engine_refraction_size(!.E))], !IO)
+    ),
+    % [NCBK.2.9]: a pump on an engine already halted is refused and runs
+    % nothing; `pump` returns no status for it, so the latch read before the
+    % pump says it was refused.
+    HaltedBefore = engine_halted(!.E),
+    pump(default_budget, Effects, !E),
+    show_effects(Mode, engine_schemas(!.E), engine_interns(!.E), Effects, !IO),
+    % The oracle runs at quiescence: mid-cascade a fact is legitimately live
+    % and unsupported. A pump's status is traced once, after its events, as
+    % the bare `engine_error` `trace_libds.py` prints for libds.
+    (
+        Mode = rm_trace,
+        ( if
+            ( first_pump_status(Effects) = yes(_)
+            ; HaltedBefore = yes(_)
+            )
+        then
+            io.write_string("engine_error\n", !IO)
+        else
+            true
+        )
+    ;
+        Mode = rm_tms_audit,
+        audit_tms(P, !.E, !IO)
+    ;
+        Mode = rm_silent,
+        true
+    ;
+        Mode = rm_order_audit,
+        true
+    ),
+    !:Acc = !.Acc ++ Effects.
+
+    % `st_resend`, and with `Deeper = yes` `st_resend_deeper`. The sent facts
+    % are read off the run's own effects, `!.Acc`. A handle is added for each
+    % fact the delivery put into working memory, in assertion order, as
+    % `trace_libds.apply_step` adds them, so a later `retract N` names the
+    % same fact in both.
+    %
+:- pred run_resend(run_mode::in, bool::in, int::in, engine::in, engine::out,
+                   list(fact_id)::in, list(fact_id)::out,
+                   list(effect)::in, list(effect)::out, io::di, io::uo) is det.
+
+run_resend(Mode, Deeper, K, !E, !Handles, !Acc, !IO) :-
     Sent = list.condense(list.map(sent_facts, !.Acc)),
-    ( if list.index0(Sent, K, Bytes) then
+    ( if
+        list.index0(Sent, K, SentBytes),
+        (
+            Deeper = no,
+            Bytes = SentBytes
+        ;
+            Deeper = yes,
+            nest_deeper(SentBytes, Bytes)
+        )
+    then
         WM0 = engine_wm(!.E),
         assert_external_with(Bytes, no, Result, Asserted, Effects, !E),
         New = list.filter(
@@ -21087,47 +21811,73 @@ run_step(Mode, _P, st_resend(K), !E, !Handles, !Acc, !IO) :-
     else
         io.format("UNKNOWN SENT FACT %d\n", [i(K)], !IO)
     ).
-run_step(Mode, P, st_pump, !E, !Handles, !Acc, !IO) :-
-    % A pump boundary marker, printed by both drivers from the scenario, so a
-    % bare `retract` line shows which pump it fell in ([IRET.12.3],
-    % `12_multi_justifier`).
-    (
-        Mode = rm_trace,
-        io.write_string("-- pump\n", !IO)
-    ;
-        Mode = rm_tms_audit,
-        true
-    ;
-        Mode = rm_silent,
-        true
-    ;
-        Mode = rm_order_audit,
-        io.format("-- pump (refraction holds %d)\n",
-            [i(engine_refraction_size(!.E))], !IO)
-    ),
-    pump(default_budget, Effects, !E),
-    show_effects(Mode, engine_schemas(!.E), engine_interns(!.E), Effects, !IO),
-    % The oracle runs at quiescence: mid-cascade a fact is legitimately live
-    % and unsupported. A pump's status is traced once, after its events, as
-    % the bare `engine_error` `trace_libds.py` prints for libds.
-    (
-        Mode = rm_trace,
-        ( if first_pump_status(Effects) = yes(_) then
-            io.write_string("engine_error\n", !IO)
-        else
-            true
-        )
-    ;
-        Mode = rm_tms_audit,
-        audit_tms(P, !.E, !IO)
-    ;
-        Mode = rm_silent,
-        true
-    ;
-        Mode = rm_order_audit,
-        true
-    ),
-    !:Acc = !.Acc ++ Effects.
+
+    % `trace_libds.py`'s `nest_deeper`: the FactExternal `Record` with the
+    % fact each of its fields inlines (`FactExternal.fields`, 3; `Arg.fact`,
+    % 9) replaced by `Record` itself, so every fact it inlines is one level
+    % deeper. Every other field is written back as it was read. Fails on bytes
+    % that do not parse, or a field 3 or 9 that is not length-delimited.
+    %
+:- pred nest_deeper(bitmap::in, bitmap::out) is semidet.
+
+nest_deeper(Record, Deeper) :-
+    ds.wire.fold_fields(ds.wire.init_reader(Record),
+        deeper_field(ds.wire.bytes_of_bitmap(Record)),
+        ds.wire.init_builder, ds.wire.ff_ok(Builder)),
+    Deeper = ds.wire.builder_bitmap(Builder).
+
+:- pred deeper_field(list(uint8)::in, uint32::in, ds.wire.field_value::in,
+                     ds.wire.builder::in, ds.wire.builder::out) is semidet.
+
+deeper_field(Record, Num, Value, !B) :-
+    ( if Num = 3u32 then
+        Value = ds.wire.fv_bytes(Arg),
+        ds.wire.fold_fields(Arg, deeper_arg_field(Record),
+            ds.wire.init_builder, ds.wire.ff_ok(ArgBuilder)),
+        ds.wire.put_message(3u32, ArgBuilder, !B)
+    else
+        put_field_as_read(Num, Value, !B)
+    ).
+
+:- pred deeper_arg_field(list(uint8)::in, uint32::in, ds.wire.field_value::in,
+                         ds.wire.builder::in, ds.wire.builder::out)
+    is semidet.
+
+deeper_arg_field(Record, Num, Value, !B) :-
+    ( if Num = 9u32 then
+        Value = ds.wire.fv_bytes(_),
+        ds.wire.put_delimited(9u32, Record, !B)
+    else
+        put_field_as_read(Num, Value, !B)
+    ).
+
+:- pred put_field_as_read(uint32::in, ds.wire.field_value::in,
+                          ds.wire.builder::in, ds.wire.builder::out) is det.
+
+put_field_as_read(Num, ds.wire.fv_varint(V), !B) :-
+    ds.wire.put_tag(Num, ds.wire.wt_varint, !B),
+    ds.wire.put_varint(V, !B).
+put_field_as_read(Num, ds.wire.fv_fixed64(V), !B) :-
+    ds.wire.put_tag(Num, ds.wire.wt_fixed64, !B),
+    ds.wire.put_bytes(little_endian(8, V), !B).
+put_field_as_read(Num, ds.wire.fv_fixed32(V), !B) :-
+    ds.wire.put_tag(Num, ds.wire.wt_fixed32, !B),
+    ds.wire.put_bytes(
+        little_endian(4, uint64.cast_from_int(uint32.cast_to_int(V))), !B).
+put_field_as_read(Num, ds.wire.fv_bytes(R), !B) :-
+    ds.wire.put_delimited(Num, ds.wire.reader_bytes(R), !B).
+
+    % The low `N` bytes of `V`, least significant first.
+    %
+:- func little_endian(int, uint64) = list(uint8).
+
+little_endian(N, V) =
+    ( if N =< 0 then
+        []
+    else
+        [uint8.det_from_int(uint64.cast_to_int(V /\ 0xffu64))
+            | little_endian(N - 1, V >> 8)]
+    ).
 
     % The FactExternal bytes of every fact an effect sent as a call argument,
     % in argument order -- the order `trace_args` prints them in.

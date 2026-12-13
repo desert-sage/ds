@@ -402,6 +402,8 @@ export async function runDap({ input, write, log, libs = [] }) {
         }
         case "ds/dropTimeline":
             return { body: { dropped: await adapter().dropTimeline(args?.timeline) } };
+        case "ds/saveTrace":
+            return { body: adapter().saveTrace(args) };
         case "ds/advanceClock": {
             const got = await adapter().advance(args?.by);
             return { after: () => stopped(got) };

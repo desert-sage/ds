@@ -1,0 +1,9 @@
+{
+    "id": "LCYC.6.1_escape_compared_decoded_differs",
+    "category": "compiler",
+    "scenario": "[LCYC.6.1.2]'s literals compared by value, the control of LCYC.6.1_escape_compared_decoded. The same two rules, except that `make` emits `Kind kind: \"\\x42\"`, whose value is \"B\", which cannot satisfy `back`'s `k.kind == \"A\"`. So the edge `make -> back` drops, `back -> make` alone is no cycle, and the program compiles. PATH PINNED: `dsc.cycle.lcyc_6_1_literal_of`, which reads an escaped string as a literal whose value is its decoded text. The break is a literal break that reads every escaped string as no literal, keeps the edge and refuses with DS_VALIDATE_RULE_CYCLE.",
+    "rules_ds": "schema Trig scope ttl 1_h:\n    n: Int\n\nschema Kind scope ttl 1_h:\n    kind: String\n\nrule make:\n    Trig\n->\n    emit Kind kind: \"\\x42\"\n\nrule back:\n    Kind k where k.kind == \"A\"\n->\n    emit Trig n: 1\n",
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

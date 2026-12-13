@@ -102,6 +102,7 @@ def _lying(dsc: bytes) -> bytes:
     return _dsc_seal.seal(lied)
 
 
+# @spec [NCBK.2.9]
 def test_closing_a_halted_engine_with_callbacks_is_clean():
     """Teardown of a halted engine frees it before releasing the callables.
 
@@ -132,6 +133,7 @@ def test_closing_a_halted_engine_with_callbacks_is_clean():
         eng.pump()
 
 
+# @spec [NCBK.2.11] [NCBK.2.9]
 def test_halted_reads_the_latch_and_the_fault_that_set_it():
     """`halted` is None while the engine runs, and names the fault after it halts ([NCBK.2.11]).
 
@@ -161,7 +163,7 @@ def test_halted_reads_the_latch_and_the_fault_that_set_it():
     eng.close()
 
 
-# @spec [NCBK.2.11]
+# @spec [NCBK.2.11] [NCBK.2.9]
 def test_ncbk_2_11__a_failed_load_reads_unspecified():
     """An engine a failed load spent reads ``EngineFault.UNSPECIFIED``.
 
@@ -185,6 +187,74 @@ def test_ncbk_2_11__a_failed_load_reads_unspecified():
     eng.close()
 
 
+# `P` as the lying artefact declares it: `lied` a String, so a FactExternal of
+# this P carries the schema_hash the lying receiver computes ([RFCS.23.3]).
+_SENDS_P = """
+schema P scope logical:
+    id: Int key
+    lied: String mutable
+
+service svc.out:
+    kwarg fact: P
+    no response
+
+rule send:
+    P p
+->
+    call svc.out fact: p nocooldown
+"""
+
+
+def _encoded_p() -> pyds.EncodedFact:
+    """Return a P, as the call argument a sender's rule hands out."""
+    eng = pyds.from_source(_SENDS_P)
+    calls = []
+    eng.set_call_callback(calls.append)
+    eng.assert_("P", id=1, lied="x")
+    eng.pump()
+    eng.close()
+    (call,) = calls
+    return call["args"]["fact"]
+
+
+# @spec [NCBK.2.9] [NCBK.10.4]
+def test_a_lookup_by_id_after_a_delivery_halts_is_refused():
+    """After a delivery halts the engine, every lookup by id raises ENGINE_HALTED.
+
+    A halt an assert raises can stop a delivery ([NCBK.10.4]), and a fact
+    lookup by id is then a read the engine refuses ([NCBK.2.9]). The
+    delivery's fact_assert put the fact in pyds's live-fact table before the
+    halt, and assert_external, unlike assert_, leaves the table as it is: so
+    `fid in eng.facts` answered True from the table, and an id the table
+    lacked was a KeyError. The halt is asked first now.
+    """
+    eng = pyds.Engine()
+    eng.load_dsc(_lying(pyds.compile(_HALTS, file="halts.ds")))
+    asserted = []
+
+    def on_event(ev):
+        if isinstance(ev, pyds.events.FactAssert):
+            asserted.append(ev.fact_id)
+
+    eng.on_event = on_event
+    with pytest.raises(pyds.Error) as caught:
+        eng.assert_external(_encoded_p())
+    assert caught.value.status is pyds.Status.ENGINE_HALTED, "the delivery did not halt"
+    (fid,) = asserted
+    lookups = {
+        "in": lambda: fid in eng.facts,
+        "facts[fid]": lambda: eng.facts[fid],
+        "facts[absent]": lambda: eng.facts[fid + 1000],
+        "retract": lambda: eng.retract(fid),
+    }
+    for name, lookup in lookups.items():
+        with pytest.raises(pyds.Error) as refused:
+            lookup()
+        assert refused.value.status is pyds.Status.ENGINE_HALTED, name
+    eng.close()
+
+
+# @spec [NCBK.2.11]
 def test_halted_answers_without_a_stream_callback():
     """An integrator that saw no event can still learn the halt's cause.
 

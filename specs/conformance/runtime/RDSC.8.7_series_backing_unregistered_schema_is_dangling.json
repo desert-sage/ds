@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.8.7_series_backing_unregistered_schema_is_dangling",
+    "category": "runtime",
+    "scenario": "[RDSC.8.7]: a series backing atom names in `schema_name` a schema that some `schema_group` registers, and a loader refuses one that does not with DS_ERR_DSC_DANGLING (-506). The same program as runtime/RDSC.8.7_series_backing_undeclared_slot_is_dangling: one `SeriesBackendRingBuffer` atom (field 313) over `Sample.level`. `runtime_error`'s `tamper: {set_field: {atom: [313, 0], path: [1], value: \"Nosuch\"}}` ([RCTS.1.2.21]) writes a schema name the artefact registers nowhere into its `schema_name` (field 1), and re-seals `dsc_sha256` ([RDSC.3.6]). The slot it names, `level`, exists only in `Sample`, so the vector pins the schema half. What it discriminates: a loader that checks only the slot within whatever schema it finds, or none, loads, and the vector fails as unrefused. PATHS: libds's `rdsc_8_7_series_backings` in `dsc/loader.c`'s `dsc_apply`; the Mercury runtime's `rdsc_8_7_series_dangles` in `ds.dsc`'s `commit_schemas`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Sample scope ttl 1_d:\n    dev: String\n    level: Float\n\nseries Sample.level (by: dev):\n    p50 sliding 1_h\n\nrule r:\n    Sample s where s.p50 is not null\n->\n    log info \"{s.dev} {s.p50}\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [313, 0], "path": [1], "value": "Nosuch"}},
+        "code": "-506"
+    }
+}

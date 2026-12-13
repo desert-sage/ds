@@ -491,7 +491,11 @@ dispatch_atom(BM, Frame, St0, Step) :-
         Step = fail_load(err(lek_malformed_field_number, Offset, "RDSC.11.1"))
     ;
         Frame ^ fr_atom = known(A),
-        ( if A = at_dsc_header then
+        ( if not legal_in(A, container_dsc) then
+            % An atom of the fact stream's alone, judged on its number before
+            % its body is decoded ([RDSC.11.1], [RDSC.9.4], [RFCS.17.3]).
+            Step = fail_load(err(lek_semantic, Offset, "RDSC.11.1"))
+        else if A = at_dsc_header then
             % A second DscHeader is read and verified as the first was, and
             % replaces it ([RDSC.7.2]).
             (
@@ -542,7 +546,8 @@ dispatch_atom(BM, Frame, St0, Step) :-
         )
     ).
 
-    % A known atom this loader does not read is recorded, not skipped.
+    % A known atom this loader does not read is recorded, not skipped. Every
+    % atom reaching here is legal in a `.dsc`: `dispatch_atom` refuses the rest.
     %
 :- pred decode_body(atom_id::in, reader::in, staging::in, int::in, step::out)
     is det.
@@ -579,7 +584,11 @@ decode_body(A, Body, St0, Offset, Step) :-
             Step = fail_load(err(Kind, Offset, Clause))
         )
     else if atom_of_backing(Backing, A) then
-        ( if decode_backing(Backing, Body, Decl) then
+        ( if rdsc_5a_5_3_shape_refused(Backing, Body) then
+            Step = fail_load(err(lek_semantic, Offset, "RDSC.5a.5.3"))
+        else if rdsc_5a_10_3_shape_refused(Backing, Body) then
+            Step = fail_load(err(lek_semantic, Offset, "RDSC.5a.10.3"))
+        else if decode_backing(Backing, Body, Decl) then
             St1 = St0 ^ st_series := St0 ^ st_series ++ [Decl],
             Step = continue(record_atom(A, St1))
         else
@@ -1512,7 +1521,10 @@ commit_schemas(St, H, Result) :-
             ;
                 NetResult = network_ok(Network),
                 ( if
-                    rdsc_8_7_alpha_schema_dangles(Schemas, alpha_nodes(Network))
+                    ( rdsc_8_7_alpha_schema_dangles(Schemas, alpha_nodes(Network))
+                    ; rdsc_8_7_series_dangles(St ^ st_interns, Schemas,
+                        St ^ st_series)
+                    )
                 then
                     Result = load_failed(err(lek_dangling, 0, "RDSC.8.7"))
                 else if
@@ -1536,14 +1548,10 @@ commit_schemas(St, H, Result) :-
                     Result = load_failed(
                         err(lek_fn_not_found, 0, "RDSC.4a.9.3"))
                 else if
-                    (
-                        invalid_regex(St ^ st_interns, beta_nodes(Network))
-                    ;
-                        invalid_alpha_regex(alpha_nodes(Network))
-                    )
+                    rlow_5_2_3_refused_in_network(St ^ st_interns, Network)
                 then
                     Result = load_failed(
-                        err(lek_semantic, 0, "IRET.6.3"))
+                        err(lek_semantic, 0, "RLOW.5.2.3"))
                 else
                     resolve_rule_meta(St ^ st_rules,
                         terminal_nodes(Network), RulesResult),
@@ -1561,9 +1569,10 @@ commit_schemas(St, H, Result) :-
     ).
 
     % [RDSC.5a.5.3]: a backing that carries `element_type` (the ring buffer,
-    % the FIFO deque and the numeric integral) names its slot's element type,
-    % never `el_unspecified` and never another. A slot no schema of this
-    % artefact declares is not judged here.
+    % the FIFO deque and the numeric integral) names its slot's element type
+    % and never another. The body's shape is `rdsc_5a_5_3_shape_refused`'s, at
+    % decode, and a slot no `Slot` atom declares is `rdsc_8_7_series_dangles`'s,
+    % which `commit_schemas` asks first.
     %
     %@spec [RDSC.5a.5.3]
 :- pred rdsc_5a_5_3_element_mismatch(intern_table::in, list(schema)::in,
@@ -1572,23 +1581,30 @@ commit_schemas(St, H, Result) :-
 rdsc_5a_5_3_element_mismatch(IT, Schemas, Decls) :-
     list.member(D, Decls),
     rdsc_5a_5_3_carries_element_type(D ^ sd_backing),
-    (
-        D ^ sd_element = el_unspecified
-    ;
+    interned(IT, D ^ sd_schema, SchemaRef),
+    list.member(S, Schemas),
+    schema_name_ref(S ^ s_name) = SchemaRef,
+    interned(IT, D ^ sd_slot, SlotRef),
+    slot_by_name(S, SlotRef, Slot),
+    rdsc_5a_5_3_slot_element(Slot ^ sc_kind) \= D ^ sd_element.
+
+    % [RDSC.8.7]: a series backing, of any of the seven kinds, whose
+    % `schema_name` no registered schema has, or whose `slot_name` no `Slot`
+    % atom of that schema declares.
+    %
+    %@spec [RDSC.8.7]
+:- pred rdsc_8_7_series_dangles(intern_table::in, list(schema)::in,
+                                list(series_decl)::in) is semidet.
+
+rdsc_8_7_series_dangles(IT, Schemas, Decls) :-
+    list.member(D, Decls),
+    not (
         interned(IT, D ^ sd_schema, SchemaRef),
         list.member(S, Schemas),
         schema_name_ref(S ^ s_name) = SchemaRef,
         interned(IT, D ^ sd_slot, SlotRef),
-        slot_by_name(S, SlotRef, Slot),
-        rdsc_5a_5_3_slot_element(Slot ^ sc_kind) \= D ^ sd_element
+        slot_by_name(S, SlotRef, _)
     ).
-
-    %@spec [RDSC.5a.5.3]
-:- pred rdsc_5a_5_3_carries_element_type(backing::in) is semidet.
-
-rdsc_5a_5_3_carries_element_type(bk_ring_buffer).
-rdsc_5a_5_3_carries_element_type(bk_fifo_deque).
-rdsc_5a_5_3_carries_element_type(bk_numeric_integral).
 
     % A slot's element type, as the compiler writes it: Float, Int for every
     % Int-represented type ([RDSC.5.5.8]), String and Bool. No other slot type
@@ -1654,6 +1670,13 @@ commit_ok(St, H, Schemas, Network, Metas, Result) :-
             calls_unimplemented(Expr)
         then
             Result = load_failed(err(lek_fn_not_found, 0, "RDSC.4a.9.3"))
+        else if
+            list.member(_ - PatActions, Inline),
+            list.member(PatAction, PatActions),
+            list.member(PatExpr, action_exprs(PatAction)),
+            rlow_5_2_3_refused_pattern(St ^ st_interns, PatExpr)
+        then
+            Result = load_failed(err(lek_semantic, 0, "RLOW.5.2.3"))
         else
             commit_loaded(St, H, Schemas, Network, Metas, Inline, Result)
         )
@@ -1867,15 +1890,38 @@ sub_expr(Expr, Sub) :-
     list.member(Kid, Kids),
     sub_expr(Kid, Sub).
 
-    % A beta join test's regex builtin whose literal pattern RE2 refuses under its
-    % literal flags ([IRET.6.3]). A non-literal pattern is skipped.
+    % [RLOW.5.2.3]: a pattern RE2 refuses in an alpha test, a beta join test or
+    % a terminal's fire guard. A terminal's actions are resolved after the
+    % schemas, so `commit_ok` checks theirs with `rlow_5_2_3_refused_pattern`.
     %
-:- pred invalid_regex(intern_table::in, list(beta_node)::in) is semidet.
+    %@spec [RLOW.5.2.3]
+:- pred rlow_5_2_3_refused_in_network(intern_table::in, network::in)
+    is semidet.
 
-invalid_regex(IT, Betas) :-
-    list.member(B, Betas),
-    list.member(Test, B ^ bn_tests),
-    sub_expr(Test, Sub),
+rlow_5_2_3_refused_in_network(IT, Network) :-
+    (
+        list.member(A, alpha_nodes(Network)),
+        list.member(at_regex(_, Pattern), A ^ an_tests),
+        % No flags: the compiler folds them into the pattern ([RLOW.5.2.2]).
+        re2_compile(Pattern, re2_flags_of_letters("")) = re2_invalid(_)
+    ;
+        list.member(B, beta_nodes(Network)),
+        list.member(Test, B ^ bn_tests),
+        rlow_5_2_3_refused_pattern(IT, Test)
+    ;
+        list.member(T, terminal_nodes(Network)),
+        T ^ tn_guard = yes(Guard),
+        rlow_5_2_3_refused_pattern(IT, Guard)
+    ).
+
+    % A regex builtin in `Expr` whose literal pattern RE2 refuses under its
+    % literal flags. A non-literal pattern is skipped.
+    %
+    %@spec [RLOW.5.2.3]
+:- pred rlow_5_2_3_refused_pattern(intern_table::in, expr::in) is semidet.
+
+rlow_5_2_3_refused_pattern(IT, Expr) :-
+    sub_expr(Expr, Sub),
     Sub = e_call(Fn, [_, e_lit(str(PatRef)) | FlagArgs]),
     regex_fn(Fn),
     expand(IT, PatRef, Pattern),
@@ -1888,15 +1934,6 @@ invalid_regex(IT, Betas) :-
         Letters = ""
     ),
     re2_compile(Pattern, re2_flags_of_letters(Letters)) = re2_invalid(_).
-
-    % No flags: the compiler folds them into the pattern ([RLOW.5.2.2]).
-    %
-:- pred invalid_alpha_regex(list(alpha_node)::in) is semidet.
-
-invalid_alpha_regex(Alphas) :-
-    list.member(A, Alphas),
-    list.member(at_regex(_, Pattern), A ^ an_tests),
-    re2_compile(Pattern, re2_flags_of_letters("")) = re2_invalid(_).
 
 %-----------------------------------------------------------------------------%
 

@@ -1515,7 +1515,9 @@ static bool shift_days(int64_t days, int64_t months, int64_t *out)
 
 /* ---- Time components (LTIM.6.5) ------------------------------------- *
  * (FN_<C> <t> <zone:Str>) -> Int: one component of the instant t in the zone,
- * in [LTIM.6.3]'s range. */
+ * in [LTIM.6.3]'s range. A component takes no arguments, so a null instant is
+ * null ([LNUL.5.6]): `t.utc` of a null `t`, and a null Date's midnight, reach
+ * it as one. */
 
 typedef enum {
     TC_HOUR, TC_MINUTE, TC_SECOND, TC_DAY, TC_MONTH, TC_YEAR, TC_DAY_OF_WEEK
@@ -1529,6 +1531,10 @@ static ds_result_t time_component(ds_rete_engine_t   *engine,
                                   ds_rete_val_t      *out)
 {
     int64_t utc_ns;
+    if (args[0].kind == DS_RETE_VAL_NULL) {
+        *out = ds_rete_val_null();
+        return DS_OK_R;
+    }
     if (!time_arg_utc_ns(&args[0], &utc_ns) ||
         args[1].kind != DS_RETE_VAL_STR || !args[1].s.ptr) {
         *out = FAULT(ds_rete_mismatch_cause(args, argc));

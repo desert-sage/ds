@@ -159,7 +159,7 @@
     ;       au_scalar(
                 aus_name    :: ident,
                 aus_storage :: ident,
-                aus_label   :: maybe(string),
+                aus_label   :: maybe(unit_label),
                 aus_pos     :: pos,
                 aus_file    :: string
             )
@@ -167,7 +167,7 @@
                 auy_symbol    :: ident,
                 auy_dimension :: ident,
                 auy_body      :: ast_unit_body,
-                auy_label     :: maybe(string),
+                auy_label     :: maybe(unit_label),
                 auy_aliases   :: list(ident),
                 auy_pos       :: pos,
                 auy_file      :: string,

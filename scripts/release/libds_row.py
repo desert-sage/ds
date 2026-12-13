@@ -93,15 +93,25 @@ def out_dir(command: list[str]) -> Path:
     return Path(command[command.index("-o") + 1]).parent
 
 
-def main(argv: list[str]) -> int:
-    env, command = parse(argv[1:])
+def command_of(argv: list[str]) -> list[str]:
+    """The compile `main` runs for ARGV (the `--env`s, then the compile): the
+    row's flags in place of the placeholders, and the pinned headers and the
+    recording switch after the compiler. The `--env`s are set in this
+    process, as `main` sets them. A census that reads a compile's standard
+    output runs this itself."""
+    env, command = parse(argv)
     os.environ.update(env)
     import vendor                                                   # after --env
     harden, harden_cfi = buildlib.row_hardening()
     command = hardened(command, harden, harden_cfi)
+    return [command[0], *vendor.cflags().split(), *vendor.record_flags().split(),
+            *command[1:]]
+
+
+def main(argv: list[str]) -> int:
+    command = command_of(argv[1:])
     out_dir(command).mkdir(parents=True, exist_ok=True)
-    buildlib.sh(command[0], *vendor.cflags().split(), *vendor.record_flags().split(),
-                *command[1:])
+    buildlib.sh(*command)
     return 0
 
 

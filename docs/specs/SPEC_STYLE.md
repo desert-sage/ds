@@ -418,11 +418,6 @@ The state of an allocation is current, not history: a `reserved` statement, a
 tombstone stub (`[STYL.5.1.4]`), and a registry's row or production for a number
 out of use (`[STYL.2.15.6]`) stay, and say only that it is out of use.
 
-A deprecated vector's `deprecated` reason (`[RCTS.1.2.12]`) stays. It states, in
-the present tense, why the vector does not apply now (what the corpus reserves
-or refuses, and which vector covers the case), and not what it used to pin or
-when that changed.
-
 A value a clause or a test is about is not one of these: a date a vector
 asserts, or a row number in a table. A limit on what a check proves is stated as
 what holds now, not by naming the issue that will lift it.
@@ -707,16 +702,18 @@ these hold:
 
    | Class | Products | Covers clauses in |
    |---|---|---|
-   | compiler | the compiler | L, R |
+   | compiler | the compiler | L, R; any tree for a `grammar` clause or one marked `compiler_only` ([STYL.5.3.11.1]) |
    | runtime | libds, the Mercury runtime | L, R |
    | C API | libds | N, I |
    | binding | pyds, @ds-lang/ds, mercury_ds | N |
-   | tooling | dsdb | N |
+   | tooling | dsdb | N; any tree for a clause marked `tooling_only` ([STYL.5.3.11.2]) |
 
    A test run on fewer products than its class has does not count, nor does
    one whose outcome on a product is anything but a pass, nor a scenario pinned
    as an expected difference.
-3. **The clause is in a tree its class covers.**
+3. **The clause is in a tree its class covers.** `compiler_only` and the
+   `grammar` kind widen the compiler class's trees, `tooling_only` the tooling
+   class's, and nothing widens another class's.
 4. **The test observes what the clause states.** A vector whose expectation is
    `compile_ok` observes that its program compiles, and the warning it names if
    it names one, and nothing the program does. It counts only for a `grammar`
@@ -733,11 +730,29 @@ and, for each link that does not count, the reason.
 | `compiler_only` | boolean | | Written only as `true`: everything the clause states is the compiler's verdict on a program. |
 
 The compiler's verdict on a program is whether it accepts it, which diagnostics
-it raises, and which names are in scope where. A clause stating anything else is
+it raises, and which names are in scope where, under the dialect files and the
+command line it is given. A compiler test counts for such a clause in any tree,
+so a clause of the integration tree that binds the compiler alone, such as one
+on what it does with a dialect file, is ratified by the compiler's tests. A clause stating anything else is
 not `compiler_only`, even when the compiler also checks it: what a program does
 when it runs, and what the compiler writes into the artefact or the analysis
 report. Only a `normative`, `definition`, `observation` or `table` clause carries
 the field. A `grammar` clause needs none.
+
+[STYL.5.3.11.2] **`tooling_only` marks a clause only a tool implements.**
+
+| Field | Type | Req | Meaning |
+|---|---|---|---|
+| `tooling_only` | boolean | | Written only as `true`: everything the clause states is what a tool of the tooling class does, and neither the compiler nor a runtime implements it. |
+
+A tooling test counts for such a clause in any tree. A clause the compiler or a
+runtime also implements is not `tooling_only`, even when a tool implements it
+too: a tooling test drives libds alone, through `@ds-lang/ds`, and a clause a
+runtime implements holds on both runtimes ([STYL.5.3.11] condition 2). The
+marker is the coordinator's to place, and the commit that places it names the
+code that shows no other product implements the clause. Only a `normative`,
+`definition`, `observation` or `table` clause carries the field, and never one
+that carries `compiler_only`.
 
 ### Per-document manifest [STYL.5.4]
 

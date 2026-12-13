@@ -1,0 +1,44 @@
+{
+    "id": "LTIE.9.4_the_receiving_schema_gives_the_lifecycle_category",
+    "clauses": ["LTIE.9.4"],
+    "category": "cross-tier",
+    "scenario": "[LTIE.9.4]: the receiving tier asserts a published fact under its own declaration of the schema, so the fact's lifecycle category, not only its TTL, is the receiving schema's. Two pairs, the categories swapped. `pub_ttl` declares `Sig scope ttl 5_s` and feeds `hub_logical`, which declares `Sig scope logical`; `pub_logical` declares `Sig scope logical` and feeds `hub_ttl`, which declares `Sig scope ttl 5_s`. Lifecycle and identity keys are outside the schema hash ([RFCS.23.3]), so each hub takes the record. Each publisher holds its Trig alone, since a `publish` asserts nothing there ([LTIE.4.3]): 1 fact. Each hub receives at t = 0, pumps, advances 6 s and pumps: `hub_logical`'s Sig is still live (1) and `hub_ttl`'s has expired (0). A receiver that carried the publisher's category gives 0 and 1, and one that applied no TTL to a received fact gives 1 in `hub_ttl`. PATH PINNED: libds's `ds_engine_assert_external` (through pyds `Engine.assert_external`, runner.py) and the Mercury runtime's `ds.fact_receive.assert_external` (test_behave.m's `receive_on_tier`), each asserting under the receiving schema's own lifecycle ([NCBK.10.4], [RFCS.23.6]).",
+    "rules_ds": "",
+    "expect": {
+        "kind": "cross_tier_fact_counts",
+        "engines": {
+            "pub_ttl": {
+                "rules_ds": "schema Trig scope logical:\n    v: Int key\n\nschema Sig scope ttl 5_s:\n    v: Int\n\nrule up:\n    Trig t\n->\n    publish Sig v: t.v\n"
+            },
+            "hub_logical": {
+                "rules_ds": "schema Sig scope logical:\n    v: Int key\n"
+            },
+            "pub_logical": {
+                "rules_ds": "schema Trig scope logical:\n    v: Int key\n\nschema Sig scope logical:\n    v: Int key\n\nrule up:\n    Trig t\n->\n    publish Sig v: t.v\n"
+            },
+            "hub_ttl": {
+                "rules_ds": "schema Sig scope ttl 5_s:\n    v: Int\n"
+            }
+        },
+        "steps": [
+            { "engine": "pub_ttl", "op": "assert", "schema": "Trig", "slots": { "v": 7 } },
+            { "engine": "pub_ttl", "op": "pump" },
+            { "engine": "hub_logical", "op": "forward_external", "from": "pub_ttl" },
+            { "engine": "hub_logical", "op": "pump" },
+            { "engine": "hub_logical", "op": "advance", "delta_ns": 6000000000 },
+            { "engine": "hub_logical", "op": "pump" },
+            { "engine": "pub_logical", "op": "assert", "schema": "Trig", "slots": { "v": 7 } },
+            { "engine": "pub_logical", "op": "pump" },
+            { "engine": "hub_ttl", "op": "forward_external", "from": "pub_logical" },
+            { "engine": "hub_ttl", "op": "pump" },
+            { "engine": "hub_ttl", "op": "advance", "delta_ns": 6000000000 },
+            { "engine": "hub_ttl", "op": "pump" }
+        ],
+        "engine_fact_counts_after": {
+            "pub_ttl": 1,
+            "hub_logical": 1,
+            "pub_logical": 1,
+            "hub_ttl": 0
+        }
+    }
+}

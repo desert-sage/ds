@@ -46,6 +46,7 @@ def _sensor(eng, entity_id, state):
     eng.pump()
 
 
+# @spec [NLFC.8.1]
 def test_clone_reproduces_node_graph_and_diverges_identically():
     # Drive the source to a non-trivial mid-run state: dev1 alarmed (its logical
     # Alarm fact TMS-justified), a live token set, a populated agenda history.
@@ -112,6 +113,7 @@ rule dispatch:
 """
 
 
+# @spec [NLFC.8.1]
 def test_clone_dispatches_post_clone_calls_identically():
     """The post-clone `call` path clones and fires identically.
 
@@ -165,6 +167,7 @@ rule make_trace:
 """
 
 
+# @spec [NLFC.8.1]
 def test_clone_remaps_fact_ref_slots():
     """A clone repoints every FACT_REF slot at its own fact.
 
@@ -203,6 +206,7 @@ def test_clone_remaps_fact_ref_slots():
     assert len(clone.facts) == 8, len(clone.facts)
 
 
+# @spec [NLFC.8.1]
 def test_clone_of_empty_engine_is_independent():
     """A clone taken before any rule fires is still an independent, working engine.
 
@@ -222,6 +226,7 @@ def test_clone_of_empty_engine_is_independent():
     assert len(src.facts) == 0
 
 
+# @spec [NLFC.8.3]
 def test_a_clone_does_not_call_the_source_s_handlers():
     """A clone starts with none of the source's callbacks ([NLFC.8.3]).
 

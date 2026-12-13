@@ -62,6 +62,7 @@ def _run(src: str, **slots) -> list[pyds.events.Event]:
     return events
 
 
+# @spec [NCBK.2.8]
 def test_a_zero_divisor_reaches_the_harness_as_computation_error():
     """A fault arrives with its kind NAME, which `pyds_event_to_dict` adds.
 
@@ -72,6 +73,7 @@ def test_a_zero_divisor_reaches_the_harness_as_computation_error():
     assert pyds.EventKind.COMPUTATION_ERROR in kinds, kinds
 
 
+# @spec [NCBK.2.8]
 def test_the_computation_error_payload_names_the_trap_and_the_rule():
     """The payload, the other half, names the trap and the rule.
 
@@ -99,6 +101,7 @@ def test_a_fault_does_not_fail_the_pump():
     assert events, "no events at all — the pump did not run"
 
 
+# @spec [NCBK.2.8]
 def test_the_faulted_activation_commits_nothing():
     """The `emit` whose value faulted produces no fact.
 

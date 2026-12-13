@@ -14,6 +14,7 @@
 #include "rete/dispatch.h"
 #include "rete/engine.h"
 #include "rete/fact.h"
+#include "rete/lawful.h"
 #include "rete/pool.h"
 #include "rete/schema.h"
 #include "rete/terminal.h"
@@ -519,6 +520,7 @@ static ds_result_t wm_insert(ds_rete_engine_t *e, ds_rete_fact_t *f)
     ds_result_t r = ds_oa_put(&e->wm_map, &f->id, &vp, &is_new);
     if (r.status != DS_OK) return r;
     *(ds_rete_fact_t **)vp = f;
+    if (f->schema) DS_RETE_LAWFUL(ds_rete_lawful_wm_created(e, f));
     /* [LERR.9.10]: the capacity checks leave fault facts out. */
     if (f->schema && f->schema->fault_fact) e->fault_fact_live++;
 
@@ -567,6 +569,7 @@ static void wm_remove(ds_rete_engine_t *e, ds_rete_fact_t *f)
     ds_rete_fact_t **vp = (ds_rete_fact_t **)ds_oa_get(&e->wm_map, &f->id);
     if (!vp || *vp != f) return;
     ds_oa_del(&e->wm_map, &f->id);
+    if (f->schema) DS_RETE_LAWFUL(ds_rete_lawful_wm_removed(e, f));
     if (f->schema && f->schema->fault_fact && e->fault_fact_live > 0)
         e->fault_fact_live--;
 

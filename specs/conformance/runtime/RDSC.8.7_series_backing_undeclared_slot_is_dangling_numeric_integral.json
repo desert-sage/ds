@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.8.7_series_backing_undeclared_slot_is_dangling_numeric_integral",
+    "category": "runtime",
+    "scenario": "[RDSC.8.7]: \"A series backing atom ([RDSC.5a]), of each of the seven kinds, names in `schema_name` a schema that some `schema_group` registers, and in `slot_name` a slot of that schema that a `Slot` atom declares\", and a loader refuses one that does not with DS_ERR_DSC_DANGLING (-506). This vector holds the numeric integral to it. The harness compiles `integral sliding 10_min` over `Flow.lpm`, an `Int` slot, so the artefact carries a `SeriesBackendNumericIntegral` atom (field 130) whose `slot_name` (its field 2) is `lpm`. `runtime_error`'s `tamper: {set_field: {atom: [130, 0], path: [2], value: \"nosuch\"}}` ([RCTS.1.2.21]) writes a slot name no `Slot` atom of `Flow` declares, and re-seals `dsc_sha256` ([RDSC.3.6]). Every other field is untouched, so the body's shape is sound, its time model and window included ([RDSC.5a.10.3]), and the name is what is refused. Fails on: a loader whose dangling check does not reach a numeric integral, which loads it, and the vector fails as unrefused; `RDSC.8.7_series_backing_undeclared_slot_is_dangling` drives the ring buffer alone. PATHS: libds's `rdsc_8_7_series_backings` in `dsc/loader.c`'s `dsc_apply`; the Mercury runtime's `rdsc_8_7_series_dangles` in `ds.dsc`'s `commit_schemas`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Flow scope logical:\n    entity_id: String key\n    lpm: Int mutable\n\nschema Volume scope ttl 1_h:\n    label: String\n    total: Float\n\nseries Flow.lpm (by: entity_id):\n    integral sliding 10_min\n\nrule volume:\n    Flow f\n->\n    emit Volume label: f.entity_id total: f.integral\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [130, 0], "path": [2], "value": "nosuch"}},
+        "code": "-506"
+    }
+}

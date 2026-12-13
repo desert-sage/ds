@@ -363,12 +363,15 @@ static void test_second_pump_after_freeze_arm_ok(void)
 struct si3_capture {
     double entries, bytes, pinned, arena;
     bool got_entries, got_bytes, got_pinned, got_arena;
+    bool not_a_gauge;      /* one of the four arrived with another kind */
 };
 
 static ds_result_t si3_cb(ds_engine_t *engine, const ds_metric_t *m, void *user)
 {
     (void)engine;
     struct si3_capture *c = user;
+    if (strncmp(m->name, "ds.intern.", 10) == 0 && m->kind != DS_METRIC_GAUGE)
+        c->not_a_gauge = true;
     if      (strcmp(m->name, "ds.intern.entries") == 0)        { c->entries = m->value; c->got_entries = true; }
     else if (strcmp(m->name, "ds.intern.bytes") == 0)          { c->bytes   = m->value; c->got_bytes   = true; }
     else if (strcmp(m->name, "ds.intern.pinned_entries") == 0) { c->pinned  = m->value; c->got_pinned  = true; }
@@ -376,8 +379,10 @@ static ds_result_t si3_cb(ds_engine_t *engine, const ds_metric_t *m, void *user)
     return DS_OK_R;
 }
 
-/* The ds.intern.* gauges ([RMET.4]) equal the table's accounting. With no
-   rule, the pump-entry snapshot equals the post-pump accessors. */
+/* The ds.intern.* gauges equal the table's accounting: each pump emits the
+   current reading, libds's own interning ([NMET.4.7]). With no rule, the
+   pump-entry snapshot equals the post-pump accessors. */
+/* @spec [NMET.4.1] [NMET.4.7] [NMET.2.3.1] */
 static void test_si3_gauge_accuracy(void)
 {
     ds_engine_config_t cfg = {0};
@@ -401,6 +406,7 @@ static void test_si3_gauge_accuracy(void)
 
     CHECK(cap.got_entries && cap.got_bytes && cap.got_pinned && cap.got_arena,
           "all four ds.intern.* gauges emitted");
+    CHECK(!cap.not_a_gauge, "each with kind DS_METRIC_GAUGE");
 
     size_t ic = 0, ib = 0;
     ds_rete_intern_mem(e->rete_engine->intern, &ic, &ib, NULL);

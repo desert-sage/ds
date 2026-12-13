@@ -8,13 +8,23 @@ never from its text.
 """
 from __future__ import annotations
 
-from dsc_seal import (add_compiled_code, add_slot_schema_ref, seal,
+from pathlib import Path
+
+import pytest
+
+import pyds
+import runner
+from dsc_seal import (_field, _fields, add_compiled_code, add_slot_schema_ref,
+                      atom_body_offset, capabilities_edited, seal,
                       sha256_offset)
+from pyds import _pyds
 from pyds.errors import _error_for
-from runner import (_late_start, _raised_status, _replay_cache_cap_misplaced,
-                    _tampered, _timetag_offset, _timetag_offset_misplaced)
-from stream_edit import (UNALLOCATED_CAPABILITY, UNCARRIED_ID, mutate,
-                         offset_timetags)
+from runner import (LAWFUL_ENV, LawfulRecords, _late_start, _lawful_records,
+                    _raised_status, _replay_cache_cap_misplaced, _tampered,
+                    _timetag_offset, _timetag_offset_misplaced)
+from stream_edit import (UNALLOCATED_CAPABILITY, UNCARRIED_ID, atoms,
+                         first_fixed64, frames, mutate, offset_timetags,
+                         string_span, varint_field_offset)
 
 
 class TestRaisedStatus:
@@ -45,6 +55,56 @@ class TestRaisedStatus:
         assert not _raised_status(
             _error_for(-100, "DS_VALIDATE_NAME_COLLISION"),
             "DS_VALIDATE_NAME_COLLISION")
+
+
+class TestLawfulOptIn:
+    """The step check's opt-in (`LAWFUL_ENV`): where each record goes, and
+    that an engine made under it hands its census over beside the fixture."""
+
+    def test_a_record_goes_beside_its_fixture(self, tmp_path: Path) -> None:
+        sink = LawfulRecords(tmp_path)
+        fixture = runner._CONFORMANCE_ROOT / "runtime" / "some_fixture.json"
+        assert sink.path_for(fixture) == tmp_path / "runtime" / "some_fixture.json.lawful"
+        assert sink.path_for(None) == tmp_path / "(no fixture).lawful"
+        sink.fixture = fixture
+        sink("census", "lawful: one\n")
+        sink("failure", "lawful: two\n")
+        sink.fixture = None
+        sink("census", "lawful: three\n")
+        assert sink.path_for(fixture).read_text(encoding="utf-8") == (
+            "=== census\nlawful: one\n=== failure\nlawful: two\n")
+        assert sink.path_for(None).read_text(encoding="utf-8") == (
+            "=== census\nlawful: three\n")
+
+    def test_unset_it_is_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(LAWFUL_ENV, raising=False)
+        assert _lawful_records() is None
+
+    def test_set_it_reaches_the_engines_a_run_makes(
+            self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(LAWFUL_ENV, str(tmp_path))
+        monkeypatch.setattr(runner, "_lawful", None)
+        if not _pyds._DEBUG_CHECKS:
+            # A pyds with no door refuses the opt-in rather than run unchecked.
+            with pytest.raises(RuntimeError, match="no lawful_default"):
+                _lawful_records()
+            return
+        try:
+            sink = _lawful_records()
+            assert sink is not None
+            fixture = runner._CONFORMANCE_ROOT / "runtime" / "a_fixture.json"
+            sink.fixture = fixture
+            eng = pyds.from_source(runner.as_program(
+                "schema A scope logical:\n    v: Int key\n\n"
+                "rule r:\n    A a\n->\n    log info \"a {a.v}\"\n"))
+            eng.assert_("A", v=1)
+            eng.pump()
+            eng.close()
+            sink.fixture = None
+            text = sink.path_for(fixture).read_text(encoding="utf-8")
+            assert text.startswith("=== census\nlawful: program judged: rules 1"), text
+        finally:
+            _pyds.lawful_default(None)
 
 
 def _varint(n: int) -> bytes:
@@ -145,8 +205,13 @@ class TestTampered:
         assert before == seal(frame + _ART) and before != frame + _ART
         middle = _tampered(_ART, {"insert_bytes": {"at": 1, "hex": "0a00"}})
         assert middle == seal(head + b"\x0a\x00" + slot)
-        after = _tampered(_ART, {"insert_bytes": {"at": 2, "hex": "00ff"}})
+        after = _tampered(_ART, {"insert_bytes": {"at": "end", "hex": "00ff"}})
         assert after == seal(_ART + b"\x00\xff") and after != _ART + b"\x00\xff"
+        # `"end"` is after the last atom whatever their number: the same
+        # octets after a longer artefact are still its trailing bytes.
+        longer = _ART + _atom(257, _SLOT_BODY)
+        assert _tampered(longer, {"insert_bytes": {"at": "end", "hex": "00ff"}}) \
+            == seal(longer + b"\x00\xff")
 
     def test_octets_the_walk_cannot_pass_leave_nothing_to_seal(self) -> None:
         # [RCTS.1.2.21]: the hash is the first DscHeader's that the walk
@@ -155,7 +220,11 @@ class TestTampered:
             == b"\x0b\x00" + _ART
 
     def test_insert_bytes_without_a_site_or_off_its_shape(self) -> None:
-        for arg in ({"at": 3, "hex": "00"}, {"at": -1, "hex": "00"},
+        # The atom count names no site: a fixture says `"end"`, so its octets
+        # stay trailing bytes when a compiler writes more atoms ([RCTS.1.2.21]).
+        for arg in ({"at": 2, "hex": "00"}, {"at": 3, "hex": "00"},
+                    {"at": -1, "hex": "00"}, {"at": "End", "hex": "00"},
+                    {"at": "2", "hex": "00"}, {"at": None, "hex": "00"},
                     {"at": 0, "hex": ""}, {"at": 0, "hex": "0"},
                     {"at": 0, "hex": "0A"}, {"at": 0, "hex": "zz"},
                     {"at": True, "hex": "00"}, {"at": 0}, {"hex": "00"},
@@ -163,7 +232,7 @@ class TestTampered:
             assert _tampered(_ART, {"insert_bytes": arg}) is None, arg
         # Frames that do not walk to the end leave "after the last" unsaid.
         assert _tampered(_ART + b"\x00",
-                         {"insert_bytes": {"at": 2, "hex": "00"}}) is None
+                         {"insert_bytes": {"at": "end", "hex": "00"}}) is None
 
     def test_the_seal_finds_the_header_wherever_the_walk_reaches_it(self) -> None:
         # Fails on: a seal that reads the first atom alone, which leaves a
@@ -606,8 +675,185 @@ class TestSetField:
             arg = {"atom": [257, 0], "path": [7], "value": value}
             assert _tampered(art, {"set_field": arg}) is None, value
 
+    def test_repeat_field_writes_a_field_a_second_time(self) -> None:
+        # Fails on: the copy written at the message's end rather than right
+        # after the first, the field rewritten once as `set_field` does, or a
+        # message on the path left with its old length ([RCTS.1.2.21]).
+        art = seal(_HEADER + _atom(257, _SLOT_N))
+        out = _tampered(art, {"repeat_field": {"atom": [257, 0], "path": [2]}})
+        want = (b"\x0a\x01S" + b"\x12\x01n" + b"\x12\x01n" + b"\x18\x01"
+                + b"\x58\x01")
+        assert out == seal(_HEADER + _atom(257, want))
+        def message(field: int, body: bytes) -> bytes:
+            return _varint((field << 3) | 2) + _varint(len(body)) + body
+        inner = b"\x08\x01" + _str(2, "x") + b"\x18\x02"
+        nested = seal(_HEADER + _atom(300, message(4, inner)))
+        out = _tampered(nested, {"repeat_field": {"atom": [300, 0],
+                                                  "path": [4, 0, 2]}})
+        twice = b"\x08\x01" + _str(2, "x") + _str(2, "x") + b"\x18\x02"
+        assert out == seal(_HEADER + _atom(300, message(4, twice)))
 
-_HEADER = _atom(263, b"\x3a\x20" + bytes(32))
+    def test_repeat_field_puts_the_header_hash_twice_and_seals_the_first(
+            self) -> None:
+        # [RDSC.9.5]'s header shape: the seal writes the first `dsc_sha256`,
+        # so the second keeps the bytes it was copied from.
+        art = seal(_HEADER + _atom(257, _SLOT_N))
+        out = _tampered(art, {"repeat_field": {"atom": [263, 0], "path": [7]}})
+        # A frame's 0x0A and length, then the atom's two-byte key (263) and
+        # its body's length: the header's body starts at byte 5.
+        assert out is not None and seal(out) == out
+        body = out[5:5 + 68]
+        assert body[:2] == body[34:36] == b"\x3a\x20", body.hex()
+        assert body[36:68] == art[7:39]
+        assert len(out) == len(art) + 34
+
+    def test_raw_writes_its_octets_as_the_field(self) -> None:
+        # [RDSC.11.4]'s eleven-byte varint, and a field rewritten raw.
+        # Fails on: the octets written as a string, behind a key and a
+        # length of their own; written before the message's other fields;
+        # or the field's old occurrence kept beside them.
+        art = seal(_HEADER + _atom(257, _SLOT_N))
+        overlong = "28ffffffffffffffffffff01"
+        out = _tampered(art, {"set_field": {"atom": [257, 0], "path": [5],
+                                            "value": {"raw": overlong}}})
+        assert out == seal(_HEADER + _atom(257, _SLOT_N
+                                           + bytes.fromhex(overlong)))
+        out = _tampered(art, {"set_field": {"atom": [257, 0], "path": [2],
+                                            "value": {"raw": "120178"}}})
+        want = b"\x0a\x01S" + b"\x18\x01" + b"\x58\x01" + b"\x12\x01x"
+        assert out == seal(_HEADER + _atom(257, want))
+        for value in ({"raw": ""}, {"raw": "2"}, {"raw": "2G"},
+                      {"raw": "2A"}, {"raw": 40}, {"raw": "28", "x": 1}):
+            arg = {"atom": [257, 0], "path": [5], "value": value}
+            assert _tampered(art, {"set_field": arg}) is None, value
+
+    def test_repeat_field_without_a_site_or_off_its_shape(self) -> None:
+        art = seal(_HEADER + _atom(257, _SLOT_N))
+        for arg in ({"atom": [257, 0], "path": [9]},
+                    {"atom": [257, 0], "path": [2, 0, 1]},
+                    {"atom": [257, 1], "path": [2]},
+                    {"atom": [257, 0], "path": [2], "value": 0},
+                    {"atom": [257, 0], "node": 5, "path": [2]},
+                    {"atom": [257, 0], "path": []},
+                    {"atom": [257, 0]},
+                    {"node": 0, "path": [2]},
+                    {"node": 9, "path": [2]}):
+            assert _tampered(art, {"repeat_field": arg}) is None, arg
+
+
+# A BetaNode (269): node_id 2, one join test (field 4), then right_alpha_id
+# 1, so an edit made in place is told from one made at the end.
+_LIT_TRUE = _int(4, 1)                      # Expr.lit_bool = true
+_BINOP = _msg(6, _int(1, 6) + _msg(2, _LIT_TRUE) + _msg(3, _LIT_INT))
+
+
+def _beta(test: bytes) -> bytes:
+    return _atom(269, _int(1, 2) + _msg(4, test) + _int(2, 1))
+
+
+def _nest(levels, path=None, **more) -> dict:
+    return {"nest_expr": {"atom": [269, 0], "path": path or [4],
+                          "levels": levels, **more}}
+
+
+def _unwrap(expr: bytes, levels: int) -> bytes:
+    """The `Expr` body `levels` `not`s down `expr`, each frame's length read
+    and held to the bytes that remain: an assertion fails on a frame that
+    does not end where its parent does."""
+    pos = 0
+    for _ in range(levels):
+        for key in (0x3A, 0x12):          # Expr.unop, UnopExpr.operand
+            assert expr[pos] == key, (pos, expr[pos])
+            n, pos = _read_varint(expr, pos + 1)
+            assert pos + n == len(expr), (pos, n, len(expr))
+    return expr[pos:]
+
+
+def _read_varint(buf: bytes, pos: int) -> tuple[int, int]:
+    n = shift = 0
+    while True:
+        b = buf[pos]
+        n |= (b & 0x7F) << shift
+        pos += 1
+        if not b & 0x80:
+            return n, pos
+        shift += 7
+
+
+# @spec [RCTS.1.2.21]
+class TestNestExpr:
+    """`nest_expr` ([RDSC.11.4]): the first occurrence of an `Expr` field,
+    in any message a `set_field` path reaches, wrapped L times in `not` in
+    its place, with an optional innermost body, re-framed and re-sealed."""
+
+    def test_the_join_test_is_wrapped_levels_times_in_place(self) -> None:
+        # Fails on: a level too few or too many, which moves the depth a
+        # vector sits on; the nested test written after right_alpha_id; or
+        # the second join test wrapped.
+        art = seal(_HEADER + _beta(_LIT_TRUE))
+        out = _tampered(art, _nest(2))
+        assert out == seal(_HEADER + _beta(_wrap(_wrap(_LIT_TRUE))))
+        two = seal(_HEADER + _atom(269, _int(1, 2) + _msg(4, _LIT_TRUE)
+                                   + _msg(4, _LIT_INT)))
+        assert _tampered(two, _nest(1)) == seal(_HEADER + _atom(
+            269, _int(1, 2) + _msg(4, _wrap(_LIT_TRUE)) + _msg(4, _LIT_INT)))
+
+    def test_inner_replaces_the_innermost_body(self) -> None:
+        # [RDSC.11.4]'s unread bytes: a body opening with tag 0x0F. Fails
+        # on: `inner` wrapped in a frame of its own, or the field's own body
+        # kept beneath it.
+        art = seal(_HEADER + _beta(_LIT_TRUE))
+        out = _tampered(art, _nest(1, inner="0f2001"))
+        assert out == seal(_HEADER + _beta(_wrap(b"\x0f\x20\x01")))
+
+    def test_an_operand_inside_the_test_is_wrapped_by_its_path(self) -> None:
+        # The binop's left operand (Expr 6, BinopExpr 2). Fails on: the
+        # binop or its right operand wrapped instead.
+        art = seal(_HEADER + _beta(_BINOP))
+        out = _tampered(art, _nest(1, path=[4, 0, 6, 0, 2]))
+        binop = _msg(6, _int(1, 6) + _msg(2, _wrap(_LIT_TRUE))
+                     + _msg(3, _LIT_INT))
+        assert out == seal(_HEADER + _beta(binop))
+
+    def test_each_frame_length_holds_across_varint_widths(self) -> None:
+        # Lengths cross one, two and three varint bytes. Fails on: a length
+        # computed for one width and written in another, so a frame claims
+        # bytes it does not hold. 100 000 levels is [RDSC.11.4]'s chain, in
+        # one pass.
+        from dsc_seal import not_chain
+        for levels in (0, 1, 2, 31, 32, 1000):
+            want = _LIT_TRUE
+            for _ in range(levels):
+                want = _wrap(want)
+            assert not_chain(levels, _LIT_TRUE) == want, levels
+        deep = not_chain(100000, _LIT_TRUE)
+        assert _unwrap(deep, 100000) == _LIT_TRUE
+
+    def test_without_a_site_or_off_its_shape(self) -> None:
+        # Fails on: a pass that edits nothing and reports success, or an
+        # argument of another shape taken.
+        art = seal(_HEADER + _beta(_LIT_TRUE))
+        varint4 = seal(_HEADER + _atom(269, _int(1, 2) + _int(4, 1)))
+        assert _tampered(varint4, _nest(1)) is None    # field 4 not a message
+        for tamper in (_nest(1, path=[5]),              # no field 5
+                       _nest(1, path=[4, 1, 6]),        # no second test
+                       {"nest_expr": {"atom": [269, 1], "path": [4],
+                                      "levels": 1}},   # no second BetaNode
+                       {"nest_expr": {"node": 9, "path": [4], "levels": 1}},
+                       _nest(0), _nest(-1), _nest(True), _nest("1"),
+                       _nest(1, inner=""), _nest(1, inner="0F"),
+                       _nest(1, inner="0"), _nest(1, inner=None),
+                       _nest(1, x=1),
+                       {"nest_expr": {"atom": [269, 0], "path": [4]}},
+                       {"nest_expr": {"atom": [269, 0], "node": 2,
+                                      "path": [4], "levels": 1}},
+                       {"nest_expr": {"atom": [269, 0], "path": [],
+                                      "levels": 1}},
+                       {"nest_expr": [269, 0]}):
+            assert _tampered(art, tamper) is None, tamper
+
+
+_HEADER =_atom(263, b"\x3a\x20" + bytes(32))
 # Slot S.n: schema_name 1, slot_name 2, kind 3 (INT), nullable 11.
 _SLOT_N = b"\x0a\x01S" + b"\x12\x01n" + b"\x18\x01" + b"\x58\x01"
 _SLOT_M = b"\x0a\x01S" + b"\x12\x01m" + b"\x18\x01"
@@ -859,6 +1105,167 @@ class TestStreamEdit:
                 (one, {"index": 0, "field": "schema_name", "to": "Puc",
                        "extra": 1})):
             assert mutate(stream, {"op": "publish_name", **mutation}) is None, \
+                mutation
+
+    # A fact body of an Int (field 1), then two Floats (fields 2 and 3), the
+    # first 1.5 and the second 2.0, each written as a `double` is: key, then
+    # eight octets least significant first ([RDSC.5.8.7]).
+    _ONE_AND_A_HALF = bytes.fromhex("000000000000f83f")
+    _TWO = bytes.fromhex("0000000000000040")
+    _QUIET_NAN = bytes.fromhex("000000000000f87f")
+
+    @classmethod
+    def _fact(cls, first: bytes) -> bytes:
+        return _int(1, 7) + b"\x11" + first + b"\x19" + cls._TWO
+
+    @staticmethod
+    def _asserting(fact_id: int, fact: bytes) -> bytes:
+        return _atom(1, _int(1, fact_id) + _str(2, "T") + _msg(3, fact))
+
+    def test_float_nan_writes_the_index_th_assert_s_first_float(self) -> None:
+        # Fails on: the first FactAssert edited whatever the index, the second
+        # Float or the Int edited, the bits written most significant first,
+        # or a length moved.
+        first = self._asserting(1, self._fact(self._ONE_AND_A_HALF))
+        stream = first + self._asserting(2, self._fact(self._ONE_AND_A_HALF))
+        out = mutate(stream, {"op": "float_nan", "index": 1,
+                              "bits": "7ff8000000000000"})
+        assert out == first + self._asserting(2, self._fact(self._QUIET_NAN))
+        out = mutate(stream, {"op": "float_nan", "index": 0,
+                              "bits": "7ff0000000000001"})
+        assert out is not None and len(out) == len(stream)
+        assert out[:len(first)] == self._asserting(
+            1, self._fact(bytes.fromhex("010000000000f07f")))
+        # Any bits, an infinity's too, so a fixture can hold a control. 1.5 and
+        # +Inf differ in the double's two most significant octets, which end
+        # nine octets (the second Float's key and value) before the atom does.
+        out = mutate(stream, {"op": "float_nan", "index": 0,
+                              "bits": "7ff0000000000000"})
+        assert out is not None and _diff(stream, out) == [
+            len(first) - 11, len(first) - 10]
+
+    def test_float_nan_edits_no_other_atom(self) -> None:
+        # Fails on: a FactEmit's Float taken for a FactAssert's, or the
+        # FactAssert's own fixed64 outside `fact` taken for a slot's.
+        emit = _atom(326, _int(1, 1) + _str(2, "T")
+                     + _msg(3, self._fact(self._ONE_AND_A_HALF)))
+        no_float = self._asserting(1, _int(1, 7))
+        assert mutate(emit + no_float, {"op": "float_nan", "index": 0,
+                                        "bits": "7ff8000000000000"}) is None
+        outside = _atom(1, _int(1, 1) + b"\x31" + self._ONE_AND_A_HALF
+                        + _msg(3, _int(1, 7)))
+        assert mutate(outside, {"op": "float_nan", "index": 0,
+                                "bits": "7ff8000000000000"}) is None
+
+    def test_float_nan_without_a_site(self) -> None:
+        # Fails on: no index-th FactAssert, no `fact`, a `fact` with no Float
+        # or that stops walking before one, the bits it already holds, and
+        # members of the wrong shape, missing or extra -- each of which a
+        # harness must fail rather than replay unaltered.
+        one = self._asserting(1, self._fact(self._ONE_AND_A_HALF))
+        no_fact = _atom(1, _int(1, 1) + _str(2, "T"))
+        broken = self._asserting(1, b"\x08\x80")
+        nan = "7ff8000000000000"
+        for stream, mutation in (
+                (_STREAM, {"index": 0, "bits": nan}),
+                (one, {"index": 1, "bits": nan}),
+                (no_fact, {"index": 0, "bits": nan}),
+                (self._asserting(1, _int(1, 7)), {"index": 0, "bits": nan}),
+                (broken, {"index": 0, "bits": nan}),
+                (one, {"index": 0, "bits": "3ff8000000000000"}),
+                (one, {"index": 0, "bits": "7FF8000000000000"}),
+                (one, {"index": 0, "bits": "7ff800000000000"}),
+                (one, {"index": 0, "bits": "7ff80000000000000"}),
+                (one, {"index": 0, "bits": "7ff800000000000g"}),
+                (one, {"index": 0, "bits": 0x7ff8000000000000}),
+                (one, {"index": -1, "bits": nan}),
+                (one, {"index": True, "bits": nan}),
+                (one, {"index": 0}),
+                (one, {"bits": nan}),
+                (one, {"index": 0, "bits": nan, "extra": 1})):
+            assert mutate(stream, {"op": "float_nan", **mutation}) is None, \
+                mutation
+
+    # A fact body of three Int fields: 1, 7 (one octet) and 2**21 (four
+    # octets: 80 80 80 01).
+    _THREE_INTS = _int(1, 1) + _int(2, 7) + _int(3, 1 << 21)
+
+    def test_field_wire_rewrites_the_first_varint_with_its_length_kept(
+            self) -> None:
+        # Fails on: the first FactAssert edited whatever the index, another
+        # field edited, the key's field number moved, the value kept under
+        # the new wire type, or a length moved.
+        first = self._asserting(1, self._THREE_INTS)
+        stream = first + self._asserting(2, self._THREE_INTS)
+        out = mutate(stream, {"op": "field_wire", "index": 1, "field": 2,
+                              "wire": 2})
+        assert out == first + self._asserting(
+            2, _int(1, 1) + b"\x12\x00" + _int(3, 1 << 21))
+        out = mutate(stream, {"op": "field_wire", "index": 0, "field": 3,
+                              "wire": 5})
+        assert out == self._asserting(
+            1, _int(1, 1) + _int(2, 7) + b"\x1d" + bytes(4)) + stream[len(first):]
+
+    def test_field_wire_without_a_site(self) -> None:
+        # Fails on: a field the fact does not carry, a varint of the wrong
+        # width for the wire type, a field that is no varint, no index-th
+        # FactAssert, no `fact`, a `fact` that does not walk; and members of
+        # the wrong shape, missing or extra.
+        one = self._asserting(1, self._THREE_INTS + _str(4, "x"))
+        for stream, mutation in (
+                (one, {"index": 0, "field": 5, "wire": 2}),
+                (one, {"index": 0, "field": 2, "wire": 5}),
+                (one, {"index": 0, "field": 3, "wire": 2}),
+                (one, {"index": 0, "field": 4, "wire": 2}),
+                (one, {"index": 1, "field": 2, "wire": 2}),
+                (_atom(1, _int(1, 1) + _str(2, "T")),
+                 {"index": 0, "field": 2, "wire": 2}),
+                (self._asserting(1, b"\x10\x07\x18\x80"),
+                 {"index": 0, "field": 2, "wire": 2}),
+                (one, {"index": 0, "field": 2, "wire": 1}),
+                (one, {"index": 0, "field": 2, "wire": 3}),
+                (one, {"index": 0, "field": 2, "wire": True}),
+                (one, {"index": 0, "field": 16, "wire": 2}),
+                (one, {"index": 0, "field": 0, "wire": 2}),
+                (one, {"index": -1, "field": 2, "wire": 2}),
+                (one, {"index": 0, "field": 2}),
+                (one, {"index": 0, "field": 2, "wire": 2, "extra": 1})):
+            assert mutate(stream, {"op": "field_wire", **mutation}) is None, \
+                mutation
+
+    def test_renumber_field_writes_a_field_twice(self) -> None:
+        # Fails on: the first FactAssert edited whatever the index, the value
+        # or wire type changed with the number, or a length moved.
+        fact = _int(1, 1) + _int(2, 7) + _int(3, 9)
+        first = self._asserting(1, fact)
+        stream = first + self._asserting(2, fact)
+        out = mutate(stream, {"op": "renumber_field", "index": 1, "field": 3,
+                              "to": 2})
+        assert out == first + self._asserting(
+            2, _int(1, 1) + _int(2, 7) + _int(2, 9))
+        with_float = self._asserting(1, _int(1, 1) + b"\x11" + self._TWO)
+        assert mutate(with_float, {"op": "renumber_field", "index": 0,
+                                   "field": 2, "to": 1}) == self._asserting(
+            1, _int(1, 1) + b"\x09" + self._TWO)
+
+    def test_renumber_field_without_a_site(self) -> None:
+        # Fails on: a `to` the fact does not carry, so nothing is written
+        # twice; a `field` it does not carry; no index-th FactAssert; a `fact`
+        # that does not walk; and members of the wrong shape.
+        one = self._asserting(1, _int(1, 1) + _int(2, 7) + _int(3, 9))
+        for stream, mutation in (
+                (one, {"index": 0, "field": 3, "to": 4}),
+                (one, {"index": 0, "field": 4, "to": 2}),
+                (one, {"index": 1, "field": 3, "to": 2}),
+                (self._asserting(1, b"\x10\x07\x18\x80"),
+                 {"index": 0, "field": 2, "to": 3}),
+                (one, {"index": 0, "field": 2, "to": 2}),
+                (one, {"index": 0, "field": 16, "to": 2}),
+                (one, {"index": 0, "field": 3, "to": 0}),
+                (one, {"index": 0, "field": 3, "to": True}),
+                (one, {"index": 0, "field": 3}),
+                (one, {"index": 0, "field": 3, "to": 2, "extra": 1})):
+            assert mutate(stream, {"op": "renumber_field", **mutation}) is None, \
                 mutation
 
     def test_fault_node_raises_the_first_fault_s_node_id_alone(self) -> None:
@@ -1151,3 +1558,210 @@ class TestSplitTimetag:
         assert mutate(one, {"op": "split_timetag"}) is None
         assert mutate(one, {"op": "split_timetag", "atom": 0,
                             "extra": 1}) is None
+
+
+# Octets each of `dsc_seal`'s walks must stop at: a key or a value whose
+# varint runs off the end, a length that does, a wire type protobuf has no
+# use for (3, 4, 6 and 7 are the group and unassigned types), and a length
+# past the body. A walk that read past one would seal, find or edit bytes
+# the artefact does not frame, and a tamper vector would then hand a runtime
+# something other than the edit it names.
+_KEY_RUNS_OFF = b"\x80"
+_VALUE_RUNS_OFF = b"\x08\x80"
+_LENGTH_RUNS_OFF = b"\x0a\x80"
+_GROUP_WIRE = b"\x0b"
+
+
+class TestWalksStopWhereTheBytesDoNot:
+
+    def test_the_seal_skips_each_wire_type_before_the_hash(self) -> None:
+        # Fails on: a fixed64 or fixed32 read as a varint, or a varint's
+        # value read as the next key, any of which loses field 7.
+        for before in (_int(1, 300), b"\x09" + bytes(8), b"\x0d" + bytes(4)):
+            art = _atom(263, before + b"\x3a\x20" + bytes(32))
+            assert sha256_offset(art) == len(art) - 32, before
+
+    def test_the_seal_finds_nothing_in_a_header_that_does_not_walk(self) -> None:
+        hash_field = b"\x3a\x20" + bytes(32)
+        for body in (_KEY_RUNS_OFF, _VALUE_RUNS_OFF, _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE + hash_field,
+                     b"\x3a\x10" + bytes(16)):          # field 7, not 32 long
+            art = _atom(263, body)
+            assert sha256_offset(art) is None, body
+            assert seal(art) == art, body
+
+    def test_an_atom_body_is_found_only_through_frames_that_walk(self) -> None:
+        slot = _atom(257, _SLOT_BODY)
+        assert atom_body_offset(slot, 257) == len(slot) - len(_SLOT_BODY)
+        for dsc in (b"\x0b" + slot,                 # no frame
+                    b"\x0a\x80",                    # its length runs off
+                    b"\x0a\x01\x80",                # the atom's key does
+                    b"\x0a\x02\x0a\x80"):           # the body's length does
+            assert atom_body_offset(dsc, 257) is None, dsc
+
+    def test_a_field_is_read_past_each_wire_type_and_not_past_a_broken_one(self) -> None:
+        want = _int(2, 5)
+        for before in (b"\x09" + bytes(8), b"\x0d" + bytes(4), _int(1, 300),
+                       _str(1, "x")):
+            body = before + want
+            assert _field(body, 0, len(body), 2, 0) == 5, before
+        for body in (_KEY_RUNS_OFF, _VALUE_RUNS_OFF, _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE + want):
+            assert _field(body, 0, len(body), 2, 0) is None, body
+
+    def test_fields_walks_a_whole_body_or_gives_none(self) -> None:
+        assert _fields(b"\x0d" + bytes(4) + _str(2, "ab")) == [
+            (1, 0, b""), (2, 5, b"ab")]
+        for body in (_KEY_RUNS_OFF, _VALUE_RUNS_OFF, _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE, b"\x0a\x05ab",    # a length past the body
+                     b"\x09" + bytes(3)):           # a fixed64 cut short
+            assert _fields(body) is None, body
+
+    def test_a_schema_ref_has_no_site_in_frames_that_do_not_walk(self) -> None:
+        inner = _varint((257 << 3) | 2) + _varint(len(_SLOT_N)) + _SLOT_N
+        loose = b"\x0a" + _varint(len(inner) + 1) + inner + b"\x00"
+        for dsc in (b"\x0b", b"\x0a\x80", b"\x0a\x01\x80", b"\x0a\x02\x0a\x80",
+                    loose,                          # the body does not fill it
+                    _atom(257, _GROUP_WIRE)):       # a Slot that does not walk
+            assert add_slot_schema_ref(_HEADER + dsc, "S", "n", "S") is None, dsc
+
+    def test_each_action_edit_without_its_site(self) -> None:
+        # Fails on: an edit that reports success on what it could not edit: a
+        # call action whose `expr` is no call, a nest with no `expr`, a node
+        # whose body does not walk, a path whose last field is absent, and a
+        # SchemaDef with no lifecycle atom before it to start its group.
+        literal = seal(_HEADER + _term("r", _msg(2, _LIT_INT)))
+        assert _tampered(literal, {"drop_call_operand": "r"}) is None
+        no_expr = seal(_HEADER + _term("r", b""))
+        assert _tampered(no_expr, {"nest_action_expr":
+                                   {"rule": "r", "levels": 1}}) is None
+        broken = seal(_HEADER + _atom(268, _int(1, 5) + _GROUP_WIRE))
+        assert _tampered(broken, _set(5, [2], "x")) is None
+        art = seal(_HEADER + _atom(268, _ALPHA))
+        assert _tampered(art, _set(5, [3, 0, 9], None)) is None
+        no_lifecycle = seal(_HEADER + _atom(256, _str(1, "A")))
+        assert _tampered(no_lifecycle, {"drop_schema_group": "A"}) is None
+
+    def test_the_capability_edits_need_a_header_that_walks_and_a_known_op(self) -> None:
+        caps = _caps_header(bytes([4, 6, 8]))
+        assert capabilities_edited(_atom(257, _SLOT_BODY) + caps,
+                                   "duplicate_capability", 0) is None
+        broken = _atom(263, b"\x3a\x20" + bytes(32) + _GROUP_WIRE)
+        assert capabilities_edited(broken, "swap_capabilities", 0) is None
+        assert capabilities_edited(caps, "reverse_capabilities", 0) is None
+        assert capabilities_edited(caps, "swap_capabilities", 0) is not None
+
+
+# @spec [RCTS.1.2.18]
+class TestStreamWalksStopWhereTheBytesDoNot:
+    """`stream_edit`'s walks on the same octets ([RCTS.1.2.18]): a
+    `replay_refused` mutation made through a frame or a field its walk could
+    not read would hand the replayer something other than the alteration it
+    names, and a refusal of that would pass for the runtime's."""
+
+    _SLOT = _atom(257, _SLOT_BODY)
+
+    def test_atoms_keeps_what_came_before_a_frame_that_does_not_walk(self) -> None:
+        good = atoms(self._SLOT)
+        assert len(good) == 1
+        for bad in (b"\x0a\x80",                    # its length runs off
+                    b"\x0a\x01\x80",                # the atom's key does
+                    b"\x0a\x01\x08",                # the key is no wire type 2
+                    b"\x0a\x02\x0a\x80",            # the body's length runs off
+                    b"\x0a\x03\x0a\x05a"):          # the body overruns the frame
+            assert atoms(self._SLOT + bad) == good, bad
+
+    def test_frames_is_none_unless_every_frame_walks_to_the_end(self) -> None:
+        assert frames(self._SLOT) is not None
+        inner = _varint((257 << 3) | 2) + _varint(len(_SLOT_BODY)) + _SLOT_BODY
+        loose = b"\x0a" + _varint(len(inner) + 1) + inner + b"\x00"
+        for bad in (b"\x0b", b"\x0a\x80", b"\x0a\x01\x80", b"\x0a\x01\x08",
+                    b"\x0a\x02\x0a\x80", loose):
+            assert frames(self._SLOT + bad) is None, bad
+
+    def test_a_varint_field_is_found_past_each_wire_type_and_no_broken_one(self) -> None:
+        want = _int(2, 5)
+        for before in (b"\x09" + bytes(8), b"\x0d" + bytes(4), _int(1, 300),
+                       _str(1, "x")):
+            body = before + want
+            assert varint_field_offset(body, 0, len(body), 2) == len(body) - 1, \
+                before
+        for body in (_KEY_RUNS_OFF, _VALUE_RUNS_OFF, _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE + want):
+            assert varint_field_offset(body, 0, len(body), 2) is None, body
+
+    def test_a_string_field_is_found_past_each_wire_type_and_no_broken_one(self) -> None:
+        want = _str(2, "ab")
+        for before in (b"\x09" + bytes(8), b"\x0d" + bytes(4), _int(1, 300)):
+            body = before + want
+            assert string_span(body, 0, len(body), 2) == (len(body) - 2,
+                                                          len(body)), before
+        for body in (_KEY_RUNS_OFF, _VALUE_RUNS_OFF, _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE + want):
+            assert string_span(body, 0, len(body), 2) is None, body
+
+    def test_a_fixed64_field_is_found_past_each_wire_type_and_no_broken_one(self) -> None:
+        # `float_nan` writes its bits where `first_fixed64` points. Each field
+        # before the double carries an octet 0x09, the key of a fixed64, in
+        # its value. Fails on: a walk that reads a varint's, a string's or a
+        # fixed32's value as a key, so it points inside that field; or one
+        # that walks on past a key or a value that runs off, or a wire type
+        # it cannot step over.
+        want = b"\x11" + bytes(range(1, 9))
+        for before in (_int(1, 9), _str(1, "\t"), b"\x0d\x09\x00\x00\x00"):
+            body = before + want
+            assert first_fixed64(body, 0, len(body)) == len(body) - 8, before
+        for body in (_KEY_RUNS_OFF, _VALUE_RUNS_OFF, _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE + want, b"\x0c" + want, b"\x0e" + want,
+                     b"\x0f" + want):
+            assert first_fixed64(body, 0, len(body)) is None, body
+
+    def test_a_fixed64_is_found_within_its_body_only(self) -> None:
+        # Fails on: a walk that reads past `end` or starts before `start`,
+        # so it takes octets of a neighbouring message for the double; or
+        # one that answers for a body with no fixed64.
+        want = b"\x11" + bytes(range(1, 9))
+        assert first_fixed64(want, 0, len(want)) == 1
+        assert first_fixed64(want + b"\x00", 0, len(want) - 1) is None
+        lead = b"\x11" + bytes(8)
+        assert first_fixed64(lead + want, len(lead), len(lead) + len(want)) \
+            == len(lead) + 1
+        body = _int(1, 5) + _str(2, "ab")
+        assert first_fixed64(body + want, 0, len(body)) is None
+
+    def test_unknown_capability_walks_the_header_or_has_no_site(self) -> None:
+        caps = _msg(16, bytes([4, 6]))
+        for before in (b"\x09" + bytes(8), b"\x0d" + bytes(4)):
+            header = _atom(258, before + caps)
+            out = mutate(header, {"op": "unknown_capability"})
+            assert out is not None and _diff(header, out) == [len(header) - 2], \
+                before
+        for body in (_KEY_RUNS_OFF, _VALUE_RUNS_OFF, _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE + caps):
+            assert mutate(_atom(258, body), {"op": "unknown_capability"}) is None, \
+                body
+
+    def test_offset_timetags_walks_past_each_wire_type_or_gives_none(self) -> None:
+        # A RuleFireAnnotation (261) whose `timetag` (field 6) follows a
+        # fixed64 or a fixed32; then bodies that do not walk.
+        for before in (b"\x09" + bytes(8), b"\x0d" + bytes(4)):
+            stream = _atom(261, before + _int(6, 5))
+            assert offset_timetags(stream, 1) == _atom(261, before + _int(6, 6))
+        for body in (_KEY_RUNS_OFF, b"\x30\x80", _LENGTH_RUNS_OFF,
+                     _GROUP_WIRE + _int(6, 5), b"\x12\x05ab" + _int(6, 5)):
+            assert offset_timetags(_atom(261, body), 1) is None, body
+
+    def test_each_mutation_without_its_site(self) -> None:
+        # Fails on: a mutation that reports an edit it did not make: firings
+        # whose second annotation writes no `timetag`, a seed moved in a
+        # recording that does not walk to its end, and a name or an atom
+        # that is not a string.
+        unwritten = _note(5) + _atom(261, _str(2, "r"))
+        assert mutate(unwritten, {"op": "merge_timetags",
+                                  "firings": [0, 1]}) is None
+        tail = _atom(6, _str(1, "a")) + _atom(3, _int(1, 5)) + b"\x00"
+        assert mutate(tail, {"op": "seed_after_event"}) is None
+        assert mutate(_STREAM, {"op": "rename_schema", "from": 1,
+                                "to": "Trih"}) is None
+        assert mutate(_STREAM + _atom(325, _int(7, 1)),
+                      {"op": "drop_fault", "atom": 325}) is None

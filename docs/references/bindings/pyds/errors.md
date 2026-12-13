@@ -106,6 +106,18 @@ The compiler refused the source: raised by [`compile`](compile.md#compile-1) and
 
 *(Source: bindings/python/src/pyds/errors.py)*
 
+## `InternalCompilerError`
+
+**`def __init__(self, file: str, reason: str) -> None`**
+
+The compiler stopped before it finished: raised by [`compile`](compile.md#compile-1) and [`compile_file`](compile.md#compile_file).
+
+`file` is the source compiled, and `reason` is what `dsc` wrote to standard error, stripped. `status` is `None`, and it carries no `diagnostics`. `detail` is `<file>: dsc stopped before it finished (exit 3)`, followed by a newline and `reason` when `reason` is not empty. `str()` gives `detail`.
+
+It is an [`Error`](#error) and not a [`CompileRefusedError`](#compilerefusederror).
+
+*(Source: bindings/python/src/pyds/errors.py, bindings/python/src/pyds/__init__.py, Spec: [RCLI.3.1])*
+
 ## `Status`
 
 **`class Status(enum.IntEnum)`**

@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.11.4_an_empty_join_test_alone_is_semantic",
+    "category": "runtime",
+    "scenario": "[RDSC.11.4]: a body that decodes and breaks another rule is refused with the code that rule names. The control for `RDSC.11.4_an_overlong_varint_is_refused_before_an_empty_join_test`, without its varint: the harness compiles the two-pattern rule `pair`, then `runtime_error`'s `tamper` ([RCTS.1.2.21]) `set_field` writes the first `BetaNode`'s (atom 269) join test (field 4) as `\"\"`, an `Expr` with no member set, and re-seals `dsc_sha256` ([RDSC.3.6]). The body decodes, and [RDSC.11.3] refuses it: DS_ERR_DSC_SEMANTIC (-504). Fails on: a loader that reports every body refusal as -503, which would pass its pair for the wrong reason. PATHS: libds's `decode_expr_msg` (`dsc/rete_loader.c`), on a body `rdsc_11_4_gate` passed; the Mercury runtime's `ds.dsc_network` `decode_beta`, on a body `ds.dsc_judge.rdsc_11_4_judge` passed, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nschema Sensor scope logical:\n    id: String key\n\nrule pair:\n    Reading r\n    Sensor s where s.id == r.id\n->\n    log info \"p\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [269, 0], "path": [4], "value": ""}},
+        "code": "-504"
+    }
+}

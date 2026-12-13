@@ -1,0 +1,14 @@
+{
+    "id": "RCTS.1.2.14_stdlib_name_collision_on_a_logical_fixture",
+    "clauses": ["RCTS.1.2.15"],
+    "category": "logical",
+    "scenario": "[RCTS.1.2.14]: a fixture whose `libraries` names a library the standard library also supplies is malformed, and the harness fails it rather than choose between the two. `libraries` supplies its own `units.si`, which `stdlib/units/si.ds` also is, and either copy alone would compile the program, so a harness that picked one would run the fixture and fail it as accepted. [RCTS.1.2.15]: the subject is the harness, so it passes only when the harness refuses it under [RCTS.1.2.14], before anything is compiled or any runtime driven. This is the behavioural categories' copy of compiler/RCTS.1.2.14_stdlib_name_collision, which only the compiler's suite reads. PATH PINNED: `_rcts_1_2_14_malformed` in specs/conformance/harness/runner.py; `rcts_1_2_14_libraries` (compiler/mercury/test/test_conformance.m), reached from compiler/mercury/test/test_behave.m's `run_fixture`.",
+    "rules_ds": "from units.si import Hz\n\nschema Tone scope logical:\n    id: String key\n    freq: Hz mutable\n\nrule r:\n    Tone t\n->\n    log info \"{t.id}\"\n",
+    "libraries": {
+        "units.si": "unit dimension frequency storage Float base Hz\nunit Hz: frequency\n"
+    },
+    "expect": {
+        "kind": "malformed_fixture",
+        "reason": "RCTS.1.2.14"
+    }
+}

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 #
 # cache_roundtrip.ds -- the program fuzz_cache_roundtrip.c loads. `copy`
-# reads the cache key named in a Probe's `name` with `cached()` and writes it,
-# as a String, under "out".
+# reads the key "in" with `cached()`, a literal as every cache key is
+# ([LGRA.10.3.7]), and writes what it read, as a String, under "out".
 
 use default
 
@@ -11,7 +11,7 @@ schema Probe scope logical:
     name: String key
 
 rule copy:
-    Probe p
+    Probe
 ->
-    let v = cached(p.name)
+    let v = cached("in")
     cache key: "out" value: v

@@ -5,10 +5,8 @@
 The ordering is LSER.8.6's.
 
 Exercises the full pivot path:
-- the DEFAULT dialect compiles a series aggregation. pyds used to register
-  its own bundling four SeriesBackendDescriptors, because `default` bundled
-  none; the dialect gate is retired ([LSER.13.13], [NDLC.2.3]), and the
-  workaround with it
+- the DEFAULT dialect compiles a series aggregation: no dialect gates the
+  backends ([LSER.13.13], [NDLC.2.3])
 - all seven built-in backends registered at engine init ([NSBK.2.3])
 - compiler lowers `count(t.price)` to (ds-series-count ...) builtin (8.7c)
 - runtime builtin dispatch -> SeriesBackendWelfordEwma backend -> count query

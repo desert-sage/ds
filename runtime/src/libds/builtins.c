@@ -283,8 +283,10 @@ ds_result_t ds_rete_regex_precompile(ds_rete_engine_t *engine)
     if (cx.bad && cx.why == RCACHE_OOM)
         return DS_ERR_R(DS_ERR_OOM, "regex_precompile: out of memory compiling");
     if (cx.bad) {
+        /* [RLOW.5.2.3]; Mercury: `ds.dsc.rlow_5_2_3_refused_in_network` and
+           `ds.dsc.commit_ok`. */
         return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
-                        "regex_precompile: pattern rejected by RE2");
+                        "regex_precompile: a pattern RE2 refuses (RLOW.5.2.3)");
     }
     return DS_OK_R;
 }
@@ -1012,11 +1014,15 @@ static ds_result_t builtin_bit_not(ds_rete_engine_t *e, ds_rete_eval_ctx_t *ctx,
     return DS_OK_R;
 }
 
+/* [LNUL.5.6]: `bit_count` and `bit_length` take no arguments, so a null
+   receiver is null, before the kind test. */
 static ds_result_t builtin_bit_count(ds_rete_engine_t *e, ds_rete_eval_ctx_t *ctx,
                                       ds_rete_val_t *args, uint32_t argc,
                                       ds_rete_val_t *out)
 {
-    (void)e; INT_REQUIRE1();
+    (void)e;
+    if (args[0].kind == DS_RETE_VAL_NULL) { *out = ds_rete_val_null(); return DS_OK_R; }
+    INT_REQUIRE1();
 #if defined(__GNUC__) || defined(__clang__)
     *out = ds_rete_val_int((int64_t)__builtin_popcountll((unsigned long long)args[0].i));
 #else
@@ -1032,7 +1038,9 @@ static ds_result_t builtin_bit_length(ds_rete_engine_t *e, ds_rete_eval_ctx_t *c
                                        ds_rete_val_t *args, uint32_t argc,
                                        ds_rete_val_t *out)
 {
-    (void)e; INT_REQUIRE1();
+    (void)e;
+    if (args[0].kind == DS_RETE_VAL_NULL) { *out = ds_rete_val_null(); return DS_OK_R; }
+    INT_REQUIRE1();
     *out = ds_rete_val_int(ds_i64_bit_length(args[0].i));
     return DS_OK_R;
 }

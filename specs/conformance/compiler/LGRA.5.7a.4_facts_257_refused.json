@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.5.7a.4_facts_257_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.5.7a.4]: `facts(S) <= 256`, one term per slot. The schemas of `LGRA.5.7a.4_facts_256_compiles`, with `N` given one more slot, `extra`, naming `L`: `facts(N)` = 1 + 15 * 17 + 1 = 257. The compiler refuses the program with DS_VALIDATE_FACT_REF_UNBOUNDED at `N`, saying it inlines more than 256 facts. Its depth is 2, so only the count can refuse it. A count that took one term per schema named, or a bound of 257, compiles it and fails as compiled. PATH PINNED: dsc.driver's `after_resolve` into dsc.cycle's `lgra_5_7a_4_fact_refs`, where `ref_measure` sums one term per slot and caps the count at 257, and `lgra_5_7a_4_judge` compares it with 256.",
+    "rules_ds": "schema L scope logical:\n    id: Int key\n\nschema M scope logical:\n    id: Int key\n    l1: L mutable\n    l2: L mutable\n    l3: L mutable\n    l4: L mutable\n    l5: L mutable\n    l6: L mutable\n    l7: L mutable\n    l8: L mutable\n    l9: L mutable\n    l10: L mutable\n    l11: L mutable\n    l12: L mutable\n    l13: L mutable\n    l14: L mutable\n    l15: L mutable\n    l16: L mutable\n\nschema N scope logical:\n    id: Int key\n    m1: M mutable\n    m2: M mutable\n    m3: M mutable\n    m4: M mutable\n    m5: M mutable\n    m6: M mutable\n    m7: M mutable\n    m8: M mutable\n    m9: M mutable\n    m10: M mutable\n    m11: M mutable\n    m12: M mutable\n    m13: M mutable\n    m14: M mutable\n    m15: M mutable\n    extra: L mutable\n\nrule r:\n    N\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_FACT_REF_UNBOUNDED",
+        "message_contains": ["N", "more than 256"]
+    }
+}

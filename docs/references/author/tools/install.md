@@ -35,9 +35,9 @@ The archive holds `ds-textmate-<version>/`, with `ds.tmLanguage.json`, `LICENSE`
 
 The tree-sitter grammar for DS.
 
-The archive holds `ds-tree-sitter-<version>/`, with `grammar.js`, `tree-sitter.json`, `queries/highlights.scm`, `src/`, `test/corpus/`, `LICENSE` and `PROVENANCE.txt`. `src/` holds the generated parser `parser.c`, with `scanner.c`, `grammar.json`, `node-types.json` and `tree_sitter/`. The grammar's name is `ds`, its scope `source.ds`, and its file type `ds`.
+The archive holds `ds-tree-sitter-<version>/`, with `grammar.js`, `tree-sitter.json`, `queries/highlights.scm`, `src/`, `test/corpus/`, `LICENSE` and `PROVENANCE.txt`. `src/` holds the generated parser `parser.c`, with `scanner.c`, `grammar.json`, `node-types.json` and `tree_sitter/`. `src/parser.c` is generated at tree-sitter language ABI 14, its `LANGUAGE_VERSION`. The grammar's name is `ds`, its scope `source.ds`, and its file type `ds`.
 
-*(Source: tools/tree-sitter-ds/tree-sitter.json, tools/tree-sitter-ds/grammar.js, Release: ds-tree-sitter-<version>.tar.gz)*
+*(Source: tools/tree-sitter-ds/tree-sitter.json, tools/tree-sitter-ds/grammar.js, scripts/release/tree_sitter_pack.py, Release: ds-tree-sitter-<version>.tar.gz)*
 
 ## `RELEASE_NOTES_<version>.md`
 
@@ -59,9 +59,9 @@ The archive holds `ds-docs-<version>/`, with a landing page, `index.html`, and o
 
 The source bundle.
 
-The archive holds `ds-<version>/`, the public tree: the release commit's files, less the paths `PUBLICATION.toml` leaves out.
+The archive holds `ds-<version>/`, the public tree: the release commit's files.
 
-*(Source: runtime/docker/release.build, scripts/release/src_bundle.py, PUBLICATION.toml, Release: ds-src-<version>.tar.gz)*
+*(Source: runtime/docker/release.build, scripts/release/src_bundle.py, Release: ds-src-<version>.tar.gz)*
 
 ## `bin/dsc`
 

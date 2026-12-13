@@ -4,16 +4,16 @@
 
 A reference page shows a refused program as a fence that names its code,
 ```` ```ds rule error=DS_VALIDATE_UNKNOWN_SLOT ````, and the docs-examples gate
-holds every such fragment to being refused with exactly that code. The render
-used to drop it: MyST keeps a fence's first word as the language and nothing
-after it, so a refused fragment rendered exactly as an accepted one did.
+holds every such fragment to being refused with exactly that code. MyST keeps a
+fence's first word as the language and nothing after it, so without this a
+refused fragment renders exactly as an accepted one does.
 
 This extension marks each one when the page is read. The block gains the class
 ``ds-refused``, drawn with a red rule down its left edge, and a line above it
 reads "Refused with `DS_VALIDATE_UNKNOWN_SLOT`". An accepted fragment is left
-as it is. A writer writes the fence as before and nothing more.
+as it is. A writer writes the fence and nothing more.
 
-HOW A FENCE FINDS ITS BLOCK. The doctree no longer carries the info string, so
+HOW A FENCE FINDS ITS BLOCK. The doctree does not carry the info string, so
 the page's own source is read for its fences. Each refusal fence is matched to
 the rendered block with the same text, the one at the fence's line where the
 text recurs. A refusal fence that matches no block is named in the render's

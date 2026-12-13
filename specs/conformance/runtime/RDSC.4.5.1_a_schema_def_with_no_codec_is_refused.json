@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.4.5.1_a_schema_def_with_no_codec_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.4.5.1]: a body whose `compression` is not `COMPRESSION_NONE` is refused at load with DS_ERR_DSC_DECOMPRESS (-507), and an absent field is not `COMPRESSION_NONE`: proto3 reads it as `COMPRESSION_UNSPECIFIED`, 0. The harness compiles one schema, so the artefact carries one `SchemaDef` atom (field 256) whose `compression` (its field 2) is 1. `runtime_error`'s `tamper: {set_field: {atom: [256, 0], path: [2], value: null}}` ([RCTS.1.2.21]) removes the field and re-seals `dsc_sha256` ([RDSC.3.6]). What it discriminates: a loader that takes an unset codec as no compression, the zero value standing for the common case, loads and the vector fails as unrefused. With `RDSC.4.5.1_a_schema_def_with_an_unknown_codec_is_refused`, it holds the test to `== COMPRESSION_NONE`, not `!= 2` or `> 1`. PATHS: libds's SchemaDef handler in `dsc/loader.c`, through pyds `load_dsc`; the Mercury runtime's `decode_sdef` in `ds.dsc_schema` (`lek_decompress`), through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nrule touch:\n    Reading\n->\n    log info \"r\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [256, 0], "path": [2], "value": null}},
+        "code": "-507"
+    }
+}

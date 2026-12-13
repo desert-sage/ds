@@ -16,7 +16,7 @@ Which compiler runs for each host.
 | `Api`'s `compile` in a page | the `compiler` given to [`open`](targets.md#open-in-a-browser) | `Promise<Uint8Array>` |
 | the module's [`compile`](#compile-1), [`compileFile`](#compilefile) | the `dsc` binary, on any target | `Uint8Array` |
 
-The binary is the path in the environment variable `DS_MERCURY_DSC`, if set and not empty, and otherwise `dsc` on `PATH`.
+The binary is the path in the environment variable `DS_MERCURY_DSC`, if set and not empty; else the [platform package](../index.md#ds-langds)'s `bin/dsc`, where it is installed; else `dsc` on `PATH`.
 
 *(Source: bindings/js/types/index.d.ts, bindings/js/types/browser.d.ts, bindings/js/lib/index.js, bindings/js/lib/browser.js, bindings/js/lib/compile.js)*
 
@@ -106,17 +106,17 @@ Compiles `source` with the [`Host`](targets.md#host)'s `compile`, and returns a 
 
 ### `compileWasm`
 
-**`export function compileWasm(compiler: ModuleSource, source: string, { file, searchPath, files, wasmBinary, wasmModule, program }?: WasmCompileOptions): Promise<Uint8Array>;`**
+**`export function compileWasm(compiler: ModuleSource, source: string, { file, searchPath, files, wasmBinary, wasmModule, program, heapSize }?: WasmCompileOptions): Promise<Uint8Array>;`**
 
 Compiles DS source text with a wasm compiler given as `compiler`, a [`ModuleSource`](targets.md#modulesource), with the argv [`compile`](#compile-1) builds. Exported by both `@ds-lang/ds` and `@ds-lang/ds/browser`.
 
-It rejects as `compile` throws. It also rejects as [`runDsc`](#rundsc) does.
+It rejects as `compile` throws. It also rejects as [`runDsc`](#rundsc) does. `heapSize` is passed to `runDsc`, which sizes the compiler's heap.
 
 *(Source: bindings/js/types/dsc-wasm.d.ts, bindings/js/lib/dsc-wasm.js)*
 
 ### `WasmCompileOptions`
 
-**`export type WasmCompileOptions = CompileOptions & { files?: Record<string, string | Uint8Array>; wasmBinary?: Uint8Array | ArrayBuffer; wasmModule?: WebAssembly.Module; program?: string; };`**
+**`export type WasmCompileOptions = CompileOptions & { files?: Record<string, string | Uint8Array>; wasmBinary?: Uint8Array | ArrayBuffer; wasmModule?: WebAssembly.Module; program?: string; heapSize?: number; };`**
 
 A compile under wasm.
 
@@ -126,6 +126,7 @@ A compile under wasm.
 | `wasmBinary` | the compiler's `.wasm`; absent, the module fetches it from beside itself |
 | `wasmModule` | that `.wasm` compiled already |
 | `program` | the compiler's own absolute path, its `argv[0]`; absent, `/ds_dsc/bin/dsc` |
+| `heapSize` | the compiler's heap, as [`runDsc`](#rundsc) takes it |
 
 The compiler finds its standard library at `<program's directory>/../share/ds/stdlib`. A module carrying `library` writes it there, and `files` are written after it. A bare factory carries no library.
 
@@ -133,11 +134,15 @@ The compiler finds its standard library at `<program's directory>/../share/ds/st
 
 ### `runDsc`
 
-**`export function runDsc(compiler: ModuleSource, argv: string[], { stdin, files, wasmBinary, wasmModule, program }?: { stdin?: Uint8Array<ArrayBufferLike> | undefined; files?: Record<string, string | Uint8Array<ArrayBufferLike>> | undefined; wasmBinary?: ArrayBuffer | Uint8Array<ArrayBufferLike> | undefined; wasmModule?: WebAssembly.Module | undefined; program?: string | undefined; }): Promise<{ status: number; stdout: Uint8Array; stderr: string; }>;`**
+**`export function runDsc(compiler: ModuleSource, argv: string[], { stdin, files, wasmBinary, wasmModule, program, heapSize }?: { stdin?: Uint8Array<ArrayBufferLike> | undefined; files?: Record<string, string | Uint8Array<ArrayBufferLike>> | undefined; wasmBinary?: ArrayBuffer | Uint8Array<ArrayBufferLike> | undefined; wasmModule?: WebAssembly.Module | undefined; program?: string | undefined; heapSize?: number | undefined; }): Promise<{ status: number; stdout: Uint8Array; stderr: string; }>;`**
 
 Runs the wasm compiler given as `compiler`, a [`ModuleSource`](targets.md#modulesource), once with `argv`, as the binary takes it without `argv[0]`. Exported by both `@ds-lang/ds` and `@ds-lang/ds/browser`.
 
 Each run instantiates the module afresh. The module's exit becomes `status`, and leaves the process's exit code as it was.
+
+`heapSize` is the compiler's heap in bytes: a positive whole number of KiB, at most 2 GiB. A `heapSize` that is not a number rejects with `TypeError`, and a number outside those bounds with `RangeError`. Given to a module that exports no `ENV`, it rejects with `Error`.
+
+Without `heapSize`, the heap is sized from the run's input, `stdin` and `files`, less any file under the [standard library's directory](#wasmcompileoptions). An input that at 1 KiB per byte, rounded up to whole MiB, comes to more than 32 MiB gets that heap, at most 2 GiB. Any other input runs at the compiler's own heap of 32 MiB. A module that exports no `ENV` runs at its own heap.
 
 An absent `compiler` rejects with `Error`. A `compiler` that is not the module, or a `program` that is not an absolute path, rejects with `TypeError`.
 

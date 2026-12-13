@@ -1,0 +1,11 @@
+{
+    "id": "LTIM.10.5.3_unnarrowed_string_zone_in_date_refused",
+    "clauses": ["LNUL.5.1", "LTIM.3.3.1"],
+    "category": "compiler",
+    "scenario": "[LTIM.10.5.3]: the zone of `.date(tz)` ([LTIM.3.3.1]) is a concrete-value position as `.local(tz)`'s is ([LNUL.5.1]), so an un-narrowed `String?` zone is refused with DS_VALIDATE_NULLABLE_UNNARROWED. `e.tz` is a `String?` slot, read bare in a `let` after the arrow. A compiler that checks only function-form builtin arguments compiles the program. PATH PINNED: `dsc.typecheck.lexp_5_3_call`'s `.date` arm with one argument, through `lnul_5_1_member_call` around `ltim_3_3_1_date`, a path apart from the generic member arm that LTIM.10.5.3_unnarrowed_string_zone_refused drives.",
+    "rules_ds": "schema Event scope logical:\n    id: Int key\n    seen: Time mutable\n    tz: String? mutable\n\nrule dated:\n    Event e\n->\n    let day = e.seen.date(e.tz)\n    log info \"dated [{day}]\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_NULLABLE_UNNARROWED"
+    }
+}

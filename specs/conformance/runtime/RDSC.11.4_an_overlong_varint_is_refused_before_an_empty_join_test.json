@@ -1,0 +1,14 @@
+{
+    "id": "RDSC.11.4_an_overlong_varint_is_refused_before_an_empty_join_test",
+    "category": "runtime",
+    "scenario": "[RDSC.11.4]: a body that fails protobuf decode is DS_ERR_DSC_DECODE (-503) whatever other defect it carries, here [RDSC.11.3]'s `Expr` with no member set. The harness compiles the two-pattern rule `pair`, then `runtime_error`'s `tamper` list ([RCTS.1.2.21]) edits the first `BetaNode` (atom 269) and re-seals `dsc_sha256` once ([RDSC.3.6]): `set_field` writes its join test (field 4) as `\"\"`, an empty message, after the body's other fields; then `set_field` with `raw` writes `is_negative` (field 5) after it as the octets 28 ff ff ff ff ff ff ff ff ff ff 01, its key and a varint of eleven bytes, which no decoder reads. Fails on: a loader that judges the empty join test before the body has decoded refuses with -504. Its control, `RDSC.11.4_an_empty_join_test_alone_is_semantic`, is the same edit without the varint. PATHS: libds's `rdsc_11_4_gate` (`ds_pb_rdsc_11_4_judge`) in `dsc/rete_loader.c`, asked by `decode_beta`; the Mercury runtime's `ds.dsc_judge.rdsc_11_4_judge`, asked by `ds.dsc_network`'s `decode_beta`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nschema Sensor scope logical:\n    id: String key\n\nrule pair:\n    Reading r\n    Sensor s where s.id == r.id\n->\n    log info \"p\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": [
+            {"set_field": {"atom": [269, 0], "path": [4], "value": ""}},
+            {"set_field": {"atom": [269, 0], "path": [5], "value": {"raw": "28ffffffffffffffffffff01"}}}
+        ],
+        "code": "-503"
+    }
+}

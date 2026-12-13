@@ -42,6 +42,7 @@ def _by_kind(events, cls):
     return [e for e in events if isinstance(e, cls) and e.rule_name == "echo"]
 
 
+# @spec [NCBK.2.12]
 def test_each_firing_s_lhs_facts_and_timer_armed_carry_its_timetag():
     events = _events_of_two_firings()
     begins = _by_kind(events, pyds.events.RuleFireBegin)

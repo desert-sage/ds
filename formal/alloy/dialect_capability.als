@@ -79,12 +79,10 @@ module ds/dialect_capability
 // A registered capability: a boolean setting with a stable name. The members are
 // the registry, under their stable names, in the enumeration's order. The first
 // three are the strategy capabilities; every other is a construct capability.
-// Four numbers are retired and reserved, so none is a member, no dialect can
-// set one and no `use` block can name one: 12, `record_event`, with its
-// action; 17, 18 and 19, `storage_sample_latest`, `storage_sample_agg` and
-// `storage_event_query`, which gated storage queries the language does not
-// have. Number 20 is `storage_hydrate_facts`, named for the service it gates;
-// the name it held before is reserved. Seventeen members.
+// Four numbers are reserved and out of use, so none is a member, no dialect
+// can set one and no `use` block can name one: 12, 17, 18 and 19. Number 20
+// is `storage_hydrate_facts`, named for the service it gates. Seventeen
+// members.
 abstract sig lcap_1__capability {}
 one sig realtime, constspace, linear_scan extends lcap_1__capability {}
 one sig logical, dynamic_ttl, regex, float extends lcap_1__capability {}

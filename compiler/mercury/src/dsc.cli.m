@@ -107,6 +107,7 @@
 :- import_module ds.
 :- import_module ds.version.
 
+:- import_module bitmap.
 :- import_module bool.
 :- import_module dir.
 :- import_module exception.
@@ -116,7 +117,6 @@
 :- import_module require.
 :- import_module set.
 :- import_module string.
-:- import_module uint8.
 :- import_module univ.
 
 %-----------------------------------------------------------------------------%
@@ -244,6 +244,9 @@ rcli_3_1_reason(Univ) = Reason :-
 % runs because allocation failed -- so the path sits in a fixed buffer, and the
 % message is written with write(2).
 %
+% The path and the done flag are file-scope statics no lock guards, so each
+% procedure below is `not_thread_safe`.
+%
 % A path longer than the buffer is not recorded, so it is not removed; nothing
 % the compiler is handed comes near that length.
 :- pragma foreign_decl("C", local, "
@@ -305,7 +308,7 @@ static void *dsc_rcli_3_1_out_of_memory(size_t bytes)
 
 :- pragma foreign_proc("C",
     rcli_3_1_install_exit_hooks(IO0::di, IO::uo),
-    [will_not_call_mercury, promise_pure, thread_safe],
+    [will_not_call_mercury, promise_pure, not_thread_safe],
 "
     (void) atexit(dsc_rcli_3_1_at_exit);
 #ifdef MR_BOEHM_GC
@@ -321,7 +324,7 @@ static void *dsc_rcli_3_1_out_of_memory(size_t bytes)
 
 :- pragma foreign_proc("C",
     rcli_3_1_finished(IO0::di, IO::uo),
-    [will_not_call_mercury, promise_pure, thread_safe],
+    [will_not_call_mercury, promise_pure, not_thread_safe],
 "
     dsc_rcli_3_1_done = 1;
     IO = IO0;
@@ -335,7 +338,7 @@ static void *dsc_rcli_3_1_out_of_memory(size_t bytes)
 
 :- pragma foreign_proc("C",
     rcli_3_1_writing(Path::in, IO0::di, IO::uo),
-    [will_not_call_mercury, promise_pure, thread_safe],
+    [will_not_call_mercury, promise_pure, not_thread_safe],
 "
     if (strlen(Path) < sizeof dsc_rcli_3_1_path) {
         strcpy(dsc_rcli_3_1_path, Path);
@@ -352,7 +355,7 @@ static void *dsc_rcli_3_1_out_of_memory(size_t bytes)
 
 :- pragma foreign_proc("C",
     rcli_3_1_written(IO0::di, IO::uo),
-    [will_not_call_mercury, promise_pure, thread_safe],
+    [will_not_call_mercury, promise_pure, not_thread_safe],
 "
     dsc_rcli_3_1_path[0] = '\\0';
     IO = IO0;
@@ -365,7 +368,7 @@ static void *dsc_rcli_3_1_out_of_memory(size_t bytes)
 
 :- pragma foreign_proc("C",
     rcli_3_1_abandon_output(IO0::di, IO::uo),
-    [will_not_call_mercury, promise_pure, thread_safe],
+    [will_not_call_mercury, promise_pure, not_thread_safe],
 "
     dsc_rcli_3_1_unlink();
     IO = IO0;
@@ -1341,8 +1344,8 @@ register_file(Path, Text, Registry0, Result) :-
     read_mapping(Text, YamlRes),
     (
         YamlRes = yaml_error(Line, Why),
-        Result = dialects_error(Path ++ ":" ++ string.from_int(Line) ++ ": "
-            ++ Why)
+        Result = dialects_error(Path ++ ": YAML parse error: line "
+            ++ string.from_int(Line) ++ ": " ++ Why)
     ;
         YamlRes = yaml_ok(Entries),
         ndlc_2_1_definition(Entries, DefRes),
@@ -1679,19 +1682,19 @@ report_warnings(S, Format, In, Source, Warnings, !IO) :-
     write_diagnostics(S, Format, In, Source, Warnings, !IO).
 
     %@helper
-:- pred write_artefact(cli_streams::in, string::in, list(uint8)::in,
+:- pred write_artefact(cli_streams::in, string::in, bitmap::in,
                        int::in, int::out, io::di, io::uo) is det.
 
 write_artefact(S, Out, Bytes, !Status, !IO) :-
     ( if Out = "-" then
-        list.foldl(io.write_binary_uint8(S ^ cs_bin), Bytes, !IO),
+        io.write_bitmap(S ^ cs_bin, Bytes, !IO),
         io.flush_binary_output(S ^ cs_bin, !IO)
     else
         write_artefact_file(S, Out, Bytes, !Status, !IO)
     ).
 
     %@helper
-:- pred write_artefact_file(cli_streams::in, string::in, list(uint8)::in,
+:- pred write_artefact_file(cli_streams::in, string::in, bitmap::in,
                             int::in, int::out, io::di, io::uo) is det.
 
 write_artefact_file(S, Out, Bytes, !Status, !IO) :-
@@ -1705,7 +1708,7 @@ write_artefact_file(S, Out, Bytes, !Status, !IO) :-
             ++ io.error_message(Error), !Status, !IO)
     ;
         OpenRes = ok(Stream),
-        list.foldl(io.write_binary_uint8(Stream), Bytes, !IO),
+        io.write_bitmap(Stream, Bytes, !IO),
         io.close_binary_output(Stream, !IO),
         rcli_3_1_written(!IO)
     ).

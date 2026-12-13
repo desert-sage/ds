@@ -113,6 +113,7 @@ static int open_engine(ds_engine_t **out, const ds_schema_t **out_schema)
                .status != DS_OK;
 }
 
+/* @spec [NMET.6.2] */
 static void test_rarc_13_16__every_call_from_a_callback_is_refused(void)
 {
     probe_t p;

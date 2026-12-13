@@ -153,8 +153,9 @@
 % Finite floats
 %-----------------------------------------------------------------------------%
 
-    % [LGRA.5.8.10]: succeeds when some `j_float` leaf is `+inf`, `-inf` or NaN.
-    % Only for a term within the limits, since the walk recurses.
+    % [LGRA.5.8.10]: succeeds when some `j_float` leaf is `+inf`, `-inf` or NaN,
+    % judged on its bits. Only for a term within the limits, since the walk
+    % recurses.
     %
 :- pred holds_non_finite(json::in) is semidet.
 
@@ -162,10 +163,11 @@
 :- implementation.
 
 :- import_module char.
-:- import_module float.
+:- import_module ds.wire.
 :- import_module int.
 :- import_module pair.
 :- import_module string.
+:- import_module uint64.
 
 %-----------------------------------------------------------------------------%
 
@@ -324,8 +326,11 @@ add_bytes(N, counted(Nodes, Bytes0)) = W :-
 unsigned_zeros(Json) = Folded :-
     (
         Json = j_float(F),
-        % A zero of either sign passes both tests, and NaN neither.
-        ( if F =< 0.0, F >= 0.0 then
+        % A zero of either sign, on its bits: the host's float, a signalling NaN
+        % among them, is the operand of no floating-point operation before
+        % `holds_non_finite` refuses it ([NDET.1.4]).
+        Bits = bits_of_float(F),
+        ( if ( Bits = 0u64 ; Bits = 0x8000000000000000u64 ) then
             Folded = j_float(0.0)
         else
             Folded = Json
@@ -350,7 +355,9 @@ unsigned_zeros(Json) = Folded :-
 holds_non_finite(Json) :-
     (
         Json = j_float(F),
-        float.is_nan_or_inf(F)
+        % The exponent field all ones, on the bits, as libds's
+        % `ds_float_nonfinite` tests it ([NDET.1.4]).
+        (bits_of_float(F) >> 52) /\ 0x7FFu64 = 0x7FFu64
     ;
         Json = j_array(Elems),
         list.any_true(holds_non_finite, Elems)

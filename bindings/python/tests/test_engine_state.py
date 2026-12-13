@@ -28,6 +28,7 @@ def test_the_platform_signature_is_a_frozen_value_read_as_a_property():
         sig.libc = "x"  # type: ignore[misc]  # the assignment under test
 
 
+# @spec [NDET.3.3]
 def test_a_session_header_reports_the_ids_as_the_engine_does():
     # [LFST.4.4]: an engine given no run id reports `session_id` empty, and
     # a single-tier engine's `tier_id` is the empty string it was given.
@@ -42,12 +43,14 @@ def test_a_session_header_reports_the_ids_as_the_engine_does():
     assert header.dialect_def_sha256 is None
 
 
+# @spec [NDET.3.3]
 def test_the_session_header_carries_the_loaded_artefacts_hash():
     header = pyds.from_source(_SRC).session_header
     assert isinstance(header.dsc_hash, bytes)
     assert len(header.dsc_hash) == 32
 
 
+# @spec [NDET.3.3]
 def test_the_session_header_carries_the_whole_dialect_binding_tuple():
     # [RBND.1.3]: the tuple is dsc_hash, capabilities and dialect_def_sha256,
     # copied from the loaded artefact's header ([RBND.3.1]). `capabilities`
@@ -64,6 +67,7 @@ def test_the_session_header_carries_the_whole_dialect_binding_tuple():
     assert len(header.dialect_def_sha256) == 32
 
 
+# @spec [NDET.3.1] [NDET.3.3]
 def test_the_session_header_is_the_stream_header_libds_records(tmp_path):
     # The C recorder's first atom is the header libds encodes from the same
     # accessor, so what Engine.session_header reports is what the recording
@@ -85,11 +89,13 @@ def test_the_session_header_is_the_stream_header_libds_records(tmp_path):
     assert recorded.dialect_def_sha256 == header.dialect_def_sha256
 
 
+# @spec [NDET.3.3]
 def test_the_session_header_names_the_linked_ds_version():
     eng = pyds.Engine()
     assert eng.session_header.ds_version == eng.platform_signature.libds_version
 
 
+# @spec [NDBG.2.1]
 def test_memory_usage_is_a_value_whose_total_sums_its_byte_counts():
     usage = pyds.from_source(_SRC).memory_usage()
     assert isinstance(usage, pyds.MemoryUsage)
@@ -101,6 +107,7 @@ def test_memory_usage_is_a_value_whose_total_sums_its_byte_counts():
     assert usage.total_bytes == sum(getattr(usage, name) for name in parts)
 
 
+# @spec [NCBK.2.11]
 def test_halted_is_none_while_the_engine_runs():
     assert pyds.Engine().halted is None
 

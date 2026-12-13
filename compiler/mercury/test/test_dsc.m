@@ -247,11 +247,13 @@ test_layout(!T, !IO) :-
     % [LLEX.6.3]: a rise of 4 pushes one level; [LLEX.6.5] flushes it.
     % [LLEX.7.4]: INDENT comes before the new line's first token, after the
     % previous NEWLINE.
+    % @spec [LLEX.7.4]
     check_shape("[LLEX.7.4] indent follows the newline, before the line",
         [line(0, ["schema"]), line(4, ["slot"])],
         [newline, indent, newline, dedent], !T, !IO),
 
     % A rise of 8 is two levels and two INDENTs [LLEX.6.3].
+    % @spec [LLEX.6.3]
     check_shape("rise of 8 is two indents",
         [line(0, ["a"]), line(8, ["b"])],
         [newline, indent, indent, newline, dedent, dedent], !T, !IO),
@@ -269,6 +271,7 @@ test_layout(!T, !IO) :-
     % Inside an open group NEWLINE is suppressed ([LLEX.7.3]) and the 4-space
     % rule does not apply ([LLEX.6.4], [LLEX.7.5.5]), so a continuation at
     % column 7 is legal and contributes no layout token.
+    % @spec [LLEX.7.3] [LLEX.6.4]
     check_shape("brackets suspend newline AND indentation",
         [ toks_line(0, [name("call"), lparen])
         , toks_line(7, [name("body")])
@@ -277,17 +280,20 @@ test_layout(!T, !IO) :-
         [newline], !T, !IO),
 
     % The same column 7 outside a group is [LLEX.6.4]'s error.
+    % @spec [LLEX.6.4]
     check_error("[LLEX.6.4] rise of 7 is inconsistent indentation",
         [line(0, ["a"]), line(7, ["b"])],
         le_inconsistent_indent(7, 0), !T, !IO),
 
     % [LLEX.6.3]: a fall to a column matching no enclosing block is the
     % dedent error, not the indentation error.
+    % @spec [LLEX.6.3]
     check_error("[LLEX.6.3] fall to column 6 matches no block",
         [line(0, ["a"]), line(4, ["b"]), line(8, ["c"]), line(6, ["d"])],
         le_inconsistent_dedent(6), !T, !IO),
 
     % [LLEX.7.5.3]: the state is a stack of expected closers.
+    % @spec [LLEX.7.5.3]
     check_error("[LLEX.7.5.3] mismatched closer",
         [toks_line(0, [name("a"), lparen, rbracket])],
         le_mismatched_closer(rbracket, rparen), !T, !IO),
@@ -509,6 +515,7 @@ test_strlit(!T, !IO) :-
                 decoded(Cs),
             string.from_char_list(Cs) = "aAé\n"
         then yes else no ), !T, !IO),
+    % @spec [LGRA.2.9.7]
     check("[LGRA.2.9.7] `\\'` decodes to an apostrophe",
         ( if
             lgra_2_9_4_decode(string.to_char_list("it\\'s")) = decoded(Ap),
@@ -678,6 +685,7 @@ test_lex(!T, !IO) :-
         [name("a"), le, name("b")], !T, !IO),
 
     % [LLEX.10.8.5]'s three vectors: the first two are one token stream.
+    % @spec [LLEX.10.8.5]
     check_toks("[LLEX.10.8.5] `x::Int??d` munches `??`", "x::Int??d",
         [name("x"), coloncolon, name("Int"), question2, name("d")], !T, !IO),
 
@@ -746,11 +754,13 @@ test_lex(!T, !IO) :-
 
     % [LLEX.11.2.3]: a based literal is an integer, so `0x1` ends at the `.`,
     % and the `.8` is [LLEX.11.2.1]'s bare-fraction error.
+    % @spec [LLEX.11.2.3]
     check_lex_error("[LLEX.11.2.3] a hex float is refused, via the `.` rule",
         "0x1.8p3", lx_bare_fraction, !T, !IO),
 
     % [LLEX.11.2.3], [LUNI.3.1.4]: a name adjacent to a number is a unit
     % suffix, so `5L` names a unit `L`.
+    % @spec [LLEX.11.2.3]
     check_toks("[LLEX.11.2.3] `5L` is a unit literal, not a typed suffix",
         "5L", [unit_lit("5", "L")], !T, !IO),
 
@@ -764,6 +774,7 @@ test_lex(!T, !IO) :-
 
     % [LLEX.5.1] / [LLEX.5.2]: neither a comment-only line nor a blank line
     % reaches the layout pass.
+    % @spec [LLEX.5.1]
     check_lines("[LLEX.5.2] blank and comment-only lines vanish",
         "a\n\n# just a comment\n   \nb\n", 2, !T, !IO),
 
@@ -795,6 +806,7 @@ test_lex(!T, !IO) :-
 
     % [LLEX.11.2.1]: both sides of the decimal point are required. A slot
     % name cannot begin with a digit, so `.5` is never slot access.
+    % @spec [LLEX.11.2.1]
     check_lex_error("[LLEX.11.2.1] `.5` is a lexer error", "x = .5",
         lx_bare_fraction, !T, !IO),
 
@@ -849,6 +861,7 @@ test_lex(!T, !IO) :-
         [int_lit(65535i64)], !T, !IO),
 
     % [LLEX.11.1.5]: an error of its own.
+    % @spec [LLEX.11.1.5]
     check_lex_error("[LLEX.11.1.5] an out-of-range integer says so",
         "99999999999999999999",
         lx_int_out_of_range("99999999999999999999"), !T, !IO),
@@ -891,6 +904,7 @@ test_lex(!T, !IO) :-
         [unit_lit("45", "\xB0\")], !T, !IO),
 
     % [LLEX.12.2.1]: the ohm sign folds to Greek capital omega.
+    % @spec [LLEX.12.2.1]
     check_toks("[LLEX.12.2.1] the ohm sign folds to omega", "5\x2126\",
         [unit_lit("5", "\x3A9\")], !T, !IO),
 
@@ -904,6 +918,7 @@ test_lex(!T, !IO) :-
 
     % The lexer NFC-normalises ([LLEX.10.8.2]), so identity downstream is a
     % byte comparison ([LNAM.2.8]).
+    % @spec [LLEX.10.8.2]
     check_toks("[LLEX.10.8.2] a decomposed name normalises at lex time",
         "nai\x308\ve", [name("naïve")], !T, !IO),
 
@@ -924,6 +939,7 @@ test_lex(!T, !IO) :-
         else Pos = no )),
     % `a`, a newline, then on line 2 `"é"` -- C3 A9 -- with `€` and an emoji
     % after it; the truncated twin has C3 alone before the closing quote.
+    % @spec [LLEX.1.1]
     check("[LLEX.1.1] well-formed multi-byte text passes",
         ( if Ill([0x61, 0x0A, 0x22, 0xC3, 0xA9, 0x22,
                   0xE2, 0x82, 0xAC, 0xF0, 0x9F, 0x98, 0x80]) = no
@@ -968,7 +984,16 @@ test_lex(!T, !IO) :-
 
     % [LLEX.10.5]: `_` inside an identifier.
     check_toks("[LLEX.10.5] `entity_id` keeps its underscore", "entity_id",
-        [name("entity_id")], !T, !IO).
+        [name("entity_id")], !T, !IO),
+
+    % [LLEX.10.5]: no identifier holds a `-`, so the name ends at it and the
+    % `-` is subtraction; where only a name may stand, nothing parses.
+    % @spec [LLEX.10.5]
+    check_toks("[LLEX.10.5] `entity-id` is two names around a minus",
+        "entity-id", [name("entity"), minus, name("id")], !T, !IO),
+    % @spec [LLEX.10.5]
+    check_parse_fails("[LLEX.10.5] a slot named `entity-id` is a parse error",
+        "schema S scope logical:\n    entity-id: Int key\n", !T, !IO).
 
 %-----------------------------------------------------------------------------%
 % Constants and series -- [LGRA.4.1], [LGRA.7.1]
@@ -1077,8 +1102,8 @@ test_decls(!T, !IO) :-
             L ^ sl_time = tm_sample(ex_int(200i64, _), _)
         ), !T, !IO),
 
-    % [LGRA.7.8]'s block-options form, parenthesised before the `:`.
-    check_parse("[LGRA.7.8] block options parse before the colon",
+    % [LGRA.7.1]'s `block_opts`, parenthesised before the `:`.
+    check_parse("[LGRA.7.1] block options parse before the colon",
         "series s (by: device_id):\n    mean all_time\n",
         ( pred(F::in) is semidet :-
             one_series(F) ^ sr_opts = [bk_by(by_name(_), _)]
@@ -1128,6 +1153,7 @@ test_decls(!T, !IO) :-
         ), !T, !IO),
 
     % [LGRA.7.9]: `series_line+`, so a docstring-only body is a grammar error.
+    % @spec [LGRA.7.9]
     check_parse_error("[LGRA.7.9] a series with no observation lines is refused",
         "series s:\n    \"only a docstring\"\n",
         pe_empty_series, !T, !IO),
@@ -1336,6 +1362,7 @@ test_rhs(!T, !IO) :-
 
     % A flag and a kwarg both start at a `NAME`; the `:` separates them. DS
     % has no application syntax, so `100` ends where no operator follows.
+    % @spec [LGRA.10.3.1]
     check_rhs("[LGRA.10.3.1] kwargs and flags mix on one action",
         "    emit Alert level: 100 urgent\n",
         ( pred(R::in) is semidet :-
@@ -1352,6 +1379,7 @@ test_rhs(!T, !IO) :-
 
     % [LGRA.10.2]: one logical line per action, continued by brackets
     % ([LLEX.7.3]).
+    % @spec [LGRA.10.2]
     check_rhs("[LGRA.10.2] a parenthesised value continues the line",
         "    emit Alert level: (\n        1 + 2\n    )\n",
         ( pred(R::in) is semidet :-
@@ -1567,17 +1595,21 @@ check_expr(Name, Src, Wanted, !T, !IO) :-
 test_expr(!T, !IO) :-
     % ── primaries [LGRA.9.7.1] ──────────────────────────────────────────────
 
+    % @spec [LGRA.9.7.1]
     check_expr("[LGRA.9.7.1] an integer literal", "1",
         ( pred(E::in) is semidet :- E = ex_int(1i64, _) ), !T, !IO),
 
+    % @spec [LGRA.9.7.1]
     check_expr("[LGRA.9.7.1] a string literal", "\"hi\"",
         ( pred(E::in) is semidet :- E = ex_string("hi", _) ), !T, !IO),
 
+    % @spec [LGRA.9.7.1]
     check_expr("[LGRA.9.7.1] a unit literal is a primary", "30_s",
         ( pred(E::in) is semidet :- E = ex_unit("30", "_s", _) ), !T, !IO),
 
     % `true` / `false` / `null` arrive as `name` and the parser classifies
     % them ([LLEX.17.6]).
+    % @spec [LGRA.9.7.1]
     check_expr("[LGRA.9.7.1] `true` is a boolean literal, not a name", "true",
         ( pred(E::in) is semidet :- E = ex_bool(yes, _) ), !T, !IO),
 
@@ -1604,6 +1636,7 @@ test_expr(!T, !IO) :-
             E = ex_binary(bo_pow, _, ex_binary(bo_pow, _, _, _), _)
         ), !T, !IO),
 
+    % @spec [LGRA.9.7.1]
     check_expr("[LGRA.9.7.1] parentheses regroup", "(a + b) * c",
         ( pred(E::in) is semidet :-
             E = ex_binary(bo_mul, ex_binary(bo_add, _, _, _), _, _)
@@ -1661,6 +1694,7 @@ test_expr(!T, !IO) :-
         ), !T, !IO),
 
     % [LGRA.9.7.1]: a call is a postfix: the name `len`, then `(...)`.
+    % @spec [LGRA.9.7.1]
     check_expr("[LGRA.9.7.1] a call is a postfix on a name", "len(x)",
         ( pred(E::in) is semidet :-
             E = ex_call(ex_name(ident("len", _)), [_], _)
@@ -1716,6 +1750,7 @@ test_expr(!T, !IO) :-
             E = ex_is(_, is_negated, is_null, _)
         ), !T, !IO),
 
+    % @spec [LGRA.9.3.3]
     check_expr("[LGRA.9.3.3] `is Int` is a tag test", "x is Int",
         ( pred(E::in) is semidet :-
             E = ex_is(_, is_positive, is_tag(ident("Int", _)), _)
@@ -1723,10 +1758,12 @@ test_expr(!T, !IO) :-
 
     % [LGRA.9.3.3]: `x is Blah` is a parse error, and so is `x is Time`: no
     % tag carries `Time` ([LNUL.4.9]).
+    % @spec [LGRA.9.3.3]
     check_parse_fails("[LGRA.9.3.3] `x is Blah` is a parse error",
         "schema S scope logical:\n    v: Int key\n\nrule r:\n"
             ++ "    S s where s.v is Blah\n->\n    log info \"x\"\n", !T, !IO),
 
+    % @spec [LGRA.9.3.3]
     check_parse_fails("[LGRA.9.3.3] `Time` is a type, not a tag",
         "schema S scope logical:\n    v: Int key\n\nrule r:\n"
             ++ "    S s where s.v is Time\n->\n    log info \"x\"\n", !T, !IO),
@@ -1741,6 +1778,7 @@ test_expr(!T, !IO) :-
         rule_around("Graph where"), !T, !IO),
 
     % [LGRA.8.3.5]'s multi-line form arrives as one span ([LLEX.7.3]).
+    % @spec [LGRA.8.3.5]
     check_parse("[LGRA.8.3.5] a multi-line `where` is one expression",
         "rule r:\n    Graph g where (\n        g.a == 1\n"
             ++ "        and g.b == 2\n    )\n->\n    log info \"x\"\n",
@@ -1974,6 +2012,7 @@ test_rule(!T, !IO) :-
 
     % [LGRA.8.5.14] / [LGRA.8.5.16]: `latest` pins the first pattern only, so
     % it is the sequence's, not a step's.
+    % @spec [LGRA.8.5.16]
     check_parse("[LGRA.8.5.16] `latest` modifies only the first pattern",
         rule_around("latest DoorOpen d then Motion m within 30_s"),
         ( pred(F::in) is semidet :-
@@ -2032,6 +2071,7 @@ test_rule(!T, !IO) :-
             ++ "where b.v < 9"),
         !T, !IO),
 
+    % @spec [LGRA.8.5.16]
     check_parse("[LGRA.8.5.16] `latest` on its own line takes the `then` below",
         rule_around("latest A a\n    then B b within 5_s"),
         ( pred(F::in) is semidet :-
@@ -2346,6 +2386,7 @@ test_render(!T, !IO) :-
 
 test_re2(!T, !IO) :-
     Plain = re2_flags(no, no, no),
+    % @spec [LREG.3.1]
     check("[LREG.3.1] RE2 reports each capturing group, named or positional",
         ( if
             re2_compile("(?<device>\\w+) on (\\d+)(?:x)", Plain)
@@ -3750,6 +3791,7 @@ test_regex(!T, !IO) :-
         !T, !IO),
     check_toks("[LREG.6.1] `/` anywhere else is still division",
         "a / b", [name("a"), slash, name("b")], !T, !IO),
+    % @spec [LREG.6.2]
     check_toks("[LREG.6.2] `!~` opens one too",
         "s !~ /x/", [name("s"), nmatch_op, regex_lit("x", "")], !T, !IO),
     check_validated("[LREG.2.1] a capture-free `~` in `where` is legal",
@@ -3775,6 +3817,7 @@ test_regex(!T, !IO) :-
         regex_source("    Log e where e.msg ~ /x/ii\n->\n"
             ++ "    log info \"x\"\n"),
         dv_regex_unknown_flag, !T, !IO),
+    % @spec [LREG.5.4]
     check_validate_error("[LREG.5.4] an unknown flag",
         regex_source("    Log e where e.msg ~ /x/x\n->\n"
             ++ "    log info \"x\"\n"),
@@ -4223,6 +4266,20 @@ check_program_refused(Name, Src, Want, !T, !IO) :-
     ),
     check(Name, Ok, !T, !IO).
 
+    % `Src` fails validation with a `Code` diagnostic whose hint holds `Text`.
+    %
+:- pred validate_hint_mentions(string::in, ds_validate::in, string::in)
+    is semidet.
+
+validate_hint_mentions(Src, Code, Text) :-
+    built(Src, Ast),
+    resolve_file(Ast, resolve_ok(RF)),
+    validate_file(with_settings(RF), validate_errors(Ds)),
+    list.member(D, Ds),
+    D ^ dg_code = dc_validate(Code),
+    D ^ dg_hint = yes(Hint),
+    string.sub_string_search(Hint, Text, _).
+
 :- pred check_validate_error(string::in, string::in, ds_validate::in,
                              tally::in, tally::out, io::di, io::uo) is det.
 
@@ -4407,6 +4464,14 @@ check_use_refused(Name, Use, Want, !T, !IO) :-
 validated_under(Use, Src, Result) :-
     read_mapping(call_only_yaml, yaml_ok(Entries)),
     ndlc_2_1_definition(Entries, definition(Def)),
+    validated_with(Def, Use, Src, Result).
+
+    % Validates `Src` under `Use` over the built-in registry plus `Def`.
+    %
+:- pred validated_with(dialect_def::in, string::in, string::in,
+                       validate_result::out) is semidet.
+
+validated_with(Def, Use, Src, Result) :-
     ndlc_2_2_register(Def, builtin_registry, registered(Registry)),
     built(Use ++ "\n\n" ++ Src, Ast),
     Ast ^ af_use = yes(U),
@@ -4465,6 +4530,7 @@ check_admitted(Name, Use, Src, !T, !IO) :-
 
 test_dialect_files(!T, !IO) :-
     % ── the YAML subset ────────────────────────────────────────────────────
+    % @spec [NDLC.2.1]
     check("[NDLC.2.1] a dialect file reads as `name` and one nested mapping",
         ( if
             read_mapping(call_only_yaml, yaml_ok(Entries)),
@@ -4519,18 +4585,23 @@ test_dialect_files(!T, !IO) :-
         "a:\n  - x\n    - y\n", 3, !T, !IO),
 
     % ── the file's fields -- [NDLC.2.1] ─────────────────────────────────────
+    % @spec [NDLC.2.1] [NDLC.6.1]
     check_definition_refused("[NDLC.2.1] `settings` is required",
         "name: x\n", !T, !IO),
+    % @spec [NDLC.6.1]
     check_definition_refused("`settings` as a list is refused",
         "name: x\nsettings:\n  - call\n", !T, !IO),
     % `enabled_forms` is refused by name, not read as an empty dialect.
+    % @spec [NDLC.2.1] [NDLC.6.1]
     check_definition_refused("[NDLC.2.1] form lists are refused",
         "name: x\nenabled_forms: []\ndisabled_forms: []\n", !T, !IO),
     % [NDLC.2.1] lists two fields; a third is refused, `description` included.
+    % @spec [NDLC.2.1] [NDLC.6.1]
     check_definition_refused("an unknown key is refused, not ignored",
         "name: x\ndescription: a tier\nsettings:\n  call: true\n", !T, !IO),
 
     % ── registration, in [NDLC.6.1]'s order ────────────────────────────────
+    % @spec [NDLC.2.2]
     check("[NDLC.2.2] `call_only` registers with exactly its three settings",
         ( if
             read_mapping(call_only_yaml, yaml_ok(Entries6)),
@@ -4539,10 +4610,12 @@ test_dialect_files(!T, !IO) :-
             map.search(Reg6, "call_only", CO),
             ascending(CO ^ dl_settings) = [cap_regex, cap_call, cap_nocooldown]
         then yes else no ), !T, !IO),
+    % @spec [NDLC.2.2] [NDLC.6.1]
     check_registration_refused("[NDLC.2.2] a key naming no capability",
         dialect_def("x", lines_of(["call"])
             ++ [yaml_entry("nolinscan", 0, yv_other("true"))]),
         dv_dialect_unknown_capability, !T, !IO),
+    % @spec [NDLC.2.2] [NDLC.6.1]
     check_registration_refused("[NDLC.2.2] a capability left unset",
         dialect_def("x", list.filter(
             ( pred(E::in) is semidet :- E ^ ye_key \= "regex" ),
@@ -4550,6 +4623,7 @@ test_dialect_files(!T, !IO) :-
         dv_dialect_incomplete, !T, !IO),
     % [NDLC.2.1] writes `true` and `false`; a capability given anything else,
     % `on` included, is unset.
+    % @spec [NDLC.2.2]
     check_registration_refused("[NDLC.2.2] a setting that is not true/false",
         dialect_def("x", list.map(
             ( func(E) = ( if E ^ ye_key = "call"
@@ -4557,22 +4631,28 @@ test_dialect_files(!T, !IO) :-
             lines_of(["call"]))),
         dv_dialect_incomplete, !T, !IO),
     % [NDLC.6.1]'s order: an unknown capability is named before a missing one.
+    % @spec [NDLC.6.1]
     check_registration_refused("[NDLC.6.1] an unknown key outranks a gap",
         dialect_def("x", list.filter(
             ( pred(E::in) is semidet :- E ^ ye_key \= "regex" ),
             lines_of(["call"]))
             ++ [yaml_entry("nolinscan", 0, yv_other("true"))]),
         dv_dialect_unknown_capability, !T, !IO),
+    % @spec [NDLC.2.2] [NDLC.6.1]
     check_registration_refused("[LCAP.3.8] `nocooldown` without `call`",
         def("x", ["nocooldown"]), dv_dialect_dependency, !T, !IO),
+    % @spec [NDLC.2.2] [NDLC.6.1]
     check_registration_refused("[LCAP.3.8] `persist_on_series` alone",
         def("x", ["persist_on_series"]), dv_dialect_dependency, !T, !IO),
+    % @spec [NDLC.2.2] [NDLC.6.1]
     check_registration_refused("[LCAP.3.8] `realtime` without `constspace`",
         def("x", ["realtime"]), dv_dialect_dependency, !T, !IO),
+    % @spec [NDLC.6.1]
     check_registration_refused("a built-in name cannot be replaced",
         def("default", ["call"]), dv_dialect_duplicate_name, !T, !IO),
     % [NDLC.6.1]'s bad names: no `use` line could name the dialect. Every
     % file's settings are otherwise valid (all `false`).
+    % @spec [NDLC.6.1]
     check_bad_name("[NDLC.6.1] a missing `name` is 1201",
         settings_only([]), !T, !IO),
     check_bad_name("[NDLC.6.1] an empty `name` is 1201",
@@ -4595,16 +4675,20 @@ test_dialect_files(!T, !IO) :-
     % `realtime` does not require `linear_scan: false`. The dialect is
     % refused as deferred ([LCAP.2.1.5]), and the constraints are checked
     % first, so no [LCAP.3.8] constraint fired.
+    % @spec [NDLC.2.2] [NDLC.6.1]
     check_registration_refused("[LCAP.3.8] `realtime` with `linear_scan` on",
         def("rt", ["realtime", "constspace", "linear_scan"]),
         dv_realtime_deferred, !T, !IO),
+    % @spec [NDLC.2.2] [NDLC.6.1]
     check_registration_refused("[LCAP.2.1.5] a dialect setting `constspace`",
         def("cs", ["constspace"]), dv_realtime_deferred, !T, !IO),
     % [LCAP.2.10], [NDLC.6.1]: a storage or samples-plane capability set
     % `true` is refused at registration, 1222. `call` is on in the first, so
     % no [LCAP.3.8] constraint fires ahead of it.
+    % @spec [NDLC.6.1]
     check_registration_refused("[LCAP.2.10] a dialect setting `sampled_slots`",
         def("ss", ["sampled_slots"]), dv_capability_deferred, !T, !IO),
+    % @spec [NDLC.6.1]
     check_registration_refused(
         "[LCAP.2.10] a dialect setting `storage_hydrate_facts` with `call`",
         def("sl", ["call", "storage_hydrate_facts"]), dv_capability_deferred,
@@ -4624,15 +4708,41 @@ test_dialect_files(!T, !IO) :-
             ++ [yaml_entry("storage_event_query", 0, yv_other("false"))]),
         dv_dialect_unknown_capability, !T, !IO),
     % [NDLC.2.4]: every write and every call off, and what depends on `call`
-    % with it, is a valid read-only dialect.
+    % with it, is a valid read-only dialect. It refuses a write, and admits a
+    % `cached(...)` read, which no capability gates ([NDLC.3.1]).
+    ReadOnly = def("ro", ["linear_scan", "logical", "regex", "float",
+        "series"]),
+    % @spec [NDLC.2.4]
     check("[NDLC.2.4] a read-only dialect registers",
         ( if
-            ndlc_2_2_register(def("ro", ["linear_scan", "logical", "regex",
-                "float", "series"]),
-                builtin_registry, registered(_))
+            ndlc_2_2_register(ReadOnly, builtin_registry, registered(_))
+        then yes else no ), !T, !IO),
+    % @spec [NDLC.2.4]
+    check("[NDLC.2.4] a read-only dialect admits a `cached(...)` read",
+        ( if
+            validated_with(ReadOnly, "use ro", read_rule("cached(\"k\")"),
+                validate_ok(_))
+        then yes else no ), !T, !IO),
+    % @spec [NDLC.2.4]
+    check("[NDLC.2.4] and refuses a `cache` write",
+        ( if
+            validated_with(ReadOnly, "use ro",
+                "schema Trig scope logical:\n    k: Int key\n\n"
+                ++ "rule r:\n    Trig t where t.k > 0\n->\n"
+                ++ "    cache key: \"k\" value: t.k\n",
+                validate_errors(RoErrors)),
+            list.member(RoError, RoErrors),
+            RoError ^ dg_code = dc_validate(dv_capability_disabled),
+            string.sub_string_search(RoError ^ dg_message, "`cache`", _)
         then yes else no ), !T, !IO),
 
     % ── the built-ins -- [LDIA.9]──────────────────────────────────────────
+    % @spec [NDLC.1.4]
+    check("[NDLC.1.4] with no dialect file, the registry is the built-ins",
+        ( if
+            map.keys(builtin_registry) = ["base", "default", "realtime"]
+        then yes else no ), !T, !IO),
+    % @spec [NDLC.1.4]
     check("[LDIA.9.2] `default` is the table: seven capabilities off",
         ( if
             resolved_use("use default", resolved(P1)),
@@ -4649,6 +4759,7 @@ test_dialect_files(!T, !IO) :-
         then yes else no ), !T, !IO),
     % Read from the registry: [LDIA.3.2.3] refuses `use realtime` at the
     % name, and the dialect stays registered with [LDIA.9]'s table.
+    % @spec [NDLC.1.4]
     check("[LDIA.9] `realtime` is `default` plus `realtime` and `constspace`",
         ( if
             map.search(builtin_registry, "realtime", RtDialect),
@@ -4656,6 +4767,7 @@ test_dialect_files(!T, !IO) :-
             set.contains(RtDialect ^ dl_settings, cap_constspace),
             set.contains(RtDialect ^ dl_settings, cap_linear_scan)
         then yes else no ), !T, !IO),
+    % @spec [NDLC.1.4]
     check("[LDIA.9] `base` sets every capability false",
         ( if
             resolved_use("use base", resolved(P3)),
@@ -4663,6 +4775,7 @@ test_dialect_files(!T, !IO) :-
         then yes else no ), !T, !IO),
 
     % ── the `use` block -- [LDIA.3] ────────────────────────────────────────
+    % @spec [LDIA.3.3.1]
     check("[LDIA.3.3.1] a line overrides the dialect, and is remembered",
         ( if
             resolved_use("use default:\n    regex: false", resolved(P4)),
@@ -4674,6 +4787,7 @@ test_dialect_files(!T, !IO) :-
         "use nowhere", [dv_unknown_dialect], !T, !IO),
     check_use_refused("[LDIA.3.3.2] an unknown capability",
         "use default:\n    nolinscan: true", [dv_unknown_capability], !T, !IO),
+    % @spec [LDIA.3.3.6]
     check_use_refused("[LDIA.3.3.6] a capability set twice",
         "use default:\n    regex: true\n    regex: false",
         [dv_capability_duplicate], !T, !IO),
@@ -4683,6 +4797,7 @@ test_dialect_files(!T, !IO) :-
         [dv_unknown_capability, dv_capability_duplicate], !T, !IO),
     % Nothing is switched on to satisfy a constraint ([LDIA.3.5.1]).
     % `nocooldown` is `default`'s and needs `call`: one violation.
+    % @spec [LDIA.3.5.1]
     check_use_refused("[LDIA.3.5.1] `nocooldown` with `call` off",
         "use default:\n    call: false", [dv_capability_constraint],
         !T, !IO),
@@ -4729,6 +4844,7 @@ test_dialect_files(!T, !IO) :-
          dv_unknown_capability], !T, !IO),
     % [LDIA.3.2.3]: the `realtime` dialect is refused at its name, whatever
     % the block overrides -- here the overrides leave `default`'s settings.
+    % @spec [NDLC.1.4]
     check_use_refused("[LDIA.3.2.3] `use realtime`",
         "use realtime", [dv_realtime_deferred], !T, !IO),
     check_use_refused("[LDIA.3.2.3] `use realtime` with both turned off",
@@ -4737,6 +4853,7 @@ test_dialect_files(!T, !IO) :-
     check_use_refused("[LDIA.3.2.3] the name before any line is read",
         "use realtime:\n    bogus: true", [dv_realtime_deferred], !T, !IO),
     % [LDIA.3.1]: the steps stop at the first that fails.
+    % @spec [LDIA.3.1]
     check_use_refused("[LDIA.3.1] a bad override stops before the constraints",
         "use default:\n    realtime: true\n    bogus: true",
         [dv_unknown_capability], !T, !IO),
@@ -4750,8 +4867,33 @@ test_dialect_files(!T, !IO) :-
         ++ "rule r:\n    Trig\n->\n    publish Local a: 1\n",
     check_admitted("a registered dialect admits what it sets true",
         "use call_only", CallSrc, !T, !IO),
+    % @spec [LDIA.5.3]
     check_disabled("[LDIA.5.3] and refuses what it sets false, naming it",
         "use call_only", PublishSrc, "dialect `call_only`", !T, !IO),
+    % One refusal, at the `publish` action, naming the construct, the
+    % capability and the dialect its setting came from, with a remedy as its
+    % hint. The action is line 12: `validated_under` puts the `use` line and a
+    % blank line ahead of `PublishSrc`'s ten.
+    % @spec [NDLC.1.2] [NDLC.5.3]
+    check("[NDLC.5.3] the refusal names the construct, the capability, its "
+            ++ "source and the position, and carries a remedy",
+        ( if
+            validated_under("use call_only", PublishSrc,
+                validate_errors(PubErrors)),
+            list.filter(
+                ( pred(E::in) is semidet :-
+                    E ^ dg_code = dc_validate(dv_capability_disabled) ),
+                PubErrors) = [PubError],
+            string.sub_string_search(PubError ^ dg_message,
+                "`publish` is not permitted", _),
+            string.sub_string_search(PubError ^ dg_message,
+                "capability `publish` is false", _),
+            string.sub_string_search(PubError ^ dg_message,
+                "dialect `call_only`", _),
+            PubError ^ dg_pos = pos(12, _),
+            PubError ^ dg_hint = yes(PubHint),
+            PubHint \= ""
+        then yes else no ), !T, !IO),
     check_admitted("[LDIA.3.3.1] a block line turns a capability on",
         "use call_only:\n    publish: true", PublishSrc, !T, !IO),
     % Not `call: false` under `default`, which keeps `nocooldown`
@@ -5096,6 +5238,26 @@ check_front_error(Name, Src, Want, !T, !IO) :-
 :- pred test_validate(tally::in, tally::out, io::di, io::uo) is det.
 
 test_validate(!T, !IO) :-
+    % A unit's label is decoded as any string literal is, so a bad escape in it
+    % is refused, and at the label, not at the declaration's start (column 1).
+    % `label` ends at column 35, so the string begins after it.
+    % @spec [LGRA.2.9.4]
+    ( if
+        built("unit scalar deg storage Float label \"deg\\q\"\n", LabelAst),
+        resolve_file(LabelAst, resolve_ok(LabelRF)),
+        validate_file(with_settings(LabelRF), validate_errors(LabelDs)),
+        list.member(LabelD, LabelDs),
+        LabelD ^ dg_code = dc_front(parse_bad_escape),
+        LabelD ^ dg_pos ^ p_line = 1,
+        LabelD ^ dg_pos ^ p_col > 35
+    then
+        LabelOk = yes
+    else
+        LabelOk = no
+    ),
+    check("[LGRA.2.9.4] a unit label's bad escape is refused at the label",
+        LabelOk, !T, !IO),
+
     % `specs/conformance/compiler/LIMP.2.3.2.json`, verbatim.
     check_validate_error("[LIMP.2.3.2] an import after a declaration",
         "schema Trig scope logical:\n    v: Int key\n\nimport some_lib\n",
@@ -5107,6 +5269,7 @@ test_validate(!T, !IO) :-
         "    v: Int key\n",
         dv_import_before_use, !T, !IO),
 
+    % @spec [LIMP.2.3.1]
     check_validated("[LIMP.2.3.1] imports under the `use` are fine",
         "use default\nimport ha\nfrom ha import DoorOpen\n" ++
         "schema S:\n    a: Int\n", !T, !IO),
@@ -5157,7 +5320,7 @@ test_validate(!T, !IO) :-
 
     % ── tolerance -- [LGRA.5.9] ─────────────────────────────────────────────
 
-    check_validated("[LGRA.5.9.1] a tolerance on a mutable Float slot is fine",
+    check_validated("[LGRA.5.9.6] a tolerance on a mutable Float slot is fine",
         "schema S scope logical:\n    a: Int key\n    b: Float mutable "
             ++ "tolerance 0.5\n", !T, !IO),
 
@@ -5578,7 +5741,9 @@ test_validate(!T, !IO) :-
 
     % ── import cycles -- [LIMP.9.11] ───────────────────────────────────────
     %
-    % The cycle path ([LIMP.9.11]), which `test_conformance` does not compare.
+    % The cycle path ([LIMP.9.11]) as this compiler writes it. The conformance
+    % vector pins only the libraries' names, since the rest is wording
+    % ([RCLI.3.2]).
 
     check_cycle_path("[LIMP.6.1a] a self-import is a length-1 cycle",
         ["a" - "import a\n"], "a -> a", !T, !IO),
@@ -5654,6 +5819,29 @@ test_validate(!T, !IO) :-
         "schema S scope logical:\n    k: String key\n"
             ++ "    cooldown: Int mutable\n",
         dv_reserved_meta_kwarg, !T, !IO),
+
+    % The refusal's hint offers a name, `<word>_`; it is a name at every kind
+    % of site the refusal covers, so the hint never offers one that is refused.
+    check("[LLEX.9.7] the control-plane modifier refusal's hint offers "
+            ++ "`cooldown_`",
+        ( if
+            validate_hint_mentions("schema S scope logical:\n"
+                ++ "    k: String key\n    cooldown: Int mutable\n",
+                dv_reserved_meta_kwarg, "e.g. `cooldown_`")
+        then yes else no ), !T, !IO),
+    check_validated("[LLEX.9.7] each offered name is a slot",
+        "schema S scope logical:\n    k: String key\n"
+            ++ "    cooldown_: Int mutable\n    retain_: Bool mutable\n"
+            ++ "    nocooldown_: Bool mutable\n    as_: String mutable\n",
+        !T, !IO),
+    check_validated("[LLEX.9.7] each offered name is a service kwarg",
+        "service svc.op:\n    kwarg cooldown_: Int\n    kwarg retain_: Bool\n"
+            ++ "    kwarg nocooldown_: Bool\n    kwarg as_: String\n"
+            ++ "    no response\n", !T, !IO),
+    check_validated("[LLEX.9.7] an offered name is a `let` binding",
+        "schema S scope logical:\n    k: String key\n"
+            ++ "rule r:\n    S s\n->\n    let as_ = s.k\n"
+            ++ "    log info \"{as_}\"\n", !T, !IO),
 
     % A `let` name is a binding.
     check_validate_error("[LLEX.9.5] a reserved word as a `let` name",
@@ -6554,6 +6742,7 @@ test_dim(!T, !IO) :-
 
     % [LGRA.22.8]: every generated row is in the type namespace under its own
     % name, and `resolve` reserves each.
+    % @spec [LGRA.22.8]
     check_resolved("[LGRA.22.8] every builtin type row resolves to itself",
         Src,
         ( pred(RF::in) is semidet :-
@@ -6881,6 +7070,7 @@ test_resolve(!T, !IO) :-
         dv_unknown_schema, !T, !IO),
 
     % `resolve_file` trusts a selectively imported name; it loads no library.
+    % @spec [LIMP.2.1.3]
     check_resolved("[LIMP.2.1.3] an imported head is trusted, not refused",
         "from ha import DoorOpen\n" ++
         "rule r:\n    DoorOpen d\n->\n    log info \"m\"\n",
@@ -7037,7 +7227,8 @@ test_unit(!T, !IO) :-
     check_built("[LUNI.4.2] a scalar takes an optional label",
         "unit scalar dB storage Float label \"generic decibel\"\n",
         ( pred(F::in) is semidet :-
-            one_ast_unit(F) = au_scalar(N, _, yes("generic decibel"), _, _),
+            one_ast_unit(F) = au_scalar(N, _,
+                yes(unit_label("generic decibel", _)), _, _),
             N ^ id_name = "dB"
         ), !T, !IO),
 
@@ -7058,7 +7249,7 @@ test_unit(!T, !IO) :-
             one_ast_unit(F) = au_symbol(Sym, _, aub_affine(_), Label, Aliases,
                 _, _, _),
             Sym ^ id_name = "celsius",
-            Label = yes("°C"),
+            Label = yes(unit_label("°C", _)),
             list.map((func(I) = I ^ id_name), Aliases) = ["°C"]
         ), !T, !IO),
 
@@ -7174,6 +7365,7 @@ segments(Is) = list.map((func(I) = I ^ id_name), Is).
 test_import(!T, !IO) :-
     % ── the two forms ───────────────────────────────────────────────────────
 
+    % @spec [LIMP.2.1.2]
     check_built("[LIMP.2.1.2] `import ha` is a qualified import of one segment",
         "import ha\n",
         ( pred(F::in) is semidet :-
@@ -7189,6 +7381,7 @@ test_import(!T, !IO) :-
             segments(one_ast_import(F) ^ ai_path) = ["adapters", "aws", "s3"]
         ), !T, !IO),
 
+    % @spec [LIMP.2.1.3]
     check_built("[LIMP.2.1.3] `from ha import light, switch` binds two names",
         "from ha import light, switch\n",
         ( pred(F::in) is semidet :-
@@ -7263,6 +7456,7 @@ test_import(!T, !IO) :-
 
     % [LIMP.2.1.1]: `import_item (',' import_item)*`, so one name is the
     % minimum.
+    % @spec [LIMP.2.1.1]
     check_parse_error("[LIMP.2.1.1] an empty selective list is a parse error",
         "from ha import\n", pe_empty_import_list, !T, !IO),
 

@@ -142,3 +142,37 @@ def test_increment_lineno_moves_the_riding_comments_too():
     assert schema.lineno == 12 and schema.end_lineno is None
     assert schema.comments_before[0].lineno == 11
     assert schema.comment_after.lineno == 12
+
+
+def test_increment_lineno_moves_an_end_line_that_is_set():
+    rule = Rule("r", lineno=3, col_offset=0, end_lineno=5, end_col_offset=9)
+    ds_ast.increment_lineno(rule, 2)
+    assert (rule.lineno, rule.end_lineno) == (5, 7)
+
+
+def test_fix_missing_locations_keeps_a_set_end_and_hands_it_down():
+    """A node's own end stays, and is what its children without one take,
+    as `lineno` is."""
+    rule, _ = _rule()
+    rule.lineno, rule.col_offset = 7, 0
+    rule.end_lineno, rule.end_col_offset = 9, 4
+    ds_ast.fix_missing_locations(Module(body=[rule]))
+    emit = rule.actions[0]
+    assert (rule.end_lineno, rule.end_col_offset) == (9, 4)
+    assert (emit.end_lineno, emit.end_col_offset) == (9, 4)
+
+
+def test_dump_refuses_what_is_not_a_node():
+    with pytest.raises(TypeError, match="expected AST, got 'str'"):
+        ds_ast.dump("x")
+
+
+def test_repr_names_each_field_and_one_left_unset():
+    assert repr(Name("x")) == "Name(id='x')"
+    slot = Slot()
+    slot.name = "v"
+    assert repr(slot).startswith("Slot(name='v', type=<unset>, "
+                                 "nullable=<unset>, capacity=None, ")
+    slot.type = "<unset>"
+    assert repr(slot).startswith("Slot(name='v', type='<unset>', "), \
+        "a string field is quoted, so it is told apart from an unset one"

@@ -338,7 +338,7 @@ def ensure(host: str, name: str) -> str:
 def prepare(host: str, image: str) -> int:
     """build-unit's `[docker] prepare` for target `<host>|<image>`: build or
     check `image` on `host` with `ensure`, when the build places its first step
-    there (ds-lang/build-unit#86). `image` is the content tag the run's
+    there. `image` is the content tag the run's
     build.ini placed the row by, so a tree whose files hash to another refuses
     rather than run its steps in an image it does not describe."""
     name = image.split(":", 1)[0].removeprefix("ds-")

@@ -1,0 +1,16 @@
+{
+    "id": "LERR.9.5_one_assertion_per_site_per_pump",
+    "category": "logical",
+    "scenario": "A site asserts at most one fault fact per schema per pump (LERR.9.5), so a handler that acknowledges its fault and feeds the faulting rule again cannot make a pump run without end, as LERR.9.6's closing sentence relies on. `divide` traps on every `T` (an Int division by zero; Int slots, since a Float one is IEEE). `handler` matches the ComputationError, logs `handled {e.rule}`, withdraws it and emits a new `T`. `T` is `scope explicit`, so each emit is a new fact that `divide` fires on afresh: under `scope logical` an identical emit is a suppressed no-op (LFAC.2.5.1) and the loop would end after one round, testing nothing. In a pump, `divide` traps on the host's `T` and the drain asserts the fault fact; `handler` fires once; `divide` traps again at the same (node, rule) site on the emitted `T`, and that fault is recorded and not asserted, because the site has already asserted in this pump. The pump returns. A second host `T` and pump give the same, so the cap is per pump. Without the cap the pump does not return: the withdrawn fault fact is no longer live, so the next fault at its site would be asserted afresh and fire `handler` again. PATH PINNED (STYL.5.10.8): the per-pump check of libds rete/fault_fact.c assert_one (the latch entry's `pump` against the engine's `fault_pump`, set around ds_engine_pump) and of Mercury ds.engine latched_assert (`en_fault_pump`, set around pump_live). LERR.9.5_one_assertion_per_site_per_pump_events pins the stream. Pin: assert T(1, 0); pump; assert T(2, 0); pump. Messages are ['handled divide', 'handled divide'].",
+    "rules_ds": "schema T:\n    a: Int\n    b: Int\n\nrule divide:\n    T t\n->\n    let q = t.a / t.b\n    log critical \"q {q}\"\n\nrule handler:\n    ComputationError e\n->\n    log critical \"handled {e.rule}\"\n    withdraw e\n    emit T a: 1 b: 0\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "T", "slots": { "a": 1, "b": 0 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "T", "slots": { "a": 2, "b": 0 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["handled divide", "handled divide"]
+    }
+}

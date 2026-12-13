@@ -89,6 +89,31 @@
     %
 :- pred decode_backing(backing::in, reader::in, series_decl::out) is semidet.
 
+    % [RDSC.5a.5.3]: the backings whose body carries `element_type`: the ring
+    % buffer, the FIFO deque and the numeric integral.
+    %
+:- pred rdsc_5a_5_3_carries_element_type(backing::in) is semidet.
+
+    % [RDSC.5a.5.3]: a body of a backing that carries `element_type`, whose
+    % fields walk, and whose `element_type` (field 4) names no member of
+    % `SeriesElementType`: `SERIES_ELEMENT_UNSPECIFIED`, written or absent, or
+    % a number no member holds. It is the body's shape, judged as the body is
+    % decoded and before [RDSC.8.7]'s names. A body whose fields do not walk
+    % is `decode_backing`'s to refuse.
+    %
+:- pred rdsc_5a_5_3_shape_refused(backing::in, reader::in) is semidet.
+
+    % [RDSC.5a.10.3]: a numeric integral's body, whose fields walk, and whose
+    % `time_model` (field 8) and `window_ns` (field 5) are neither of
+    % [RDSC.5a.10.2]'s two pairs: `SERIES_TIME_MODEL_SLIDING` with a window,
+    % or `SERIES_TIME_MODEL_ALL_TIME` without one. `UNSPECIFIED`, written or
+    % absent, `TUMBLING`, and a number no member of `SeriesTimeModel` holds
+    % are refused whatever the window. It is the body's shape, judged as the
+    % body is decoded and before [RDSC.8.7]'s names. A body whose fields do
+    % not walk is `decode_backing`'s to refuse.
+    %
+:- pred rdsc_5a_10_3_shape_refused(backing::in, reader::in) is semidet.
+
 %-----------------------------------------------------------------------------%
 % What a series absorbs
 %-----------------------------------------------------------------------------%
@@ -274,6 +299,69 @@ decode_backing(Backing, R, Decl) :-
         A ^ da_element, A ^ da_window, A ^ da_persist, A ^ da_max,
         A ^ da_time, A ^ da_gap, A ^ da_nulls).
 
+rdsc_5a_5_3_carries_element_type(bk_ring_buffer).
+rdsc_5a_5_3_carries_element_type(bk_fifo_deque).
+rdsc_5a_5_3_carries_element_type(bk_numeric_integral).
+
+rdsc_5a_5_3_shape_refused(Backing, R) :-
+    rdsc_5a_5_3_carries_element_type(Backing),
+    fold_fields(R, element_field, 0u64, ff_ok(Number)),
+    not (
+        element_of(Number, Element),
+        Element \= el_unspecified
+    ).
+
+rdsc_5a_10_3_shape_refused(bk_numeric_integral, R) :-
+    fold_fields(R, time_window_field, {0u64, 0u64}, ff_ok({Time, Window})),
+    not rdsc_5a_10_2_backed(Time, Window).
+
+    % [RDSC.5a.10.2]'s two pairs. A number `time_of` does not know is
+    % neither.
+    %
+:- pred rdsc_5a_10_2_backed(uint64::in, uint64::in) is semidet.
+
+rdsc_5a_10_2_backed(Time, Window) :-
+    time_of(Time, Model),
+    (
+        Model = tm_sliding,
+        Window \= 0u64
+    ;
+        Model = tm_all_time,
+        Window = 0u64
+    ).
+
+    % Fields 8, `time_model`, and 5, `window_ns`, as the last write of each
+    % leaves it; 0 where one is not written.
+    %
+:- pred time_window_field(uint32::in, field_value::in,
+                          {uint64, uint64}::in, {uint64, uint64}::out)
+    is semidet.
+
+time_window_field(Num, Value, {Time0, Window0}, {Time, Window}) :-
+    ( if Num = 8u32 then
+        Value = fv_varint(Time),
+        Window = Window0
+    else if Num = 5u32 then
+        Value = fv_varint(Window),
+        Time = Time0
+    else
+        Time = Time0,
+        Window = Window0
+    ).
+
+    % Field 4, `element_type`, as the last write of it leaves it; 0 where it
+    % is not written.
+    %
+:- pred element_field(uint32::in, field_value::in, uint64::in, uint64::out)
+    is semidet.
+
+element_field(Num, Value, Number0, Number) :-
+    ( if Num = 4u32 then
+        Value = fv_varint(Number)
+    else
+        Number = Number0
+    ).
+
 :- pred late_window(backing::in) is semidet.
 
 late_window(bk_ring_buffer).
@@ -382,7 +470,9 @@ sampleable(bytes(_)).
 
     % One row shape for every backing but the reservoir: the samples, computed
     % over at the read. A `SeriesBackendWelfordEwma` row has window 0 and never
-    % evicts.
+    % evicts. A `SeriesBackendNumericIntegral` row keeps its samples for the
+    % capacity count and the carry, and `integral` reads the running state
+    % beside it (`lsig_2_3_state`).
     %
 :- type row
     --->    row(
@@ -424,24 +514,27 @@ sampleable(bytes(_)).
             ).
 
     % The rows, one per key and backing. What `nulls: hold` repeats is the
-    % key's, whichever backing absorbed it [LNUL.8.6].
+    % key's, whichever backing absorbed it [LNUL.8.6]. Each
+    % `SeriesBackendNumericIntegral` row has its [LSIG.2.3.1] state under the
+    % same key.
     %
 :- type series_state
     --->    series_state(
-                ss_rows :: map(row_key, row),
-                ss_held :: map(series_key, ds_value)
+                ss_rows      :: map(row_key, row),
+                ss_held      :: map(series_key, ds_value),
+                ss_integrals :: map(row_key, lsig_2_3_state)
             ).
 
-init_series_state = series_state(map.init, map.init).
+init_series_state = series_state(map.init, map.init, map.init).
 
-row_count(series_state(M, _)) = map.count(M).
+row_count(series_state(M, _, _)) = map.count(M).
 
-held_value(Key, series_state(_, H), Value) :-
+held_value(Key, series_state(_, H, _), Value) :-
     map.search(H, Key, Value).
 
     % The newest sample of any backing's row for the key.
     %
-last_sample_at(Key, series_state(M, _), At) :-
+last_sample_at(Key, series_state(M, _, _), At) :-
     Ats = list.filter_map(
         ( func(B) = A is semidet :-
             map.search(M, row_key(Key, B), Row),
@@ -467,9 +560,22 @@ later_instant(A, Best) =
 later_of(sample(At, _), Best) =
     ( if instant_ns(At) > instant_ns(Best) then At else Best ).
 
-absorb(Decl, Key, Value, Now, series_state(M0, H0), series_state(M, H)) :-
+absorb(Decl, Key, Value, Now, series_state(M0, H0, I0), series_state(M, H, I)) :-
     map.set(Key, Value, H0, H),
     RowKey = row_key(Key, Decl ^ sd_backing),
+    ( if
+        Decl ^ sd_backing = bk_numeric_integral,
+        numeric(Value, X)
+    then
+        ( if map.search(I0, RowKey, Integral0) then
+            Integral = lsig_2_3_2_assert(Now, X, Integral0)
+        else
+            Integral = lsig_2_3_1_first(Decl, Now, X)
+        ),
+        map.set(RowKey, Integral, I0, I)
+    else
+        I = I0
+    ),
     ( if Decl ^ sd_backing = bk_reservoir then
         ( if map.search(M0, RowKey, reservoir(K, N, Rng, Slots)) then
             Row0 = reservoir(K, N, Rng, Slots)
@@ -620,6 +726,183 @@ open_tail(Decl) =
     ).
 
 %-----------------------------------------------------------------------------%
+% `integral` -- the running sum of [LSIG.2.3]
+%-----------------------------------------------------------------------------%
+%
+% Every area is one binary64 product of the value and the exact nanosecond
+% difference converted to Float ([LSIG.2.3.1]), and every sum is taken in the
+% order the clauses write it, because the result's last bits depend on both
+% ([LSIG.4.1]).
+
+    % [LSIG.2.3.1]'s state. `ni_window` is the window in nanoseconds under
+    % `sliding`, and 0 otherwise: no ring, no eviction, no clip. `ni_hold`
+    % says whether the open interval counts at a read ([LSIG.2.3.3]).
+    %
+    %@spec [LSIG.2.3.1]
+:- type lsig_2_3_state
+    --->    lsig_2_3_state(
+                ni_window    :: int,
+                ni_hold      :: bool,
+                ni_ring      :: list(ni_entry), % oldest first
+                ni_open_at   :: int,            % t_open, ns
+                ni_open_x    :: float,          % x_open
+                ni_sum       :: float,          % S, value * ns
+                ni_evictions :: int             % since S was last recomputed
+            ).
+
+    % A closed interval's start and value. It ends where the next entry
+    % starts, or at `ni_open_at` for the newest.
+    %
+:- type ni_entry
+    --->    ni_entry(
+                ne_start :: int,
+                ne_x     :: float
+            ).
+
+    % [LSIG.2.3.4]'s `K`.
+    %
+    %@spec [LSIG.2.3.4]
+:- func lsig_2_3_4_k = int.
+
+lsig_2_3_4_k = 128.
+
+    % The state after the row's first sample: nothing closed, and `S` is +0.
+    %
+    %@spec [LSIG.2.3.1]
+:- func lsig_2_3_1_first(series_decl, instant, float) = lsig_2_3_state.
+
+lsig_2_3_1_first(Decl, Now, X) =
+    lsig_2_3_state(Window, Hold, [], instant_int(Now), X, 0.0, 0) :-
+    ( if
+        Decl ^ sd_time = tm_sliding,
+        Decl ^ sd_window \= 0u64
+    then
+        Window = uint64.cast_to_int(Decl ^ sd_window)
+    else
+        Window = 0
+    ),
+    Hold = open_tail(Decl).
+
+    % [LSIG.2.3.1]: one binary64 product, `X * (To - From)`.
+    %
+    %@spec [LSIG.2.3.1]
+:- func lsig_2_3_1_area(float, int, int) = float.
+
+lsig_2_3_1_area(X, From, To) = X * float.float(To - From).
+
+:- func instant_int(instant) = int.
+
+instant_int(At) = uint64.cast_to_int(instant_ns(At)).
+
+    % [LSIG.2.3.2]'s four steps, in order: close the open interval into `S`;
+    % under `sliding`, push its start; open the new sample; under `sliding`,
+    % evict what has left the window. This is the only place an entry is
+    % evicted ([LSIG.2.5.1]).
+    %
+    %@spec [LSIG.2.3.2]
+:- func lsig_2_3_2_assert(instant, float, lsig_2_3_state) = lsig_2_3_state.
+
+lsig_2_3_2_assert(Now, X, State0) = State :-
+    State0 = lsig_2_3_state(Window, Hold, Ring0, OpenAt, OpenX, S0, N0),
+    T = instant_int(Now),
+    S1 = S0 + lsig_2_3_1_area(OpenX, OpenAt, T),
+    ( if Window = 0 then
+        State = lsig_2_3_state(Window, Hold, Ring0, T, X, S1, N0)
+    else
+        Ring1 = Ring0 ++ [ni_entry(OpenAt, OpenX)],
+        lsig_2_3_2_evict(T - Window, T, Ring1, Ring, S1, S, N0, N),
+        State = lsig_2_3_state(Window, Hold, Ring, T, X, S, N)
+    ).
+
+    % Evict, oldest first, each entry whose end is at or before `Cutoff`,
+    % subtracting its area from `S`. At the `K`-th eviction since the last
+    % recompute, with that entry already gone, `S` is rebuilt from the ring
+    % ([LSIG.2.3.4]). An entry that straddles `Cutoff` stays whole.
+    %
+    %@spec [LSIG.2.3.2]
+:- pred lsig_2_3_2_evict(int::in, int::in, list(ni_entry)::in,
+    list(ni_entry)::out, float::in, float::out, int::in, int::out) is det.
+
+lsig_2_3_2_evict(Cutoff, OpenAt, Ring0, Ring, !S, !N) :-
+    ( if
+        Ring0 = [ni_entry(Start, X) | Rest],
+        End = ni_end(Rest, OpenAt),
+        End =< Cutoff
+    then
+        !:S = !.S - lsig_2_3_1_area(X, Start, End),
+        !:N = !.N + 1,
+        ( if !.N >= lsig_2_3_4_k then
+            !:S = lsig_2_3_4_recompute(Rest, OpenAt, 0.0),
+            !:N = 0
+        else
+            true
+        ),
+        lsig_2_3_2_evict(Cutoff, OpenAt, Rest, Ring, !S, !N)
+    else
+        Ring = Ring0
+    ).
+
+    % Where an entry ends, given the entries after it.
+    %
+:- func ni_end(list(ni_entry), int) = int.
+
+ni_end([], OpenAt) = OpenAt.
+ni_end([ni_entry(Next, _) | _], _) = Next.
+
+    % `S` from +0, adding each entry's area, oldest first.
+    %
+    %@spec [LSIG.2.3.4]
+:- func lsig_2_3_4_recompute(list(ni_entry), int, float) = float.
+
+lsig_2_3_4_recompute([], _, S) = S.
+lsig_2_3_4_recompute([ni_entry(Start, X) | Rest], OpenAt, S) =
+    lsig_2_3_4_recompute(Rest, OpenAt,
+        S + lsig_2_3_1_area(X, Start, ni_end(Rest, OpenAt))).
+
+    % [LSIG.2.3.3], read-only: `S`, less the stale part of each entry that
+    % starts at or before `t - W` (summed from +0, oldest first), plus the
+    % open interval clipped to the window, then divided by 10^9 once. With no
+    % window the stale sum is empty and nothing is clipped. Under `gap zero`
+    % and `gap skip` the open interval adds nothing.
+    %
+    %@spec [LSIG.2.3.3]
+:- func lsig_2_3_3_read(instant, lsig_2_3_state) = float.
+
+lsig_2_3_3_read(Now, State) = Integral :-
+    State = lsig_2_3_state(Window, Hold, Ring, OpenAt, OpenX, S, _),
+    T = instant_int(Now),
+    Cutoff = T - Window,
+    ( if Hold = yes then
+        ( if Window \= 0, OpenAt < Cutoff then From = Cutoff else From = OpenAt ),
+        ( if T > From then
+            Open = lsig_2_3_1_area(OpenX, From, T)
+        else
+            Open = 0.0
+        )
+    else
+        Open = 0.0
+    ),
+    ( if Window = 0 then
+        Integral = (S + Open) / 1000000000.0
+    else
+        Stale = lsig_2_3_3_stale(Ring, OpenAt, Cutoff, 0.0),
+        Integral = ((S - Stale) + Open) / 1000000000.0
+    ).
+
+:- func lsig_2_3_3_stale(list(ni_entry), int, int, float) = float.
+
+lsig_2_3_3_stale([], _, _, Acc) = Acc.
+lsig_2_3_3_stale([ni_entry(Start, X) | Rest], OpenAt, Cutoff, Acc) = Stale :-
+    ( if Start =< Cutoff then
+        End = ni_end(Rest, OpenAt),
+        ( if End < Cutoff then OutEnd = End else OutEnd = Cutoff ),
+        Stale = lsig_2_3_3_stale(Rest, OpenAt, Cutoff,
+            Acc + lsig_2_3_1_area(X, Start, OutEnd))
+    else
+        Stale = Acc
+    ).
+
+%-----------------------------------------------------------------------------%
 % The reservoir -- Algorithm R, bit-exactly
 %-----------------------------------------------------------------------------%
 %
@@ -732,7 +1015,7 @@ lser_13_14_absorbs(Decl, Value, Held0, Held) :-
         )
     ).
 
-lser_13_14_retained(Backing, Key, Now, series_state(M, _)) = N :-
+lser_13_14_retained(Backing, Key, Now, series_state(M, _, _)) = N :-
     ( if map.search(M, row_key(Key, Backing), row(W, _, Samples, _, _)) then
         N = list.length(list.filter(in_window(W, Now), Samples))
     else
@@ -743,8 +1026,17 @@ lser_13_14_retained(Backing, Key, Now, series_state(M, _)) = N :-
 % Reading
 %-----------------------------------------------------------------------------%
 
-query(Agg, Key, Now, series_state(M, _), Zero, Value) :-
-    ( if
+query(Agg, Key, Now, series_state(M, _, I), Zero, Value) :-
+    ( if Agg = agg_integral then
+        ( if
+            read_backing(Agg, Key, M, B),
+            map.search(I, row_key(Key, B), Integral)
+        then
+            Value = float(lsig_2_3_3_read(Now, Integral))
+        else
+            Value = Zero
+        )
+    else if
         Agg = agg_onset_rate,
         read_backing(Agg, Key, M, B),
         map.search(M, row_key(Key, B), row(W, _, All, First, Before))
@@ -875,7 +1167,6 @@ in_window_samples(reservoir(_, _, _, Slots), _) = Slots.
 :- pred time_weighted(agg::in) is semidet.
 
 time_weighted(agg_active_fraction).
-time_weighted(agg_integral).
 
 :- func row_window(row) = uint64.
 
@@ -887,9 +1178,9 @@ row_window(reservoir(_, _, _, _)) = 0u64.
 row_open(row(_, Open, _, _, _)) = Open.
 row_open(reservoir(_, _, _, _)) = no.
 
-    % The signal aggregations, over the step function the samples describe. An
-    % interval is clipped to the window at its old end, and `active_fraction`'s
-    % denominator is the declared window [LSIG.2.2.3].
+    % `active_fraction`, over the step function the samples describe. An
+    % interval is clipped to the window at its old end, and the denominator is
+    % the declared window [LSIG.2.2.3].
     %
 :- func weighted(agg, ds_value, uint64, bool, instant, list(sample))
     = ds_value.
@@ -925,17 +1216,16 @@ weighted(Agg, Zero, WindowNs, Open, Now, Samples) = Out :-
             Agg = agg_active_fraction,
             Out = float(Total / uint64_to_float(WindowNs))
         ;
-            Agg = agg_integral,
-            Out = float(Total)
-        ;
             ( Agg = agg_mean ; Agg = agg_min ; Agg = agg_max
             ; Agg = agg_count ; Agg = agg_sum ; Agg = agg_first
             ; Agg = agg_last ; Agg = agg_variance ; Agg = agg_pvariance
             ; Agg = agg_stdev ; Agg = agg_pstdev ; Agg = agg_rate
             ; Agg = agg_direction ; Agg = agg_bool_and ; Agg = agg_bool_or
             ; Agg = agg_count_distinct ; Agg = agg_percentile(_)
-            ; Agg = agg_onset_rate ; Agg = agg_count_of(_) ; Agg = agg_contains(_) ),
-            % Unreached: `query` sends only the time-weighted pair here.
+            ; Agg = agg_onset_rate ; Agg = agg_count_of(_) ; Agg = agg_contains(_)
+            ; Agg = agg_integral ),
+            % Unreached: `query` sends only `active_fraction` here, and reads
+            % `integral` from its running state.
             Out = Zero
         )
     ).
@@ -967,21 +1257,14 @@ contribution(Agg, V, Span) = Contribution :-
         Agg = agg_active_fraction,
         ( if V = bool(yes) then Contribution = Span else Contribution = 0.0 )
     ;
-        Agg = agg_integral,
-        % Value times seconds.
-        ( if numeric(V, N) then
-            Contribution = N * Span / 1000000000.0
-        else
-            Contribution = 0.0
-        )
-    ;
         ( Agg = agg_mean ; Agg = agg_min ; Agg = agg_max ; Agg = agg_count
         ; Agg = agg_sum ; Agg = agg_first ; Agg = agg_last
         ; Agg = agg_variance ; Agg = agg_pvariance ; Agg = agg_stdev
         ; Agg = agg_pstdev ; Agg = agg_rate ; Agg = agg_direction
         ; Agg = agg_bool_and ; Agg = agg_bool_or
         ; Agg = agg_count_distinct ; Agg = agg_percentile(_)
-        ; Agg = agg_onset_rate ; Agg = agg_count_of(_) ; Agg = agg_contains(_) ),
+        ; Agg = agg_onset_rate ; Agg = agg_count_of(_) ; Agg = agg_contains(_)
+        ; Agg = agg_integral ),
         Contribution = 0.0
     ).
 
@@ -1192,7 +1475,8 @@ as_bool(sample(_, bool(B))) = B.
 
 negate(yes) = no.
 negate(no) = yes.
-    % Unreached: `query` routes these to `weighted`.
+    % Unreached: `query` routes `active_fraction` to `weighted` and reads
+    % `integral` from its running state.
 aggregate(_, agg_active_fraction, Zero, _) = Zero.
 aggregate(_, agg_integral, Zero, _) = Zero.
 

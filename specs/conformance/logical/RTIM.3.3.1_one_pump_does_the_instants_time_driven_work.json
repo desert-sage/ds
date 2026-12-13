@@ -1,0 +1,17 @@
+{
+    "id": "RTIM.3.3.1_one_pump_does_the_instants_time_driven_work",
+    "clauses": ["RTIM.3.2.2"],
+    "category": "logical",
+    "scenario": "[RTIM.3.3.1]: the pump is the atomic step; when it returns, every piece of time-driven work the current instant implies has been done. `Gate` lives 10 s. `open` fires on `no Gate` and emits `Open`, which `opened` logs. A Gate is asserted and pumped, so neither rule fires. The clock moves exactly 10 s, which does no work itself ([RTIM.3.2.1]), and one pump follows: it retracts the Gate, whose TTL deadline is at the current instant ([RTIM.3.2.2]), which makes `no Gate` true; `open` fires and emits `Open`; `opened` fires on it. Exactly [\"open\", \"opened\"], both in that pump, after which no step runs. What it discriminates: a pump that expires facts but leaves what the expiry activates to the next pump fires nothing here; one that takes a deadline as reached only after it passes keeps the Gate live at exactly 10 s. PATH PINNED: each runtime's pump-entry TTL sweep and the agenda drain after it (libds's `ds_engine_pump`, the Mercury runtime's `ds.engine` pump).",
+    "rules_ds": "schema Gate scope ttl 10_s:\n    g: Int\n\nschema Open scope logical:\n    k: Int key\n\nrule open:\n    no Gate\n->\n    emit Open logical k: 1\n\nrule opened:\n    Open o\n->\n    log info \"open {o.k}\"\n",
+    "expect": {
+        "kind": "rule_fire_order",
+        "steps": [
+            { "op": "assert", "schema": "Gate", "slots": { "g": 1 } },
+            { "op": "pump" },
+            { "op": "advance", "delta_ns": 10000000000 },
+            { "op": "pump" }
+        ],
+        "expected_rule_names": ["open", "opened"]
+    }
+}

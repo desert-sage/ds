@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.4.5.1_a_schema_def_with_an_unknown_codec_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.4.5.1]: the runtime carries no decompressor, so a body whose `compression` is not `COMPRESSION_NONE` is refused at load with DS_ERR_DSC_DECOMPRESS (-507), as [RDSC.11.1]'s row says. The harness compiles one schema, so the artefact carries one `SchemaDef` atom (field 256) whose `compression` (its field 2) is `COMPRESSION_NONE`, 1. `runtime_error`'s `tamper: {set_field: {atom: [256, 0], path: [2], value: 2}}` ([RCTS.1.2.21]) writes 2 there, the number `proto/common.proto`'s `Compression` keeps reserved for a codec no runtime carries, and re-seals `dsc_sha256` ([RDSC.3.6]), so the refusal is the codec's and not the hash's. `proto_source` is left as the compiler wrote it. What it discriminates: a loader that reads `proto_source` as text whatever the codec says loads, and the vector fails as unrefused; one that refuses the unknown enum value as a decode or semantic fault gives -503 or -504. PATHS: libds's SchemaDef handler in `dsc/loader.c` (its `compression` test before the copy of `proto_source`), through pyds `load_dsc`; the Mercury runtime's `decode_sdef` in `ds.dsc_schema` (`lek_decompress`), through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nrule touch:\n    Reading\n->\n    log info \"r\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [256, 0], "path": [2], "value": 2}},
+        "code": "-507"
+    }
+}

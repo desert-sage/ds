@@ -1,0 +1,18 @@
+{
+    "id": "LDET.3.2.8_a_digit_past_eight_hundred_still_rounds",
+    "category": "logical",
+    "scenario": "[LDET.3.2.8]: decimal text becomes the binary64 value nearest the exact decimal it denotes, ties to even, whatever the number of significant digits, a cast from `String` included ([LCST.4.5]). Let u = 2^-53. Each text is `lead_txt`, exactly 1 + u, halfway between 1 and 1 + 2u, then `zero_txt`, a run of zeros, then `end_txt`. DS joins strings only by interpolation in an action argument ([LGRA.2.9.6.8]), so rule `build` emits `T` with the three interpolated into its `txt`, and rule `render` casts `txt` with `::Float?`; each `S` is asserted and pumped alone. e: 800 zeros then `1`, 855 significant digits, just above halfway, rounds up to 1 + 2u. f: the same 800 zeros with no `1`, exactly halfway, ties to 1, whose significand is even. h: 730 zeros then `1`, 785 significant digits, just above halfway, rounds up to 1 + 2u. Rule `render` logs the name beside the value, rendered by [LDET.3.2.7]: exactly [\"e 1.0000000000000002\", \"f 1.0\", \"h 1.0000000000000002\"]. What it discriminates: a parser that decides on a bounded prefix of the digits and drops the rest takes e, or h, as the tie and logs `1.0`; one that counts a dropped zero as non-zero takes f as above halfway and logs `1.0000000000000002`. PATH PINNED: FN_STRING_TO_FLOAT's runtime adapter in both runtimes (libds `adapter_ds_string_to_float`; Mercury `ds.eval`'s `cast_builtin(fn_string_to_float)`), through `ds_parse_float_text`'s `decimal_to_double` (`float_text/float_parse.cc`): e drives `Sig`'s `tail` flag, set by a non-zero digit past the `KEEP` digits it stores and written as one closing `1`; f drives the trailing-zero trim that runs only without that flag; h passes fast_float more digits than it decides on, which it reads with its own flag for a non-zero digit past them.",
+    "rules_ds": "schema S scope logical:\n    entity_id: String key\n    lead_txt: String mutable\n    zero_txt: String mutable\n    end_txt: String mutable\n\nschema T scope logical:\n    id: String key\n    txt: String mutable\n\nrule build:\n    S s\n->\n    emit T logical id: s.entity_id txt: \"{s.lead_txt}{s.zero_txt}{s.end_txt}\"\n\nrule render:\n    T t\n->\n    let v = t.txt::Float? ?? -1.0\n    log info \"{t.id} {v}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "S", "slots": { "entity_id": "e", "lead_txt": "1.00000000000000011102230246251565404236316680908203125", "zero_txt": { "$repeat": "0", "count": 800 }, "end_txt": "1" } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "S", "slots": { "entity_id": "f", "lead_txt": "1.00000000000000011102230246251565404236316680908203125", "zero_txt": { "$repeat": "0", "count": 800 }, "end_txt": "" } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "S", "slots": { "entity_id": "h", "lead_txt": "1.00000000000000011102230246251565404236316680908203125", "zero_txt": { "$repeat": "0", "count": 730 }, "end_txt": "1" } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["e 1.0000000000000002", "f 1.0", "h 1.0000000000000002"]
+    }
+}

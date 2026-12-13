@@ -292,7 +292,8 @@ build_alpha_test(A, Slot, IT0, Result) :-
         )
     else if A ^ ta_kind = 2u64 then
         ( if A ^ ta_pattern = "" then
-            % RE2 compiles "", so `ds.dsc.invalid_alpha_regex` would not refuse it.
+            % RE2 compiles "", so `ds.dsc.rlow_5_2_3_refused_in_network` would
+            % not refuse it.
             Result = at1_error(lek_semantic, "RDSC.4a.6.1")
         else
             Result = at1_ok(at_regex(Slot, A ^ ta_pattern), IT0)

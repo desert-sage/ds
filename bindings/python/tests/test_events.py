@@ -56,6 +56,7 @@ def test_kind_is_the_class_s_and_not_a_field(stream):
         assert "kind" not in {f.name for f in dataclasses.fields(ev)}
 
 
+# @spec [NFCT.5.2]
 def test_the_stream_numbers_its_events_from_its_own_seq(stream):
     seqs = [ev.seq for ev in stream]
     assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)

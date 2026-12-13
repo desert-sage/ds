@@ -1060,7 +1060,7 @@ unit_tail_marker([P, Q | _]) :-
     ).
 
     %@spec [LUNI.4.3]
-:- pred luni_4_3_take_label(list(positioned)::in, maybe(string)::out,
+:- pred luni_4_3_take_label(list(positioned)::in, maybe(unit_label)::out,
                              list(positioned)::out) is det.
 
 luni_4_3_take_label(Toks, Label, Rest) :-
@@ -1069,7 +1069,7 @@ luni_4_3_take_label(Toks, Label, Rest) :-
         T1 = [Q | T2],
         string_token(Q ^ tk_tok, S)
     then
-        Label = yes(S),
+        Label = yes(unit_label(S, Q ^ tk_pos)),
         Rest = T2
     else
         Label = no,

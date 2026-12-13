@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.5.7a.4_two_schema_cycle_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.5.7a.4]: a cycle through other schemas is refused as a direct one is, \"naming the schema, the bound it breaks and, for a cycle, the schemas on it\". `Alpha`'s slot `b` names `Beta` and `Beta`'s slot `a` names `Alpha`, so each reaches itself through the other. The compiler refuses the program with DS_VALIDATE_FACT_REF_UNBOUNDED, and the diagnostic names both. A check that looks only for a slot naming its own schema compiles this program, and fails as compiled. PATH PINNED: dsc.driver's `after_resolve` into dsc.cycle's `lgra_5_7a_4_fact_refs`, where `ref_reachable` puts each schema in its own reach through the other, and `lgra_5_7a_4_cycle` names every schema on the cycle.",
+    "rules_ds": "schema Alpha scope logical:\n    id: Int key\n    b: Beta? mutable\n\nschema Beta scope logical:\n    id: Int key\n    a: Alpha? mutable\n\nrule r:\n    Alpha\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_FACT_REF_UNBOUNDED",
+        "message_contains": ["Alpha", "Beta"]
+    }
+}

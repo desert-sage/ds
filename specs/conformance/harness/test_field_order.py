@@ -10,6 +10,8 @@ here on bytes built to break one rule, against the table read from the real
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -98,8 +100,44 @@ def test_a_nested_message_resolves_inside_its_parent() -> None:
     "message Stream { Missing m = 1; }",
     "message Stream { int32 a = 1; int32 b = 1; }",
     "message Stream { int32 a = 1 }",
+    "message Stream ;",                                    # no body
+    "message Stream { oneof o ; }",                        # a oneof with none
+    "message Stream { int32 a 1; }",                       # no `=`
+    "message Stream { int32 a = one; }",                   # no number
+    "message M { } message M { }",                         # declared twice
+    "enum K { A = 0; } enum K { B = 0; }",
+    "message K { } enum K { A = 0; }",
+    "service S { }",                                       # not read at the top
+    "message Stream { int32 a = 1;",                       # never closed
 ])
 def test_a_proto_outside_the_subset_is_refused(text: str) -> None:
+    with pytest.raises(fo.ProtoError):
+        fo.table_of({"a.proto": text})
+
+
+# The two fact-body fields `table_of` requires, written as [RFCS.6.2] has them.
+_FACT_BODIES = ("message FactAssert { bytes fact = 3; }\n"
+                "message FactEmit { bytes fact = 3; }\n")
+
+
+def test_a_stray_semicolon_is_passed_over() -> None:
+    tab = fo.table_of({"a.proto": "syntax = \"proto3\";;\n"
+                       "message Stream { int32 a = 1;; }\n" + _FACT_BODIES})
+    assert tab["Stream"] == {1: (1, False, "")}
+
+
+@pytest.mark.parametrize("text", [
+    "message Stream { int32 a = 1; }\nmessage FactAssert { repeated bytes "
+    "fact = 3; }\nmessage FactEmit { bytes fact = 3; }\n",
+    "message Stream { int32 a = 1; }\nmessage FactAssert { Stream fact = 3; }"
+    "\nmessage FactEmit { bytes fact = 3; }\n",
+    "message Stream { int32 a = 1; }\nmessage FactEmit { bytes fact = 3; }\n",
+    _FACT_BODIES,                                           # no root to walk
+])
+def test_a_table_without_its_fact_bodies_or_root_is_refused(text: str) -> None:
+    """[RFCS.19.5]'s walk reads the two fact bodies as flat messages from the
+    root `Stream`: a table where either is another type, or missing, or with
+    no root, would walk something other than a recording."""
     with pytest.raises(fo.ProtoError):
         fo.table_of({"a.proto": text})
 
@@ -180,3 +218,53 @@ def test_swapping_two_fields_breaks_the_order_and_keeps_the_length() -> None:
 
 def test_no_swap_when_no_body_has_two_fields() -> None:
     assert fo.swapped(_stream(("FactAssert", _f(1, 7)))) is None
+
+
+def test_no_swap_in_a_body_that_does_not_walk() -> None:
+    # Fails on: a swap made of bytes the body does not frame as fields.
+    for body in (b"\x80", b"\x0b" + _f(1, 7) + _f(2, b"P")):
+        assert fo.swapped(_stream(("FactAssert", body))) is None, body
+
+
+def test_a_key_that_does_not_decode_is_named() -> None:
+    out = fo.problems(_stream(("FactAssert", b"\x80")), TAB)
+    assert len(out) == 1 and "the key at byte" in out[0], out
+
+
+def test_a_fixed32_is_walked_past() -> None:
+    body = _varint(1 << 3 | 5) + bytes(4) + _f(2, b"P")
+    assert fo.problems(_stream(("FactAssert", body)), TAB) == []
+
+
+def test_a_wire_type_proto3_does_not_write_is_named() -> None:
+    out = fo.problems(_stream(("FactAssert", b"\x0b")), TAB)
+    assert len(out) == 1 and "wire type 3" in out[0], out
+
+
+def test_a_message_field_written_as_a_scalar_is_named() -> None:
+    out = fo.problems(_stream(("ExternalAssert", _f(1, 5))), TAB)
+    assert out == ["atom 0 (ExternalAssert): field 1 holds a FactExternal "
+                   "with wire type 0"]
+
+
+@pytest.mark.parametrize("fact, says", [
+    (b"\x80", "the key at byte"),
+    (b"\x0b", "slot field 1 does not decode"),
+])
+def test_a_fact_body_that_does_not_walk_is_named(fact: bytes, says: str) -> None:
+    out = fo.problems(_stream(("FactAssert", _f(3, fact))), TAB)
+    assert len(out) == 1 and says in out[0], out
+
+
+def test_main_writes_the_table_and_refuses_anything_else(capsys) -> None:
+    # On the harness's own scratch (real disk), never a temp directory.
+    out = Path(os.environ["DS_MERCURY_SCRATCH"]) / "field_order_table.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        assert fo.main(["--table", str(out)]) == 0
+        assert out.read_text(encoding="utf-8") == fo.table_json(TAB)
+    finally:
+        out.unlink(missing_ok=True)
+    for argv in ([], ["stream.bin"], ["--table"], ["--tables", str(out)]):
+        assert fo.main(argv) == 2, argv
+    assert "usage" in capsys.readouterr().err

@@ -150,6 +150,12 @@
 
 :- pred nan_bits(uint64::in) is semidet.
 
+    % A float's IEEE-754 bits, from `float.float64_bits_string`'s decimal text,
+    % as `put_double` writes them. No floating-point operation takes the float
+    % as an operand.
+    %
+:- func bits_of_float(float) = uint64.
+
 %-----------------------------------------------------------------------------%
 % Encoding
 %-----------------------------------------------------------------------------%
@@ -166,6 +172,16 @@
 :- func init_builder = builder.
 
 :- func builder_bytes(builder) = list(uint8).
+
+    % The bytes packed, one byte each: no list is made of them. An artefact the
+    % compiler writes leaves the encoder so, because a byte list costs two words
+    % a byte and a `.dsc` is several times its library's size.
+    %
+:- func builder_bitmap(builder) = bitmap.
+
+    % A whole-byte bitmap's bytes, for a caller that wants a list.
+    %
+:- func bytes_of_bitmap(bitmap) = list(uint8).
 
 :- func builder_length(builder) = int.
 
@@ -217,6 +233,105 @@
                           builder::in, builder::out) is semidet.
 
 %-----------------------------------------------------------------------------%
+% A buffer written in place
+%-----------------------------------------------------------------------------%
+%
+% The writer's other form: a byte costs a byte and a string is copied once,
+% into storage written in place that doubles as it grows, and a write
+% allocates nothing but that growth. A nested message is written where it
+% stands: `begin_message` writes its tag and leaves one byte for its length,
+% and `end_message` writes the length, moving the body up where the length
+% needs more than one byte. Each `wbuf_` writer writes what the `builder`
+% writer of the same name writes.
+%
+% Its modes are `bitmap`'s, ground. A buffer is written destructively, so a
+% value of one passed to a `wbuf_di` argument is never used again.
+
+:- type wbuf.
+
+:- inst uniq_wbuf == ground.
+:- mode wbuf_di == in(uniq_wbuf).
+:- mode wbuf_uo == out(uniq_wbuf).
+:- mode wbuf_ui == in(uniq_wbuf).
+
+    % Where a nested message's length goes.
+    %
+:- type message_mark.
+
+:- func init_wbuf = wbuf.
+:- mode init_wbuf = wbuf_uo is det.
+
+:- func wbuf_length(wbuf) = int.
+:- mode wbuf_length(wbuf_ui) = out is det.
+
+    % The bytes written, packed one a byte, in the buffer's own storage:
+    % nothing is allocated, and the storage past them stays allocated.
+    %
+:- func wbuf_bitmap(wbuf) = bitmap.
+:- mode wbuf_bitmap(wbuf_di) = bitmap_uo is det.
+
+:- pred wbuf_put_byte(uint8::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_bytes(list(uint8)::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_varint(uint64::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_tag(uint32::in, wire_type::in,
+                     wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_delimited(uint32::in, list(uint8)::in,
+                           wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_string(uint32::in, string::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_string_always(uint32::in, string::in,
+                               wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+    % What `put_string` writes for the strings' concatenation, with none of
+    % it made.
+    %
+:- pred wbuf_put_strings(uint32::in, list(string)::in,
+                         wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_uint32(uint32::in, uint32::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_uint64(uint32::in, uint64::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_uint64_always(uint32::in, uint64::in,
+                               wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_bool(uint32::in, bool::in,
+                      wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_bool_always(uint32::in, bool::in,
+                             wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_int32(uint32::in, int::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_int64(uint32::in, int64::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_int64_always(uint32::in, int64::in,
+                              wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+    % `det`, where `put_double` is `semidet`: the bits come from
+    % `bits_of_float`, which is `det`.
+    %
+:- pred wbuf_put_double(uint32::in, float::in,
+                        wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred wbuf_put_double_always(uint32::in, float::in,
+                               wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+    % A builder's bytes, appended.
+    %
+:- pred wbuf_put_builder(builder::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+    % A builder's bytes as a nested message, as `put_message` writes them. Its
+    % length is known before its bytes are, so nothing moves.
+    %
+:- pred wbuf_put_message(uint32::in, builder::in,
+                         wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+:- pred begin_message(uint32::in, message_mark::out,
+                      wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+:- pred end_message(message_mark::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+    % Bytes written over those already at `Pos`, which are there.
+    %
+:- pred wbuf_overwrite(int::in, list(uint8)::in,
+                       wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+%-----------------------------------------------------------------------------%
 :- implementation.
 
 :- import_module ds.i64.
@@ -225,6 +340,7 @@
 :- import_module float.
 :- import_module int.
 :- import_module int64.
+:- import_module require.
 :- import_module string.
 :- import_module uint.
 :- import_module uint32.
@@ -569,15 +685,26 @@ nan_bits(Bits) :-
     (Bits >> 52) /\ 0x7FFu64 = 0x7FFu64,
     Bits /\ 0xFFFFFFFFFFFFFu64 \= 0u64.
 
+bits_of_float(F) = Bits :-
+    ( if i64.from_decimal(float.float64_bits_string(F), Signed) then
+        Bits = uint64.cast_from_int64(Signed)
+    else
+        unexpected($pred, "float64_bits_string gave no signed decimal")
+    ).
+
 %-----------------------------------------------------------------------------%
 % Encoding
 %-----------------------------------------------------------------------------%
 
     % A run of bytes as it came: sealing a run or taking a caller's list copies nothing.
+    % A string is held as itself, its UTF-8 code units being its bytes, so its text
+    % costs no list cell a byte: an artefact carries each module's source
+    % verbatim and a proto rendering of every schema.
     %
 :- type chunk
     --->    rev(list(uint8))
-    ;       fwd(list(uint8)).
+    ;       fwd(list(uint8))
+    ;       text(string).
 
 :- type builder
     --->    builder(
@@ -608,10 +735,140 @@ builder_bytes(B) = cord.foldr(prepend_chunk, sealed(B), []).
 
 prepend_chunk(rev(Rev), Acc) = list.foldl(cons_byte, Rev, Acc).
 prepend_chunk(fwd(Fwd), Acc) = list.foldl(cons_byte, list.reverse(Fwd), Acc).
+prepend_chunk(text(S), Acc) = string.foldr(cons_code_point, S, Acc).
+
+    % A text chunk is well-formed UTF-8 (`put_string_always`), and in a C
+    % grade its code units are its UTF-8 bytes. It is read a code point at a
+    % time by the string module's own folds, from the last back here, and each
+    % code point is written as its UTF-8, which is the code units it was read
+    % from: no code unit is read by an index, and no list is made of the text.
+    %
+:- func cons_code_point(char, list(uint8)) = list(uint8).
+
+cons_code_point(Char, Acc) = Units :-
+    utf8_units(char.to_int(Char), N, U1, U2, U3, U4),
+    ( if N = 1 then
+        Units = [U1 | Acc]
+    else if N = 2 then
+        Units = [U1, U2 | Acc]
+    else if N = 3 then
+        Units = [U1, U2, U3 | Acc]
+    else
+        Units = [U1, U2, U3, U4 | Acc]
+    ).
+
+    % The UTF-8 code units of the scalar value `Code`: `N` of them, from `U1`;
+    % the rest are zero.
+    %
+:- pred utf8_units(int::in, int::out, uint8::out, uint8::out, uint8::out,
+                   uint8::out) is det.
+
+utf8_units(Code, N, U1, U2, U3, U4) :-
+    ( if Code < 0x80 then
+        N = 1,
+        U1 = uint8.cast_from_int(Code),
+        U2 = 0u8, U3 = 0u8, U4 = 0u8
+    else if Code < 0x800 then
+        N = 2,
+        U1 = uint8.cast_from_int(0xC0 \/ (Code >> 6)),
+        U2 = utf8_trail(Code),
+        U3 = 0u8, U4 = 0u8
+    else if Code < 0x10000 then
+        N = 3,
+        U1 = uint8.cast_from_int(0xE0 \/ (Code >> 12)),
+        U2 = utf8_trail(Code >> 6),
+        U3 = utf8_trail(Code),
+        U4 = 0u8
+    else
+        N = 4,
+        U1 = uint8.cast_from_int(0xF0 \/ (Code >> 18)),
+        U2 = utf8_trail(Code >> 12),
+        U3 = utf8_trail(Code >> 6),
+        U4 = utf8_trail(Code)
+    ).
+
+    % A continuation unit: `10`, then the low six bits.
+    %
+:- func utf8_trail(int) = uint8.
+
+utf8_trail(Bits) = uint8.cast_from_int(0x80 \/ (Bits /\ 0x3F)).
 
 :- func cons_byte(uint8, list(uint8)) = list(uint8).
 
 cons_byte(Byte, Acc) = [Byte | Acc].
+
+builder_bitmap(B) = BM :-
+    fill_chunks(cord.list(sealed(B)), 0, bitmap.init(B ^ b_len * 8), BM).
+
+    % A reversed run is written from its last position back, so neither kind of
+    % chunk is reversed or copied on the way in.
+    %
+:- pred fill_chunks(list(chunk)::in, int::in,
+                    bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+fill_chunks([], _, !BM).
+fill_chunks([Chunk | Chunks], Pos, !BM) :-
+    (
+        Chunk = fwd(Fwd),
+        fill_forward(Fwd, Pos, End, !BM)
+    ;
+        Chunk = rev(Rev),
+        End = Pos + list.length(Rev),
+        fill_backward(Rev, End - 1, !BM)
+    ;
+        Chunk = text(S),
+        End = Pos + string.count_code_units(S),
+        string.foldl2(fill_code_point, S, Pos, Filled, !BM),
+        ( if Filled = End then
+            true
+        else
+            unexpected($pred, "a text's code points are not its code units")
+        )
+    ),
+    fill_chunks(Chunks, End, !BM).
+
+    % One code point's UTF-8 into the bitmap at `Pos`; `After` is the position
+    % past it.
+    %
+:- pred fill_code_point(char::in, int::in, int::out,
+                        bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+fill_code_point(Char, Pos, After, !BM) :-
+    utf8_units(char.to_int(Char), N, U1, U2, U3, U4),
+    bitmap.set_uint8(Pos, U1, !BM),
+    ( if N > 1 then bitmap.set_uint8(Pos + 1, U2, !BM) else true ),
+    ( if N > 2 then bitmap.set_uint8(Pos + 2, U3, !BM) else true ),
+    ( if N > 3 then bitmap.set_uint8(Pos + 3, U4, !BM) else true ),
+    After = Pos + N.
+
+:- pred fill_forward(list(uint8)::in, int::in, int::out,
+                     bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+fill_forward([], Pos, Pos, !BM).
+fill_forward([Byte | Bytes], Pos, End, !BM) :-
+    bitmap.set_uint8(Pos, Byte, !BM),
+    fill_forward(Bytes, Pos + 1, End, !BM).
+
+:- pred fill_backward(list(uint8)::in, int::in,
+                      bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+fill_backward([], _, !BM).
+fill_backward([Byte | Bytes], Pos, !BM) :-
+    bitmap.set_uint8(Pos, Byte, !BM),
+    fill_backward(Bytes, Pos - 1, !BM).
+
+    % From the last byte back, in tail calls: an artefact can be megabytes.
+    %
+bytes_of_bitmap(BM) = prepend_bytes(BM, bitmap.det_num_bytes(BM) - 1, []).
+
+:- func prepend_bytes(bitmap, int, list(uint8)) = list(uint8).
+
+prepend_bytes(BM, I, Acc) =
+    ( if I < 0 then
+        Acc
+    else
+        prepend_bytes(BM, I - 1, [bitmap.get_uint8(BM, I) | Acc])
+    ).
 
 builder_length(B) = B ^ b_len.
 
@@ -673,21 +930,33 @@ put_message(Num, Body, !B) :-
 put_string(Num, S, !B) :-
     ( if S = "" then true else put_string_always(Num, S, !B) ).
 
-    % The UTF-8 code units, consed onto the open run, with no list of them first unless
-    % the string has a code point past ASCII.
+    % The UTF-8 code units. A long well-formed string is a chunk of its own and
+    % is not copied until the builder is packed; any other is consed onto the
+    % open run, with no list of its code units first unless it has a code point
+    % past ASCII or a code unit that is no code point's. Where a code unit is
+    % not a UTF-8 byte (a grade whose strings are not UTF-8), every string
+    % takes the second path.
     %
 put_string_always(Num, S, !B) :-
     N = string.count_utf8_code_units(S),
     put_tag(Num, wt_len, !B),
     put_varint(uint64.cast_from_int(N), !B),
-    !.B = builder(Chunks, Rev0, Len),
-    ( if string.all_match(ascii_char, S) then
-        Rev = string.foldl(cons_ascii, S, Rev0)
+    ( if
+        N >= 16,
+        string.count_code_units(S) = N,
+        string.is_well_formed(S)
+    then
+        !:B = builder(cord.snoc(sealed(!.B), text(S)), [], !.B ^ b_len + N)
     else
-        string.to_utf8_code_unit_list(S, Codes),
-        Rev = list.foldl(cons_code_unit, Codes, Rev0)
-    ),
-    !:B = builder(Chunks, Rev, Len + N).
+        !.B = builder(Chunks, Rev0, Len),
+        ( if string.all_match(ascii_char, S) then
+            Rev = string.foldl(cons_ascii, S, Rev0)
+        else
+            string.to_utf8_code_unit_list(S, Codes),
+            Rev = list.foldl(cons_code_unit, Codes, Rev0)
+        ),
+        !:B = builder(Chunks, Rev, Len + N)
+    ).
 
     % An ill-formed sequence reads as U+FFFD, so such a string keeps its bytes through
     % the code-unit path.
@@ -791,5 +1060,348 @@ put_fixed_loop(V, N, !B) :-
         put_byte(uint8.cast_from_int(uint64.cast_to_int(V /\ 0xFFu64)), !B),
         put_fixed_loop(V >> 8, N - 1, !B)
     ).
+
+%-----------------------------------------------------------------------------%
+% A buffer written in place
+%-----------------------------------------------------------------------------%
+
+    % The buffer is its bitmap alone, so a write allocates nothing: the first
+    % `header` bytes hold the count of bytes written, least significant first,
+    % and the bytes written follow them. The bitmap's size less `header` is the
+    % capacity.
+    %
+:- type wbuf
+    --->    wbuf(bitmap).
+
+:- type message_mark
+    --->    message_mark(int).          % the length byte's position
+
+:- func header = int.
+
+header = 8.
+
+    % The capacity before the first doubling.
+    %
+:- func initial_capacity = int.
+
+initial_capacity = 4096.
+
+init_wbuf = wbuf(bitmap.init((header + initial_capacity) * 8)).
+
+wbuf_length(wbuf(BM)) = count(BM).
+
+    % The bytes written are moved down over the count, in place, and the
+    % bitmap is cut to them without a copy.
+    %
+wbuf_bitmap(wbuf(BM0)) = BM :-
+    N = count(BM0),
+    move_down(0, N, BM0, BM1),
+    BM = bitmap.shrink_without_copying(BM1, N * 8).
+
+:- func count(bitmap) = int.
+
+count(BM) = count_from(BM, header - 1, 0).
+
+:- func count_from(bitmap, int, int) = int.
+
+count_from(BM, I, Acc) =
+    ( if I < 0 then
+        Acc
+    else
+        count_from(BM, I - 1, (Acc << 8) \/ uint8.cast_to_int(
+            bitmap.get_uint8(BM, I)))
+    ).
+
+:- pred set_count(int::in, bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+set_count(N, !BM) :-
+    set_count_from(0, N, !BM).
+
+:- pred set_count_from(int::in, int::in, bitmap::bitmap_di, bitmap::bitmap_uo)
+    is det.
+
+set_count_from(I, N, !BM) :-
+    ( if I >= header then
+        true
+    else
+        bitmap.set_uint8(I, uint8.cast_from_int(N /\ 0xFF), !BM),
+        set_count_from(I + 1, N >> 8, !BM)
+    ).
+
+    % Each of the `N` bytes written, from the first, `header` places down.
+    %
+:- pred move_down(int::in, int::in, bitmap::bitmap_di, bitmap::bitmap_uo)
+    is det.
+
+move_down(I, N, !BM) :-
+    ( if I >= N then
+        true
+    else
+        Byte = bitmap.get_uint8(!.BM, header + I),
+        bitmap.set_uint8(I, Byte, !BM),
+        move_down(I + 1, N, !BM)
+    ).
+
+    % Room for `More` bytes past the `N` written: the capacity doubles, or grows
+    % to what is asked where that is more.
+    %
+:- pred ensure(int::in, int::out, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+ensure(More, N, wbuf(BM0), wbuf(BM)) :-
+    N = count(BM0),
+    Cap = bitmap.det_num_bytes(BM0) - header,
+    ( if N + More =< Cap then
+        BM = BM0
+    else
+        BM = bitmap.resize(BM0, (header + int.max(2 * Cap, N + More)) * 8, no)
+    ).
+
+wbuf_put_byte(Byte, !W) :-
+    ensure(1, N, !W),
+    !.W = wbuf(BM0),
+    bitmap.set_uint8(header + N, Byte, BM0, BM1),
+    set_count(N + 1, BM1, BM),
+    !:W = wbuf(BM).
+
+wbuf_put_bytes(Bytes, !W) :-
+    ensure(list.length(Bytes), N0, !W),
+    !.W = wbuf(BM0),
+    fill_forward(Bytes, header + N0, End, BM0, BM1),
+    set_count(End - header, BM1, BM),
+    !:W = wbuf(BM).
+
+wbuf_put_varint(V, !W) :-
+    ensure(varint_size(V), N0, !W),
+    !.W = wbuf(BM0),
+    fill_varint(V, header + N0, End, BM0, BM1),
+    set_count(End - header, BM1, BM),
+    !:W = wbuf(BM).
+
+    % How many bytes `put_varint` writes for `V`.
+    %
+:- func varint_size(uint64) = int.
+
+varint_size(V) = ( if V < 0x80u64 then 1 else 1 + varint_size(V >> 7) ).
+
+    % `V`'s varint bytes, as `put_varint` writes them, into the bitmap at `Pos`;
+    % `End` is the position past them.
+    %
+:- pred fill_varint(uint64::in, int::in, int::out,
+                    bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+fill_varint(V, Pos, End, !BM) :-
+    ( if V < 0x80u64 then
+        bitmap.set_uint8(Pos, uint8.cast_from_int(uint64.cast_to_int(V)), !BM),
+        End = Pos + 1
+    else
+        bitmap.set_uint8(Pos, uint8.cast_from_int(uint64.cast_to_int(
+            (V /\ 0x7Fu64) \/ 0x80u64)), !BM),
+        fill_varint(V >> 7, Pos + 1, End, !BM)
+    ).
+
+wbuf_put_tag(Num, WT, !W) :-
+    wire_type_code(WT, Code),
+    wbuf_put_varint((uint32.cast_to_uint64(Num) << 3) \/ Code, !W).
+
+wbuf_put_delimited(Num, Bytes, !W) :-
+    wbuf_put_tag(Num, wt_len, !W),
+    wbuf_put_varint(uint64.cast_from_int(list.length(Bytes)), !W),
+    wbuf_put_bytes(Bytes, !W).
+
+wbuf_put_string(Num, S, !W) :-
+    ( if S = "" then true else wbuf_put_string_always(Num, S, !W) ).
+
+    % The UTF-8 code units, as `put_string_always` writes them: a well-formed
+    % string a code point at a time, straight into the buffer, and any other
+    % through its code unit list.
+    %
+wbuf_put_string_always(Num, S, !W) :-
+    N = string.count_utf8_code_units(S),
+    wbuf_put_tag(Num, wt_len, !W),
+    wbuf_put_varint(uint64.cast_from_int(N), !W),
+    wbuf_put_text(S, N, !W).
+
+wbuf_put_strings(Num, Ss, !W) :-
+    N = list.foldl((func(S, Acc) = Acc + string.count_utf8_code_units(S)),
+        Ss, 0),
+    ( if N = 0 then
+        true
+    else
+        wbuf_put_tag(Num, wt_len, !W),
+        wbuf_put_varint(uint64.cast_from_int(N), !W),
+        list.foldl(
+            ( pred(S::in, W0::wbuf_di, W1::wbuf_uo) is det :-
+                wbuf_put_text(S, string.count_utf8_code_units(S), W0, W1)
+            ), Ss, !W)
+    ).
+
+    % `S`'s `N` UTF-8 code units, with no tag or length.
+    %
+:- pred wbuf_put_text(string::in, int::in, wbuf::wbuf_di, wbuf::wbuf_uo)
+    is det.
+
+wbuf_put_text(S, N, !W) :-
+    ensure(N, Written, !W),
+    !.W = wbuf(BM0),
+    Pos0 = header + Written,
+    ( if
+        string.count_code_units(S) = N,
+        string.is_well_formed(S)
+    then
+        string.foldl2(fill_code_point, S, Pos0, Pos, BM0, BM1)
+    else
+        string.to_utf8_code_unit_list(S, Codes),
+        fill_forward(list.map(uint8.cast_from_int, Codes), Pos0, Pos, BM0, BM1)
+    ),
+    ( if Pos = Pos0 + N then
+        set_count(Written + N, BM1, BM),
+        !:W = wbuf(BM)
+    else
+        unexpected($pred, "a string's UTF-8 is not its UTF-8 code unit count")
+    ).
+
+wbuf_put_uint32(Num, V, !W) :-
+    ( if V = 0u32 then
+        true
+    else
+        wbuf_put_tag(Num, wt_varint, !W),
+        wbuf_put_varint(uint32.cast_to_uint64(V), !W)
+    ).
+
+wbuf_put_uint64(Num, V, !W) :-
+    ( if V = 0u64 then
+        true
+    else
+        wbuf_put_tag(Num, wt_varint, !W),
+        wbuf_put_varint(V, !W)
+    ).
+
+wbuf_put_uint64_always(Num, V, !W) :-
+    wbuf_put_tag(Num, wt_varint, !W),
+    wbuf_put_varint(V, !W).
+
+wbuf_put_bool(Num, Bool, !W) :-
+    (
+        Bool = no
+    ;
+        Bool = yes,
+        wbuf_put_tag(Num, wt_varint, !W),
+        wbuf_put_varint(1u64, !W)
+    ).
+
+wbuf_put_bool_always(Num, Bool, !W) :-
+    wbuf_put_tag(Num, wt_varint, !W),
+    ( Bool = yes, wbuf_put_varint(1u64, !W)
+    ; Bool = no, wbuf_put_varint(0u64, !W)
+    ).
+
+wbuf_put_int32(Num, V, !W) :-
+    ( if V = 0 then
+        true
+    else
+        wbuf_put_tag(Num, wt_varint, !W),
+        wbuf_put_varint(uint64.cast_from_int(V), !W)
+    ).
+
+wbuf_put_int64(Num, V, !W) :-
+    ( if V = 0i64 then
+        true
+    else
+        wbuf_put_tag(Num, wt_varint, !W),
+        wbuf_put_varint(uint64.cast_from_int64(V), !W)
+    ).
+
+wbuf_put_int64_always(Num, V, !W) :-
+    wbuf_put_tag(Num, wt_varint, !W),
+    wbuf_put_varint(uint64.cast_from_int64(V), !W).
+
+    % Omits +0.0 on the bit pattern, as `put_double` does: -0.0 is written.
+    %
+wbuf_put_double(Num, F, !W) :-
+    Bits = bits_of_float(F),
+    ( if Bits = 0u64 then
+        true
+    else
+        wbuf_put_tag(Num, wt_fixed64, !W),
+        wbuf_put_fixed64(Bits, !W)
+    ).
+
+wbuf_put_double_always(Num, F, !W) :-
+    wbuf_put_tag(Num, wt_fixed64, !W),
+    wbuf_put_fixed64(bits_of_float(F), !W).
+
+    % `put_fixed64`'s bytes: the eight, least significant first.
+    %
+:- pred wbuf_put_fixed64(uint64::in, wbuf::wbuf_di, wbuf::wbuf_uo) is det.
+
+wbuf_put_fixed64(V, !W) :-
+    ensure(8, N0, !W),
+    !.W = wbuf(BM0),
+    fill_fixed(V, 8, header + N0, BM0, BM1),
+    set_count(N0 + 8, BM1, BM),
+    !:W = wbuf(BM).
+
+:- pred fill_fixed(uint64::in, int::in, int::in,
+                   bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+fill_fixed(V, N, Pos, !BM) :-
+    ( if N =< 0 then
+        true
+    else
+        bitmap.set_uint8(Pos,
+            uint8.cast_from_int(uint64.cast_to_int(V /\ 0xFFu64)), !BM),
+        fill_fixed(V >> 8, N - 1, Pos + 1, !BM)
+    ).
+
+wbuf_put_builder(B, !W) :-
+    Len = B ^ b_len,
+    ensure(Len, N0, !W),
+    !.W = wbuf(BM0),
+    fill_chunks(cord.list(sealed(B)), header + N0, BM0, BM1),
+    set_count(N0 + Len, BM1, BM),
+    !:W = wbuf(BM).
+
+wbuf_put_message(Num, Body, !W) :-
+    wbuf_put_tag(Num, wt_len, !W),
+    wbuf_put_varint(uint64.cast_from_int(builder_length(Body)), !W),
+    wbuf_put_builder(Body, !W).
+
+begin_message(Num, message_mark(Mark), !W) :-
+    wbuf_put_tag(Num, wt_len, !W),
+    Mark = wbuf_length(!.W),
+    wbuf_put_byte(0u8, !W).
+
+    % The body's length into the byte `begin_message` left. A length past 127
+    % needs more bytes than that one, so the body moves up by the difference
+    % first, from its last byte down.
+    %
+end_message(message_mark(Mark), !W) :-
+    Len = uint64.cast_from_int(wbuf_length(!.W) - Mark - 1),
+    Extra = varint_size(Len) - 1,
+    ensure(Extra, N0, !W),
+    !.W = wbuf(BM0),
+    move_up(header + N0 - 1, header + Mark + 1, Extra, BM0, BM1),
+    fill_varint(Len, header + Mark, _, BM1, BM2),
+    set_count(N0 + Extra, BM2, BM),
+    !:W = wbuf(BM).
+
+    % The bytes from `I` down to `Lo`, each `K` places up.
+    %
+:- pred move_up(int::in, int::in, int::in,
+                bitmap::bitmap_di, bitmap::bitmap_uo) is det.
+
+move_up(I, Lo, K, !BM) :-
+    ( if K = 0 ; I < Lo then
+        true
+    else
+        Byte = bitmap.get_uint8(!.BM, I),
+        bitmap.set_uint8(I + K, Byte, !BM),
+        move_up(I - 1, Lo, K, !BM)
+    ).
+
+wbuf_overwrite(Pos, Bytes, !W) :-
+    !.W = wbuf(BM0),
+    fill_forward(Bytes, header + Pos, _, BM0, BM),
+    !:W = wbuf(BM).
 
 %-----------------------------------------------------------------------------%

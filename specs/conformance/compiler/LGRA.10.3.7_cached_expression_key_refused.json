@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.10.3.7_cached_expression_key_refused",
+    "clauses": ["LGRA.9.8.2"],
+    "category": "compiler",
+    "scenario": "[LGRA.10.3.7]: a read key that is not a `STRING_LIT` at all is refused as one with an interpolation site is. `let c = cached(d.device)` reads the cache under a slot's value, the whole right-hand side of a `let` as [LGRA.9.8.2] admits the read, so the program is refused with DS_VALIDATE_DYNAMIC_IDENT_KWARG at the read, and with no other code. The rest of the rule is `LGRA.9.8.2_cached_bound_by_a_let_compiles`'s, which compiles with the literal key `\"k\"`. A compiler that refuses only an interpolated key, or lowers any `String` key, compiles the program. PATH PINNED: `dsc.validate.lgra_10_3_7_cached_read_key` over the `let`'s expression, finding a key that is no `ex_string`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: Int key\n    device: String mutable\n\nschema Out scope ttl 1_h:\n    s: String\n\nrule r:\n    Reading d\n->\n    let c = cached(d.device)\n    emit Out s: c ?? \"none\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_DYNAMIC_IDENT_KWARG"
+    }
+}

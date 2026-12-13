@@ -20,10 +20,13 @@
  *
  * THE SOURCES. A Float operand is a value a Float operation takes, and it
  * came into the runtime by one of the paths the spec names:
- *   - a value stored by a host assert, a call argument, a `FactExternal` or a
- *     replayed fact body ([LEXP.4.2]: NaN is refused on every path into a
- *     slot, `DS_ERR_NAN_REJECTED`; [RFCS.23.2]'s `Arg` and a replayed
- *     `FactAssert` reach the same refusal);
+ *   - a value stored by a host assert, a call argument or a `FactExternal`
+ *     ([LEXP.4.2]: NaN is refused on every path into a slot,
+ *     `DS_ERR_NAN_REJECTED`; [RFCS.23.2]'s `Arg` reaches the same refusal);
+ *   - a `Float` field of a recorded fact body ([RFCS.6.3]: a reader refuses
+ *     with `DS_ERR_PARSE` a body in which such a field's 64 bits are a NaN,
+ *     of any payload, and reads the field as no other value, so the body
+ *     reaches no assert);
  *   - a number a host hands a slot's unit conversion, which computes on it
  *     and stores it nowhere ([NFCT.1.4.6]: `ds_schema_slot_to_stored` and
  *     `ds_schema_slot_from_stored` refuse a NaN with `DS_ERR_NAN_REJECTED`
@@ -55,16 +58,24 @@
  * NaN in a `double` field, a cheap structural need of [RDSC.9.9]'s kind. The
  * refusal is a clause here like the others, and the claim holds on the spec
  * alone; `rdsc_9_10__dropped_admits_signalling` runs the model without it.
- * Whether each loader refuses is the Implementer's; this model is of the spec.
+ * Whether each loader refuses is a fact about the code; this model is of the
+ * spec.
+ *
+ * THE RECORDED BODY. [RFCS.6.3]'s refusal at the read is the one gate the
+ * model draws for a recorded fact body. A reader that handed such a value on
+ * would make the recorded assert again ([LFST.9.2]) and meet [LEXP.4.2]'s
+ * refusal at the slot; the model draws one gate for each source and not that
+ * second one. So `rfcs_6_3__dropped_admits_signalling` shows that the check
+ * rests on the read's refusal, and not that the spec has no other.
  *
  * WHAT IT DOES NOT CHECK. [NDET.1.4]'s second kind of operand, one the engine
  * refuses before the operation, as it refuses a `Float` with no `Int` before
  * converting it ([LCST.4.5.4], [LEXP.3.2.1]): a refusal at an operation and
  * not a property of the sources, and float_to_int.als's. That the code has
- * no other entry for bits into a double: that is the census the Implementer
- * writes under §12.4, mapping every such site of both runtimes to one of
- * these sources and failing on an unmapped one. That CORE-MATH and musl's
- * `fma` build no NaN from a bit pattern: read, not checked (no `nans`
+ * no other entry for bits into a double: that is a census of the code,
+ * mapping every such site of both runtimes to one of these sources and
+ * failing on an unmapped one; this model reads no code. That CORE-MATH and
+ * musl's `fma` build no NaN from a bit pattern: read, not checked (no `nans`
  * constructor and no signalling pattern in the pinned sources). That
  * negation, which IEEE 754 §5.5.1 treats as a copy and which keeps a
  * signalling NaN signalling, ever meets one: it cannot, by this model, since
@@ -76,11 +87,12 @@
  * operations, each a signalling NaN on the strength of the one before it.
  *
  * TEETH, run with the check. Each clause is a predicate, the check assumes
- * all six (`ndet_1_4__admitted_sources`), and for each clause a `run` assumes
- * the other five and must find a signalling operand at every source that
- * clause gates:
+ * them all (`ndet_1_4__admitted_sources`), and for each clause a `run` assumes
+ * the others and must find a signalling operand at every source that clause
+ * gates:
  *   lexp_4_2__dropped_admits_signalling     a host assert, a call argument,
- *                                           a `FactExternal`, a replayed fact;
+ *                                           a `FactExternal`;
+ *   rfcs_6_3__dropped_admits_signalling     a recorded fact body's field;
  *   nfct_1_4_6__dropped_admits_signalling   a host's number at a conversion;
  *   lcst_4_5_8__dropped_admits_signalling   a parsed text;
  *   lgra_5_8_10__dropped_admits_signalling  a `Json` float;
@@ -111,8 +123,8 @@ fun lexp_4_2__nan: set lexp_4_2__class { QuietNaN + SignallingNaN }
 //@spec [NDET.1.4]
 // Where a Float operand came from: the paths by which bits or text become a
 // Float in either runtime (the header). The stored-value paths of [LEXP.4.2]
-// -- a host assert, a call argument, a `FactExternal` ([RFCS.23.2]), a
-// replayed fact body ([RFCS.6.3], asserted as a host assert is); a number a
+// -- a host assert, a call argument, a `FactExternal` ([RFCS.23.2]); a `Float`
+// field of a recorded fact body, read from its bits ([RFCS.6.3]); a number a
 // host hands a slot's unit conversion ([NFCT.1.4.6]); `String :: Float?`
 // ([LCST.4.5.8]); a float a `Json` value holds, however the value came into
 // being ([LGRA.5.8.10]); the result of a Float operation, or of a conversion
@@ -148,17 +160,29 @@ fact ldet_3_6_2__derivations {
 // The sources the clause's refusal gates: the paths into a slot, and the call
 // argument.
 fun lexp_4_2__slot_paths: set ndet_1_4__source {
-  HostAssert + CallArgument + ExternalFact + ReplayedFact
+  HostAssert + CallArgument + ExternalFact
 }
 
 //@spec [LEXP.4.2]
 // "NaN must never enter working memory ... what is refused is storing one in
 // a slot, on every path into one": a host assert (`DS_ERR_NAN_REJECTED`), a
-// call argument ("refuses the call with `DS_ERR_NAN_REJECTED`"), a
-// `FactExternal` and a replayed fact, which reach the same refusal.
+// call argument ("refuses the call with `DS_ERR_NAN_REJECTED`"), and a
+// `FactExternal`, which reaches the same refusal.
 pred lexp_4_2__slot_paths_refuse_nan {
   all o: ndet_1_4__operand |
     o.source in lexp_4_2__slot_paths implies o.class not in lexp_4_2__nan
+}
+
+//@spec [RFCS.6.3]
+// "A `Float` field holds no NaN. A reader must refuse with `DS_ERR_PARSE` a
+// body in which a `Float` field's 64 bits are a NaN, of any payload, quiet or
+// signalling ... It must not read such a field as another value. An infinity
+// is not refused": an operand from a recorded fact body's field is finite or
+// an infinity. The body is refused at the read and reaches no assert, so the
+// gate of this source is the read and not [LEXP.4.2]'s slot. The refusal's
+// code is not modelled.
+pred rfcs_6_3__reader_refuses_nan {
+  all o: ndet_1_4__operand | o.source = ReplayedFact implies o.class not in lexp_4_2__nan
 }
 
 //@spec [NFCT.1.4.6]
@@ -215,7 +239,8 @@ pred rdsc_9_10__loader_refuses_nan {
 // admits them, each under its own clause. A clause added here is added to
 // every `__dropped_admits_signalling` run but its own.
 pred ndet_1_4__admitted_sources {
-  lexp_4_2__slot_paths_refuse_nan and nfct_1_4_6__conversion_refuses_nan
+  lexp_4_2__slot_paths_refuse_nan and rfcs_6_3__reader_refuses_nan
+    and nfct_1_4_6__conversion_refuses_nan
     and lcst_4_5_8__parse_yields_no_nan and lgra_5_8_10__json_float_is_finite
     and ldet_3_6_2__results_are_quiet and rdsc_9_10__loader_refuses_nan
 }
@@ -254,7 +279,7 @@ assert ndet_1_4__no_signalling_operand {
 check ndet_1_4__no_signalling_operand for 10
 
 // ── teeth: each clause is needed ─────────────────────────────────────────────
-// One run per clause: the other five hold, and every source that clause gates
+// One run per clause: the others hold, and every source that clause gates
 // hands over a signalling NaN. At the check's scope.
 
 //@derives [LEXP.4.2]
@@ -262,11 +287,22 @@ check ndet_1_4__no_signalling_operand for 10
 // NaN: "the refusal at the slot is what keeps it out", and no other clause
 // gates these sources.
 run lexp_4_2__dropped_admits_signalling {
-  nfct_1_4_6__conversion_refuses_nan and lcst_4_5_8__parse_yields_no_nan
-    and lgra_5_8_10__json_float_is_finite and ldet_3_6_2__results_are_quiet
-    and rdsc_9_10__loader_refuses_nan
+  rfcs_6_3__reader_refuses_nan and nfct_1_4_6__conversion_refuses_nan
+    and lcst_4_5_8__parse_yields_no_nan and lgra_5_8_10__json_float_is_finite
+    and ldet_3_6_2__results_are_quiet and rdsc_9_10__loader_refuses_nan
   all s: lexp_4_2__slot_paths |
     some o: ndet_1_4__operand | o.source = s and o.class = SignallingNaN
+} for 10
+
+//@derives [RFCS.6.3]
+// WITHOUT THE READER'S REFUSAL a recorded fact body's `Float` field hands over
+// a signalling NaN: a reader that takes the bits as they are holds one. The
+// one gate the model draws for this source (the header, THE RECORDED BODY).
+run rfcs_6_3__dropped_admits_signalling {
+  lexp_4_2__slot_paths_refuse_nan and nfct_1_4_6__conversion_refuses_nan
+    and lcst_4_5_8__parse_yields_no_nan and lgra_5_8_10__json_float_is_finite
+    and ldet_3_6_2__results_are_quiet and rdsc_9_10__loader_refuses_nan
+  some o: ndet_1_4__operand | o.source = ReplayedFact and o.class = SignallingNaN
 } for 10
 
 //@derives [NFCT.1.4.6]
@@ -274,9 +310,9 @@ run lexp_4_2__dropped_admits_signalling {
 // conversion as a signalling NaN: [LEXP.4.2] gates what is stored, and this
 // number is not.
 run nfct_1_4_6__dropped_admits_signalling {
-  lexp_4_2__slot_paths_refuse_nan and lcst_4_5_8__parse_yields_no_nan
-    and lgra_5_8_10__json_float_is_finite and ldet_3_6_2__results_are_quiet
-    and rdsc_9_10__loader_refuses_nan
+  lexp_4_2__slot_paths_refuse_nan and rfcs_6_3__reader_refuses_nan
+    and lcst_4_5_8__parse_yields_no_nan and lgra_5_8_10__json_float_is_finite
+    and ldet_3_6_2__results_are_quiet and rdsc_9_10__loader_refuses_nan
   some o: ndet_1_4__operand | o.source = HostConversion and o.class = SignallingNaN
 } for 10
 
@@ -284,9 +320,9 @@ run nfct_1_4_6__dropped_admits_signalling {
 // WITHOUT `null` FOR A NaN SPELLING nothing keeps the parse from handing over
 // a signalling NaN.
 run lcst_4_5_8__dropped_admits_signalling {
-  lexp_4_2__slot_paths_refuse_nan and nfct_1_4_6__conversion_refuses_nan
-    and lgra_5_8_10__json_float_is_finite and ldet_3_6_2__results_are_quiet
-    and rdsc_9_10__loader_refuses_nan
+  lexp_4_2__slot_paths_refuse_nan and rfcs_6_3__reader_refuses_nan
+    and nfct_1_4_6__conversion_refuses_nan and lgra_5_8_10__json_float_is_finite
+    and ldet_3_6_2__results_are_quiet and rdsc_9_10__loader_refuses_nan
   some o: ndet_1_4__operand | o.source = TextParse and o.class = SignallingNaN
 } for 10
 
@@ -294,9 +330,9 @@ run lcst_4_5_8__dropped_admits_signalling {
 // WITHOUT THE FINITE `Json` FLOAT nothing keeps a `Json` value from handing
 // over a signalling NaN.
 run lgra_5_8_10__dropped_admits_signalling {
-  lexp_4_2__slot_paths_refuse_nan and nfct_1_4_6__conversion_refuses_nan
-    and lcst_4_5_8__parse_yields_no_nan and ldet_3_6_2__results_are_quiet
-    and rdsc_9_10__loader_refuses_nan
+  lexp_4_2__slot_paths_refuse_nan and rfcs_6_3__reader_refuses_nan
+    and nfct_1_4_6__conversion_refuses_nan and lcst_4_5_8__parse_yields_no_nan
+    and ldet_3_6_2__results_are_quiet and rdsc_9_10__loader_refuses_nan
   some o: ndet_1_4__operand | o.source = JsonFloat and o.class = SignallingNaN
 } for 10
 
@@ -305,9 +341,9 @@ run lgra_5_8_10__dropped_admits_signalling {
 // yields a signalling NaN: the sources' clauses do not keep an operation from
 // making one.
 run ldet_3_6_2__dropped_admits_signalling {
-  lexp_4_2__slot_paths_refuse_nan and nfct_1_4_6__conversion_refuses_nan
-    and lcst_4_5_8__parse_yields_no_nan and lgra_5_8_10__json_float_is_finite
-    and rdsc_9_10__loader_refuses_nan
+  lexp_4_2__slot_paths_refuse_nan and rfcs_6_3__reader_refuses_nan
+    and nfct_1_4_6__conversion_refuses_nan and lcst_4_5_8__parse_yields_no_nan
+    and lgra_5_8_10__json_float_is_finite and rdsc_9_10__loader_refuses_nan
   some o: ndet_1_4__operand |
     o.source = Operation and o.class = SignallingNaN and SignallingNaN not in o.inputs.class
 } for 10
@@ -316,8 +352,8 @@ run ldet_3_6_2__dropped_admits_signalling {
 // WITHOUT THE LOADER'S REFUSAL an artefact's `double` field hands over a
 // signalling NaN: a runtime that takes the bits as they are computes on one.
 run rdsc_9_10__dropped_admits_signalling {
-  lexp_4_2__slot_paths_refuse_nan and nfct_1_4_6__conversion_refuses_nan
-    and lcst_4_5_8__parse_yields_no_nan and lgra_5_8_10__json_float_is_finite
-    and ldet_3_6_2__results_are_quiet
+  lexp_4_2__slot_paths_refuse_nan and rfcs_6_3__reader_refuses_nan
+    and nfct_1_4_6__conversion_refuses_nan and lcst_4_5_8__parse_yields_no_nan
+    and lgra_5_8_10__json_float_is_finite and ldet_3_6_2__results_are_quiet
   some o: ndet_1_4__operand | o.source = ArtefactLiteral and o.class = SignallingNaN
 } for 10

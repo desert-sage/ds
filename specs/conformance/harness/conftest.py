@@ -176,7 +176,6 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
                     "outcome": _PYTEST_OUTCOME.get(f"{t.category}/{t.id}"),
                     "detail": r.detail,
                     "platform_dependent": t.platform_dependent,
-                    "deprecated": t.deprecated,
                     "coverage": (
                         r.artefacts.get("coverage")
                         if r.artefacts else None

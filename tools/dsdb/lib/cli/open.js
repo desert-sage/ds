@@ -16,6 +16,7 @@ import { OpError } from "../api/ops.js";
 import { emptyProgram, openSession as openBytes, sniff } from "../api/open.js";
 import { fileProblem } from "../core/files.js";
 import { Fenced } from "./fence.js";
+import { replaceFile } from "./replace.js";
 
 /** @import { Target } from "@ds-lang/ds" */
 /** @import { Load, Opened, Say } from "../api/ops.js" */
@@ -266,7 +267,7 @@ export async function openSession({ kinds, search, follow = false, width, fence 
                      * @param {string} path
                      * @param {Uint8Array} bytes
                      */
-                    write: (path, bytes) => writeFileSync(fence === null ? path : fence.writable(path), bytes) };
+                    write: (path, bytes) => replaceFile(fence === null ? path : fence.writable(path), bytes) };
     const name = trace?.name;
     const reread = follow && name !== undefined ? () => new Uint8Array(read(name)) : null;
     const opened = openBytes({ ds, dsc, trace, compiled, src, empty, ports, reread, width, facts, banner }, say, prog);

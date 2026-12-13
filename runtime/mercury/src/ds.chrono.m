@@ -190,6 +190,12 @@
 
 :- pred read_wall_clock(wall_reading::out, io::di, io::uo) is det.
 
+    % The second reading's monotonic part is past the first's: the part
+    % `clock_observe` moves a live clock's source by. The wall part can differ
+    % while this fails.
+    %
+:- pred reading_moved(wall_reading::in, wall_reading::in) is semidet.
+
     % Moves a live clock's source; not a sample. Fails on a mock clock. The first
     % reading anchors the monotonic clock at its current instant; later readings
     % move it by the time since, never backward. The wall part may move either
@@ -449,6 +455,9 @@ clock_wall_unset(C0, C) :-
 
 read_wall_clock(wall_reading(Mono, Wall), !IO) :-
     both_clocks_ns(Mono, Wall, !IO).
+
+reading_moved(wall_reading(Mono0, _), wall_reading(Mono1, _)) :-
+    Mono1 > Mono0.
 
     % A promise ledger entry: the read happens in `io` order and depends on
     % nothing else. One call, since [LTIM.2.8.4] samples the two together.

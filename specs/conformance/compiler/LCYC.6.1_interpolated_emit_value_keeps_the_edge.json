@@ -1,0 +1,10 @@
+{
+    "id": "LCYC.6.1_interpolated_emit_value_keeps_the_edge",
+    "category": "compiler",
+    "scenario": "[LCYC.6.1] drops an edge only for an emitted value that is a literal, and a string with an interpolation site is not one. `make` matches `Trig t` and emits `Kind kind: \"x{t.n}\"`; `back` matches `Kind k where k.kind == \"x1\"` and emits `Trig n: 1`, which `make` matches. When `t.n` is 1 the emitted kind is \"x1\", so the two rules are one SCC that consumes what it produces, and [LCYC.3.1.1] refuses it with DS_VALIDATE_RULE_CYCLE. PATH PINNED: `dsc.cycle.lcyc_6_1_literal_of` on an `emit` slot's value (`emitted_literal`), which reads an interpolated string as no literal, so the edge `make -> back` stays. The break is a literal break that compares the raw text \"x{t.n}\" with \"x1\", drops the edge and compiles a program that loops.",
+    "rules_ds": "schema Trig scope ttl 1_h:\n    n: Int\n\nschema Kind scope ttl 1_h:\n    kind: String\n\nrule make:\n    Trig t\n->\n    emit Kind kind: \"x{t.n}\"\n\nrule back:\n    Kind k where k.kind == \"x1\"\n->\n    emit Trig n: 1\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_RULE_CYCLE"
+    }
+}
