@@ -52,6 +52,7 @@ def test_status_is_the_proto_dictionary():
         Status(-204)  # retired: DS_ERR_CLIPS_ERROR, never reused
 
 
+# @spec [NERR.3.1]
 @pytest.mark.parametrize("status", [s for s in Status if s is not Status.OK], ids=lambda s: s.name)
 def test_every_status_raises_its_family(status):
     e = _error_for(int(status), "detail")
@@ -73,8 +74,11 @@ def test_every_family_is_an_error():
         assert issubclass(getattr(pyds, name), pyds.Error), name
     assert issubclass(pyds.CompileRefusedError, pyds.Error)
     assert pyds.CompileRefusedError("a.ds", "diagnostics").status is None
+    assert issubclass(pyds.InternalCompilerError, pyds.Error)
+    assert pyds.InternalCompilerError("a.ds", "reason").status is None
 
 
+# @spec [NERR.3.1]
 def test_the_input_family_is_named_for_its_category():
     """The -100..-199 band's family is InputError, named for its category ([NERR.3.1]).
 
@@ -94,6 +98,7 @@ def test_errors_survive_pickling():
     assert (r.file, r.diagnostics, r.status) == ("a.ds", "DS_X at 1:1", None)
 
 
+# @spec [NERR.3.1]
 def test_a_bad_artefact_raises_load_error():
     with pytest.raises(pyds.LoadError) as caught:
         pyds.Engine().load_dsc(b"not a dsc")
@@ -102,6 +107,7 @@ def test_a_bad_artefact_raises_load_error():
     assert str(e).startswith(f"[{int(e.status)} {e.status.name}] ")
 
 
+# @spec [NTST.3.2]
 def test_a_generic_failure_raises_error_itself():
     eng = pyds.Engine()
     eng.clock.mode = "live"

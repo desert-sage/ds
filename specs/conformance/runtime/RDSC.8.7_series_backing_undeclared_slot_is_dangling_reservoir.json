@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.8.7_series_backing_undeclared_slot_is_dangling_reservoir",
+    "category": "runtime",
+    "scenario": "[RDSC.8.7]: \"A series backing atom ([RDSC.5a]), of each of the seven kinds, names in `schema_name` a schema that some `schema_group` registers, and in `slot_name` a slot of that schema that a `Slot` atom declares\", and a loader refuses one that does not with DS_ERR_DSC_DANGLING (-506). This vector holds the reservoir to it. The harness compiles `mean sample 3` over `Reading.level`, a `Float` slot, so the artefact carries a `SeriesBackendReservoir` atom (field 316, [LSER.18.1]) whose `slot_name` (its field 2) is `level`. `runtime_error`'s `tamper: {set_field: {atom: [316, 0], path: [2], value: \"nosuch\"}}` ([RCTS.1.2.21]) writes a slot name no `Slot` atom of `Reading` declares, and re-seals `dsc_sha256` ([RDSC.3.6]). Every other field is untouched, so the body's shape is sound and the name is what is refused. This backing carries no `element_type`, so no element-type check ([RDSC.5a.5.3]) looks its slot up: only the dangling check can refuse it. Fails on: a loader whose dangling check does not reach a reservoir, which loads it, and the vector fails as unrefused; `RDSC.8.7_series_backing_undeclared_slot_is_dangling` drives the ring buffer alone. PATHS: libds's `rdsc_8_7_series_backings` in `dsc/loader.c`'s `dsc_apply`; the Mercury runtime's `rdsc_8_7_series_dangles` in `ds.dsc`'s `commit_schemas`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    level: Float mutable\n\nseries Reading.level (by: id):\n    mean sample 3\n\nrule read:\n    Reading r\n->\n    log info \"{r.mean}\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [316, 0], "path": [2], "value": "nosuch"}},
+        "code": "-506"
+    }
+}

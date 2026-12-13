@@ -74,9 +74,9 @@ def render_clause_data(data: dict[str, Any]) -> str:
 
 # A cell boundary is a pipe no backslash escapes. A pipe that is part of a
 # table's content is written `\|` in its Markdown (`[LEXP.3.9.3]`'s `\|x\|`, the
-# bitwise-or rows of `[IRET.9.7]` and `[RLOW.6.1.1]`), and splitting on every
-# pipe cut those cells in two: the row's count no longer matched the header, and
-# the whole table read as absent.
+# bitwise-or rows of `[IRET.9.7]` and `[RLOW.6.1.1]`). Splitting on every pipe
+# would cut those cells in two, so the row's count would not match the header
+# and the whole table would read as absent.
 #
 # A `data` cell is a value a tool reads ([STYL.5.3.2.1]), so it holds its pipes
 # bare: [LEXP.17.2]'s `Int | Float` is what `ds lsp` shows. The escape is the

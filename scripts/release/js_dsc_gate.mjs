@@ -11,13 +11,15 @@
 //   the same exit status, the same DS_ codes on stderr, the same stderr bytes
 //   and the same stdout bytes. A 64-bit host cannot see a defect only a 32-bit
 //   `int` has; this corpus is the one that would.
-// - The scale program (SCALE_REF_DIR): one library of 140 KB or more, which
-//   neither corpus comes near. The wasm32 grade has no collector and a fixed
-//   heap. Exit 0 and the same bytes.
+// - The scale program (SCALE_REF_DIR): one library large enough that neither
+//   corpus comes near it. The wasm32 grade has no collector, so a compile
+//   holds all it allocates in one heap. At the runtime's own heap
+//   (DSC_DEFAULT_HEAP) it must overflow, so the case is past that heap; at the
+//   heap the runner sizes for it, exit 0 and the same bytes.
 // - The heap check's negative fixture (OVERFLOW_DIR): a program far past
-//   that heap. Exit 3, an internal compiler error ([RCLI.3.1]),
-//   "heap overflow" on stderr and no artefact; a trap, another status or an
-//   artefact fails it.
+//   the runtime's own heap, run at that heap. Exit 3, an internal compiler
+//   error ([RCLI.3.1]), "heap overflow" on stderr and no artefact; a trap,
+//   another status or an artefact fails it.
 //
 // One junit testcase per compile, so the lane's report names what differs.
 //
@@ -30,7 +32,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { runDsc } from "../../bindings/js/lib/dsc-wasm.js";
+import { DSC_DEFAULT_HEAP, runDsc } from "../../bindings/js/lib/dsc-wasm.js";
 
 const [module, wasmPath, ref, cref, sref, oref, junit, corpus] = process.argv.slice(2);
 if (!corpus) {
@@ -180,15 +182,33 @@ for (const name of cnames) {
 // ── the scale program ────────────────────────────────────────────────────────
 // The argv and files are the native step's (`scale_reference`): `main.ds` and
 // the library `big.ds`, under the directory the argv's `-L` names.
+// First at the runtime's own heap, where it must overflow: a scale program
+// that fits there would leave the runner's sizing untested.
 const scale = JSON.parse(readFileSync(join(sref, "inputs.json"), "utf8"));
+const scaleDir = scale.argv[scale.argv.indexOf("-L") + 1];
+const scaleFiles = Object.fromEntries(scale.files.map(
+    (f) => [`${scaleDir}/${f}`, new Uint8Array(readFileSync(join(sref, f)))]));
 {
     const t = Date.now();
     let why = null;
     try {
-        const dir = scale.argv[scale.argv.indexOf("-L") + 1];
-        const files = Object.fromEntries(scale.files.map(
-            (f) => [`${dir}/${f}`, new Uint8Array(readFileSync(join(sref, f)))]));
-        const got = await runDsc(compiler, scale.argv, { files, wasmBinary, program: scale.program });
+        const got = await runDsc(compiler, scale.argv, { files: scaleFiles, wasmBinary, program: scale.program,
+                                                         heapSize: DSC_DEFAULT_HEAP });
+        if (got.status === 0)
+            why = `compiled ${scale.source_bytes} source bytes at the runtime's own heap, so the scale case`
+                + " does not test the runner's sizing; raise SCALE_BYTES in scripts/release/js_dsc_build.py";
+        else if (got.status !== 3 || !got.stderr.includes("heap overflow"))
+            why = `exit ${got.status} at the runtime's own heap, not 3 with "heap overflow"\n${got.stderr}`;
+    } catch (err) {
+        why = `the runner threw: ${err?.stack ?? err}`;
+    }
+    record("scale", `big.ds, ${scale.source_bytes} source bytes, at the runtime's own heap`, t, why);
+}
+{
+    const t = Date.now();
+    let why = null;
+    try {
+        const got = await runDsc(compiler, scale.argv, { files: scaleFiles, wasmBinary, program: scale.program });
         const native = new Uint8Array(readFileSync(join(sref, "native.dsc")));
         if (got.status !== 0) why = `exit ${got.status}, the native dsc's 0\n${got.stderr}`;
         else if (!same(native, got.stdout))
@@ -200,8 +220,9 @@ const scale = JSON.parse(readFileSync(join(sref, "inputs.json"), "utf8"));
 }
 
 // ── past the heap ────────────────────────────────────────────────────────────
-// The wasm step wrote it (`overflow_program`). Only the wasm32 `dsc` has a
-// fixed heap, so there is no native reference: the claim is how it fails.
+// The wasm step wrote it (`overflow_program`), and it runs at the runtime's
+// own heap. Only the wasm32 `dsc` has a heap that ends a compile, so there is
+// no native reference: the claim is how it fails.
 // [RCLI.3.1]: the compiler cannot finish, so it exits 3 -- not 1, which says
 // the program was refused. The runtime's "heap overflow" is the
 // reason on stderr; `dsc.cli.rcli_3_1_run`'s exit hook makes the status.
@@ -214,10 +235,11 @@ const over = JSON.parse(readFileSync(join(oref, "inputs.json"), "utf8"));
         const dir = over.argv[over.argv.indexOf("-L") + 1];
         const files = Object.fromEntries(over.files.map(
             (f) => [`${dir}/${f}`, new Uint8Array(readFileSync(join(oref, f)))]));
-        const got = await runDsc(compiler, over.argv, { files, wasmBinary, program: over.program });
+        const got = await runDsc(compiler, over.argv, { files, wasmBinary, program: over.program,
+                                                        heapSize: DSC_DEFAULT_HEAP });
         if (got.status === 0)
-            why = `compiled ${over.source_bytes} source bytes, ${got.stdout.length} .dsc bytes: the`
-                + " heap now holds this program, so it tests nothing; raise OVERFLOW_BYTES in"
+            why = `compiled ${over.source_bytes} source bytes, ${got.stdout.length} .dsc bytes: the runtime's`
+                + " own heap now holds this program, so it tests nothing; raise OVERFLOW_BYTES in"
                 + " scripts/release/js_dsc_build.py past what it holds";
         else if (got.status !== 3)
             why = `exit ${got.status}, not 3, the internal compiler error (RCLI.3.1)\n${got.stderr}`;

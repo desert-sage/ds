@@ -39,6 +39,7 @@ def test_admission_is_libds_s_three_policies():
     ]
 
 
+# @spec [NLFC.10.2] [NCBK.2.9]
 def test_a_load_the_policy_does_not_admit_is_refused(calls_dsc):
     """The refusal is a failed load, so it spends the engine ([RDSC.9.8]).
 
@@ -56,6 +57,7 @@ def test_a_load_the_policy_does_not_admit_is_refused(calls_dsc):
         assert spent.value.status is pyds.Status.ENGINE_HALTED
 
 
+# @spec [NLFC.10.2]
 @pytest.mark.parametrize("admission", [Admission.TRUE_ONLY, Admission.EITHER])
 def test_a_load_the_policy_admits_loads(calls_dsc, admission):
     with pyds.Engine() as eng:
@@ -64,6 +66,7 @@ def test_a_load_the_policy_admits_loads(calls_dsc, admission):
         assert "ping" in eng.rules
 
 
+# @spec [NLFC.10.2]
 def test_either_lifts_a_policy_set_before_it(calls_dsc):
     with pyds.Engine() as eng:
         eng.set_admission(Capability.CALL, Admission.FALSE_ONLY)

@@ -291,7 +291,7 @@ ds_result_t ds_oa_list_add(oa_list *l, void *elem, bool rt_locked)
     return DS_OK_R;
 }
 
-bool ds_oa_list_remove(oa_list *l, void *elem)
+bool ds_oa_list_remove(oa_list *l, const void *elem)
 {
     for (uint32_t i = 0; i < l->n; i++) {
         void **slot = (i < OA_LIST_INLINE) ? &l->inl[i]

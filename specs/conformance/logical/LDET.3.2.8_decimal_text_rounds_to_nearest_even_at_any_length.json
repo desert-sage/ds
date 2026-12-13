@@ -1,0 +1,20 @@
+{
+    "id": "LDET.3.2.8_decimal_text_rounds_to_nearest_even_at_any_length",
+    "category": "logical",
+    "scenario": "[LDET.3.2.8]: decimal text becomes the binary64 value nearest the exact decimal it denotes, ties to even, whatever the number of significant digits, a cast from `String` included ([LCST.4.5]); and a Float renders as the fewest digits that parse back to it. Let u = 2^-53, half the spacing of doubles just above 1. Four strings, each cast with `::Float?` and asserted and pumped alone: a, exactly 1 + u, halfway between 1 and 1 + 2u, ties to 1, whose significand is even; b, the same text with its 55th significant digit one higher, just above halfway, rounds up to 1 + 2u; c, one lower, rounds down to 1; d, exactly 1 + 3u, halfway between 1 + 2u (odd) and 1 + 4u (even), ties up to 1 + 4u. `one` matches 1.0, `up1` 1 + 2u and `up2` 1 + 4u, and the last two render the value. Exactly [\"one a\", \"up1 b 1.0000000000000002\", \"one c\", \"up2 d 1.0000000000000004\"]. What it discriminates: a parser that reads only the first 17 significant digits takes b as 1; one that rounds ties away from zero takes a as 1 + 2u; one that rounds ties down takes d as 1 + 2u; a renderer that writes 17 digits, or the exact binary value, writes more digits than these. PATH PINNED: FN_STRING_TO_FLOAT in both runtimes, and the canonical render ([LDET.3.2.7]) through `ds_fmt_float` (libds float_fmt.c; the Mercury runtime through `ds.float_text`).",
+    "rules_ds": "schema S scope logical:\n    entity_id: String key\n    txt: String mutable\n\nrule one:\n    S s where (s.txt::Float? ?? 0.0) == 1.0\n->\n    log info \"one {s.entity_id}\"\n\nrule up1:\n    S s where (s.txt::Float? ?? 0.0) == 1.0000000000000002\n->\n    let f = s.txt::Float? ?? 0.0\n    log info \"up1 {s.entity_id} {f}\"\n\nrule up2:\n    S s where (s.txt::Float? ?? 0.0) == 1.0000000000000004\n->\n    let f = s.txt::Float? ?? 0.0\n    log info \"up2 {s.entity_id} {f}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "S", "slots": { "entity_id": "a", "txt": "1.00000000000000011102230246251565404236316680908203125" } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "S", "slots": { "entity_id": "b", "txt": "1.00000000000000011102230246251565404236316680908203126" } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "S", "slots": { "entity_id": "c", "txt": "1.00000000000000011102230246251565404236316680908203124" } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "S", "slots": { "entity_id": "d", "txt": "1.00000000000000033306690738754696212708950042724609375" } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["one a", "up1 b 1.0000000000000002", "one c", "up2 d 1.0000000000000004"]
+    }
+}

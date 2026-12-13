@@ -1,0 +1,19 @@
+{
+    "id": "RDSC.11.4_a_join_test_48_deep_loads",
+    "category": "runtime",
+    "scenario": "[RDSC.11.4] with [RDSC.11.3]'s boundary: a join test whose deepest `Expr` sits at depth 48 loads and runs. The control for `RDSC.11.4_a_join_test_100000_deep_is_semantic` and `RDSC.11.4_a_repeat_is_refused_before_a_join_test_49_deep`, on the same two edits. The harness compiles the two-pattern rule `pair`, then `runtime_fact_count`'s `tamper` list ([RCTS.1.2.21], [RCTS.1.2.31]) edits the first `BetaNode` (atom 269) and re-seals `dsc_sha256` once ([RDSC.3.6]): `set_field` with `raw` writes its join test (field 4) as 22 02 20 01, a `lit_bool true`, and `nest_expr` wraps it in 48 `not`s, so the outermost `not` is at depth 0 and the literal at 48. An even count of `not`s over true is true, so the test admits every pair. A `Reading` and a `Sensor` with one `id` are asserted and pumped: both stay live. Fails on: a loader whose limit is below 48, or that counts the join test as depth 1, refuses the load, and the fixture fails. PATHS: libds's `rdsc_11_4_gate` and `decode_expr_msg` (`dsc/rete_loader.c`), each admitting 48; the Mercury runtime's `ds.dsc_judge.rdsc_11_4_judge` and `ds.dsc_expr`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nschema Sensor scope logical:\n    id: String key\n\nrule pair:\n    Reading r\n    Sensor s where s.id == r.id\n->\n    log info \"p\"\n",
+    "expect": {
+        "kind": "runtime_fact_count",
+        "tamper": [
+            {"set_field": {"atom": [269, 0], "path": [4], "value": {"raw": "22022001"}}},
+            {"nest_expr": {"atom": [269, 0], "path": [4], "levels": 48}}
+        ],
+        "asserts": [
+            {"schema": "Reading", "slots": {"id": "a", "x": 1}},
+            {"schema": "Sensor", "slots": {"id": "a"}}
+        ],
+        "pump": true,
+        "fact_count_after": 2
+    }
+}

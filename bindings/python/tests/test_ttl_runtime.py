@@ -15,6 +15,7 @@ schema Pulse scope ttl 100ms:
 """
 
 
+# @spec [NFCT.4.1]
 def test_ttl_fact_retracts_after_window_elapses():
     """The engine's sweep retracts a ttl fact once the clock passes its TTL."""
     eng = pyds.from_source(_TTL)
@@ -31,6 +32,7 @@ def test_ttl_fact_retracts_after_window_elapses():
     assert len(eng.facts) == 0, f"ttl didn't retract stale fact: {len(eng.facts)}"
 
 
+# @spec [NFCT.5.4]
 def test_ttl_fact_retract_emits_stream_event():
     """Auto-retraction produces a fact_retract stream event, so subscribers see the lifecycle."""
     eng = pyds.from_source(_TTL)

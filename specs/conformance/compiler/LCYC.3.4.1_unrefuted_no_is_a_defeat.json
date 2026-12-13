@@ -1,0 +1,10 @@
+{
+    "id": "LCYC.3.4.1_unrefuted_no_is_a_defeat",
+    "category": "compiler",
+    "scenario": "LCYC.6.1 and LCYC.3.4.1: `s` emits `A kind: \"y\"` into `t`, which reads `A` positively with `a.kind == \"x\"` and negatively with `no A b where b.kind == \"y\"`. The literal refutes the positive pattern and not the `no` pattern. An edge into a rule with a `no` pattern on the schema is kept, and since the `no` pattern is not refuted the edge is a defeat. `t` emits `Trig n: 1`, which `s` reads, closing the cycle t -> s -> t. Refused with DS_VALIDATE_RULE_DEFEAT; DS_VALIDATE_RULE_CYCLE is not pinned absent. PATH PINNED: lcyc_6_1_dropped_edge keeping the edge, and edge_to setting the defeat flag for the unrefuted `no` pattern.",
+    "rules_ds": "schema A scope logical:\n    kind: String key\n\nschema Trig scope logical:\n    n: Int key\n\nrule t:\n    A a where a.kind == \"x\"\n    no A b where b.kind == \"y\"\n->\n    emit Trig logical n: 1\n\nrule s:\n    Trig g where g.n == 1\n->\n    emit A logical kind: \"y\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_RULE_DEFEAT"
+    }
+}

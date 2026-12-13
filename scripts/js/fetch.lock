@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+#
+# The files the JavaScript lanes download: @ds-lang/ds's check
+# (scripts/js/check.py), dsdb's (scripts/dsdb/check.py), the grammar checks
+# (scripts/release/js_build.py) and the wasm64 compiler build
+# (scripts/release/js_dsc_build.py). scripts/js/check.py's `fetch_pins` reads
+# this file, and every step that reads that script reads this file too.
+#
+# Each section is one store. Each line under `files` is
+# `<name> <path> <digest>`, and the file's address is `<store>/<path>`. An
+# environment variable, named in fetch_pins's FETCH_STORES, names another store
+# serving the same paths. Every file is held to its digest before it is used,
+# so the bytes are pinned here and a store only serves them. A section's
+# `version`, where it has one, is in each of its paths.
+
+# npm's registry. The digest is npm's own dist.integrity, without `sha512-`.
+#   node-api-headers: the Node-API headers, since a Node install need not ship
+#     node_api.h (MIT).
+#   typescript, @types/node, undici-types: the type check. @types/node is at the
+#     floor bindings/js/package.json declares; undici-types is its one
+#     dependency.
+#   emnapi, emnapi-runtime: Node-API for Emscripten, the wasm target's (MIT).
+#   vscode-textmate, vscode-oniguruma: the TextMate grammar check's tokenizer
+#     and the Oniguruma it runs regular expressions with, built to wasm.
+#   tslib: what @emnapi/runtime depends on (`^2.4.0`), which the DS tools
+#     package bundles beside it.
+[npm]
+store = https://registry.npmjs.org
+files =
+    node-api-headers  node-api-headers/-/node-api-headers-1.9.0.tgz  2oNILP4jXwRB4ywnYKjVk1YyJ96n2D4EOVJO6S3oYZ5PtbJrw3Yt9TpAuX3nBLMuzn74rnfGQrv13pS9vC+YiA==
+    typescript        typescript/-/typescript-6.0.3.tgz              y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==
+    @types/node       @types/node/-/node-20.19.43.tgz                6oYBAi5ikg4Pl+kGsoYtawUMBT2zZMCvPNF7pVLnHZfd1zf38DRiWn/gT01RYCdUqkv7Fhr+C9ot4/tb+2sVvA==
+    undici-types      undici-types/-/undici-types-6.21.0.tgz         iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==
+    emnapi            emnapi/-/emnapi-1.11.3.tgz                     +/ZS90YK/rYfVOHtGLHkGffVsnmD/MAKaBHio+Y4XAtg75RLr4cveV/w0jTkUdLM1CcAlaRgG76mpIemWAlk0A==
+    emnapi-runtime    @emnapi/runtime/-/runtime-1.11.3.tgz           Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==
+    vscode-textmate   vscode-textmate/-/vscode-textmate-9.3.2.tgz    n2uGbUcrjhUEBH16uGA0TvUfhWwliFZ1e3+pTjrkim1Mt7ydB41lV08aUvsi70OlzDWp6X7Bx3w/x3fAXIsN0Q==
+    vscode-oniguruma  vscode-oniguruma/-/vscode-oniguruma-2.0.1.tgz  poJU8iHIWnC3vgphJnrLZyI3YdqRlR27xzqDmpPXYzA93R4Gk8z7T6oqDzDoHjoikA2aS82crdXFkjELCdJsjQ==
+    tslib             tslib/-/tslib-2.8.1.tgz                        oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==
+
+# The protocols' published schemas, which dsdb's suite checks every message
+# `ds dap` and `ds lsp` send against. Neither ships in an npm package, so each
+# is a raw file at a commit of its own repository, whose bytes do not move. The
+# digest is a sha256. debugAdapterProtocol.json is microsoft/debug-adapter-
+# protocol's (MIT); metaModel.json is LSP 3.17.0's metaModel, from
+# microsoft/language-server-protocol (MIT).
+[protocol-schemas]
+store = https://raw.githubusercontent.com
+files =
+    debugAdapterProtocol.json  microsoft/debug-adapter-protocol/c10f18c3332ca04cece1081aa00232a9d882438d/debugAdapterProtocol.json  ff8ae4c6cfd588a050e9346c35fd104748a27ef4518d1c3268529ca6f8ff5818
+    metaModel.json             microsoft/language-server-protocol/f20ba0702f2bbfe538226a5255739fc118744407/_specifications/lsp/3.17/metaModel/metaModel.json  c207890d9e0f54d8f9e462a924670f563423ec9af90a0a369645ff55384c8d6d
+
+# The tree-sitter CLI, which the tree-sitter grammar's check generates and
+# tests the parser with: tree-sitter's own release build, one per machine, by
+# platform.machine(). The digest is the sha512 of the .gz asset, as npm states
+# one; GitHub's sha256 of each was checked when it was pinned (x64
+# d01042f9…c98b7d, arm64 404be5d5…139ec5).
+[tree-sitter]
+version = 0.27.1
+store = https://github.com/tree-sitter/tree-sitter/releases/download
+files =
+    x86_64   v0.27.1/tree-sitter-linux-x64.gz    N81I7eck2YnAHCla5ygdUOMuXj6gRa+a9HToGriCl+433bCW3+BwhWo7MyAhDR3t1I1mKKq8GcRD8qJ755guoA==
+    aarch64  v0.27.1/tree-sitter-linux-arm64.gz  Y8MHPdX4H+GYoLlIfhuIqkrkMm03+G0t3gs5Nq3D6vuz7st+Erq7lhxlkxEY/XxWAPN6f3aje1z3TapqAZWi5w==
+
+# Mercury's source distribution, for the wasm64 cross build: the version
+# runtime/docker/ds-base.Dockerfile installs natively. The digest is a sha256.
+[mercury]
+version = 22.01.8
+store = https://dl.mercurylang.org
+files =
+    srcdist  release/mercury-srcdist-22.01.8.tar.gz  a097e8cc8eca0152ed9527c1caf73e5c9c83f6ada1d313a25b80fe79072fbad8
+
+# Node 24, which the wasm64 module runs under: Emscripten's MEMORY64 output
+# needs Node 23 or later. Its release's SHASUMS256.txt and signature are at
+# `<store>/<version>/`. The digest is the tarball's sha256, which the signed
+# SHASUMS256.txt must also state.
+[node]
+version = v24.21.0
+store = https://nodejs.org/dist
+files =
+    linux-x64  v24.21.0/node-v24.21.0-linux-x64.tar.xz  fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6

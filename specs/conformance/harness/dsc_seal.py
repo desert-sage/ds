@@ -155,20 +155,23 @@ def drop_atom(dsc: bytes, index: int) -> bytes | None:
     return dsc[:start] + dsc[end:]
 
 
-def insert_bytes(dsc: bytes, index: int, octets: bytes) -> bytes | None:
+def insert_bytes(dsc: bytes, index: int | None, octets: bytes) -> bytes | None:
     """[RCTS.1.2.21]'s `insert_bytes`: `dsc` with `octets` inserted before its
     atom `index`, counted from 0 by `atom_frames`, or after its last atom when
-    `index` is their number. The octets need not be a frame: they make the
-    malformed frames, short frames and padding [RDSC.11.1] refuses. None when
-    `index` is past that number, or the walk stops before `dsc`'s end. Not
-    re-sealed. `test_behave.m` makes the same edit with its own walk
-    (`bytes_inserted`)."""
+    `index` is None, the clause's `"end"`. The octets need not be a frame:
+    they make the malformed frames, short frames and padding [RDSC.11.1]
+    refuses. None when `index` is not less than the number of atoms, so the
+    end is named by None alone and never by a count, or when the walk stops
+    before `dsc`'s end. Not re-sealed. `test_behave.m` makes the same edit with
+    its own walk (`bytes_inserted`)."""
     frames = atom_frames(dsc)
     if (frames[-1][2] if frames else 0) != len(dsc):
         return None
-    if not 0 <= index <= len(frames):
+    if index is None:
+        return dsc + octets
+    if not 0 <= index < len(frames):
         return None
-    at = frames[index][1] if index < len(frames) else len(dsc)
+    at = frames[index][1]
     return dsc[:at] + octets + dsc[at:]
 
 
@@ -638,6 +641,62 @@ class F64:
         self.bits = bits
 
 
+class _Repeat:
+    """The write `repeat_field` makes ([RCTS.1.2.21]): the field's first
+    occurrence written a second time, as it is written, right after it."""
+    __slots__ = ()
+
+
+REPEAT = _Repeat()
+
+
+class Raw:
+    """A `set_field` value written as it is ([RCTS.1.2.21]): `octets` are the
+    whole field, its key included, written after the message's other fields,
+    so a fixture can write what no encoder writes, such as a varint longer
+    than ten bytes ([RDSC.11.4]). A plain class, as `F64` is."""
+    __slots__ = ("octets",)
+
+    def __init__(self, octets: bytes) -> None:
+        self.octets = octets
+
+
+class Nest:
+    """The write `nest_expr` makes ([RCTS.1.2.21]): the field's first
+    occurrence, an `Expr`, wrapped `levels` times as the operand of a `not`,
+    in its place; with `inner`, the innermost `Expr`'s body is `inner` and
+    not the field's own. A plain class, as `F64` is."""
+    __slots__ = ("levels", "inner")
+
+    def __init__(self, levels: int, inner: bytes | None) -> None:
+        self.levels = levels
+        self.inner = inner
+
+
+_UNOP_KEY = _put_varint((_EXPR_UNOP << 3) | 2)
+_OPERAND_KEY = _put_varint((_UNOP_OPERAND << 3) | 2)
+
+
+def not_chain(levels: int, inner: bytes) -> bytes:
+    """The body of an `Expr` that is `levels` nested `not`s (`Expr.unop`,
+    `UnopExpr.operand`, the op `UNOP_NOT` written absent) over the `Expr` body
+    `inner`, or `inner` itself for 0. Each length is known before its frame
+    is written, so a chain 100 000 deep is written in one pass
+    ([RDSC.9.9])."""
+    lens = [0] * (levels + 1)
+    lens[levels] = len(inner)
+    for i in range(levels - 1, -1, -1):
+        unop = len(_OPERAND_KEY) + len(_put_varint(lens[i + 1])) + lens[i + 1]
+        lens[i] = len(_UNOP_KEY) + len(_put_varint(unop)) + unop
+    out = bytearray()
+    for i in range(levels):
+        unop = len(_OPERAND_KEY) + len(_put_varint(lens[i + 1])) + lens[i + 1]
+        out += (_UNOP_KEY + _put_varint(unop) + _OPERAND_KEY
+                + _put_varint(lens[i + 1]))
+    out += inner
+    return bytes(out)
+
+
 def _is_delimited(body: bytes, start: int) -> bool:
     """Whether the field whose key starts at `start` is length-delimited."""
     step = _varint(body, start)
@@ -649,19 +708,39 @@ def _set_in(body: bytes, path: list[int], value) -> bytes | None:
     (field, occurrence) pair of the path selects, then the last field of it,
     every occurrence of which is removed and, unless `value` is None, written
     once after the message's other fields, as a varint for an int, as a
-    fixed64 for an `F64` and as length-delimited bytes for a str. Every
-    message on the way is re-framed.
+    fixed64 for an `F64`, as length-delimited bytes for a str and as its
+    octets, key included, for a `Raw`. For `REPEAT`, its first occurrence is
+    instead written a second time, as it is written, right after it. For a
+    `Nest`, its first occurrence, length-delimited, is replaced in place by
+    the same field holding `not_chain(levels, inner or its own body)`.
+    Every message on the way is re-framed.
     None when the path has no site: an occurrence the message does not
-    carry, a selected field that is not length-delimited, or a field to
-    remove that the message does not carry."""
+    carry, a selected field that is not length-delimited, a field to remove,
+    repeat or nest that the message does not carry, or one to nest whose
+    first occurrence is not length-delimited."""
     spans = _spans(body)
     if spans is None:
         return None
     field = path[0]
+    if len(path) == 1 and value is REPEAT:
+        hit = next((sp for sp in spans if sp[0] == field), None)
+        if hit is None:
+            return None
+        return body[:hit[2]] + body[hit[1]:hit[2]] + body[hit[2]:]
+    if len(path) == 1 and isinstance(value, Nest):
+        hit = next((sp for sp in spans if sp[0] == field), None)
+        if hit is None or not _is_delimited(body, hit[1]):
+            return None
+        own = hit[3] if value.inner is None else value.inner
+        return (body[:hit[1]]
+                + _delimited(field, not_chain(value.levels, own))
+                + body[hit[2]:])
     if len(path) == 1:
         kept = b"".join(body[s:e] for n, s, e, _ in spans if n != field)
         if value is None:
             return None if len(kept) == len(body) else kept
+        if isinstance(value, Raw):
+            return kept + value.octets
         if isinstance(value, F64):
             return (kept + _put_varint((field << 3) | 1)
                     + value.bits.to_bytes(8, "little"))
@@ -707,6 +786,35 @@ def set_field(dsc: bytes, node: int | None, path: list[int], value,
     inner = _delimited(num, new_body)
     return (dsc[:frame_start] + b"\x0a" + _put_varint(len(inner)) + inner
             + dsc[frame_end:])
+
+
+def repeat_field(dsc: bytes, node: int | None, path: list[int],
+                 atom: tuple[int, int] | None = None) -> bytes | None:
+    """[RCTS.1.2.21]'s `repeat_field`: the atom `set_field` would select,
+    with the first occurrence of the field `path` names written a second
+    time right after it, the messages on the path and the atom re-framed. It
+    makes [RDSC.9.5]'s field written more than once. None where `set_field`
+    has no site, or the message does not carry the field. Not re-sealed.
+    `test_behave.m` makes the same edit with its own walk (`field_set` with
+    `fv_repeat`)."""
+    return set_field(dsc, node, path, REPEAT, atom=atom)
+
+
+def nest_expr(dsc: bytes, node: int | None, path: list[int], levels: int,
+              inner: bytes | None = None,
+              atom: tuple[int, int] | None = None) -> bytes | None:
+    """[RCTS.1.2.21]'s `nest_expr`: in the atom `set_field` would select,
+    the first occurrence of the field `path` names, an `Expr`, wrapped
+    `levels` times as the operand of a `not` in its place, so every `Expr` in
+    it sits `levels` deeper; with `inner`, the innermost `Expr`'s body is
+    `inner`. It makes [RDSC.11.4]'s deep shapes in any `Expr`, a join test or
+    an operand inside one. None when `levels` is below 1, where `set_field`
+    has no site, or the message does not carry the field or its first
+    occurrence is not length-delimited. Not re-sealed. `test_behave.m` makes
+    the same edit with its own walk (`field_set` with `fv_nest`)."""
+    if levels < 1:
+        return None
+    return set_field(dsc, node, path, Nest(levels, inner), atom=atom)
 
 
 _DSC_HEADER = 263

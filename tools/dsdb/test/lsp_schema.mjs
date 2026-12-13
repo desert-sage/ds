@@ -1,5 +1,5 @@
-// (c) 2025, 2026 Dan Finster, All Rights Reserved
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+// SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 //
 // The Language Server Protocol's published metaModel, as lsp.test.mjs checks
 // every message `ds lsp` sends against it. The metaModel is LSP

@@ -204,6 +204,12 @@ static bool cmp_vals(ds_rete_cmp_op_t op,
     return false;
 }
 
+bool ds_rete_alpha_literal_eq(const ds_rete_val_t *value,
+                              const ds_rete_val_t *literal)
+{
+    return cmp_vals(DS_RETE_CMP_EQ, value, literal);
+}
+
 bool ds_rete_alpha_test_fact(const ds_rete_alpha_node_t *node,
                               const ds_rete_fact_t       *fact,
                               struct ds_rete_eval_ctx    *ctx)

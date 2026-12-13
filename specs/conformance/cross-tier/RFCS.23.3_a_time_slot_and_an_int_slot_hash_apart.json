@@ -1,0 +1,34 @@
+{
+    "id": "RFCS.23.3_a_time_slot_and_an_int_slot_hash_apart",
+    "category": "cross-tier",
+    "scenario": "[RFCS.23.3]: `schema_hash` takes in, for a slot declared `Time`, `Date` or `Duration`, its declared `SlotKind`, so a `Time` slot and an `Int` slot of the same name hash differently though both carry `KIND_INT` ([RFCS.23.2]), and a program must refuse a `FactExternal` whose `schema_hash` differs from its own schema's of that name. `pub` declares `Ref` as `k: Int key`, `stamp: Time mutable`, and its rule publishes `Ref k: t.v stamp: now()` for its Trig. Two receivers take the record through their own `assert_external` ([NCBK.10.4], the harness's `forward_external` step): `hub_time` declares `Ref` as `pub` does, and `hub_int` declares `stamp: Int mutable`. `expected_external_statuses` ([RCTS.1.2.29]) is `[0, -219]`: `hub_time` asserts the record, and `hub_int` refuses it whole with DS_ERR_SCHEMA_HASH_MISMATCH. So `pub` holds its Trig alone, since a `publish` asserts nothing there ([LTIE.4.3]): 1 fact; `hub_time` holds the Ref: 1; `hub_int` holds nothing: 0. What it discriminates: a receiver whose hash took in each slot's `Kind` and not its `SlotKind` accepts the record into `hub_int`, so the statuses are `[0, 0]` and it holds 1; one that refused on a looser test refuses `hub_time` too. PATH PINNED: the receiving side's `schema_hash` comparison, libds's `ds_engine_assert_external` (pyds `Engine.assert_external`, runner.py) and the Mercury runtime's `ds.fact_receive.assert_external` (`xr_schema_hash_mismatch`, test_behave.m's `receive_on_tier`).",
+    "rules_ds": "",
+    "expect": {
+        "kind": "cross_tier_fact_counts",
+        "engines": {
+            "pub": {
+                "rules_ds": "schema Ref scope logical:\n    k: Int key\n    stamp: Time mutable\n\nschema Trig scope logical:\n    v: Int key\n\nrule up:\n    Trig t\n->\n    let n = now()\n    publish Ref k: t.v stamp: n\n"
+            },
+            "hub_time": {
+                "rules_ds": "schema Ref scope logical:\n    k: Int key\n    stamp: Time mutable\n"
+            },
+            "hub_int": {
+                "rules_ds": "schema Ref scope logical:\n    k: Int key\n    stamp: Int mutable\n"
+            }
+        },
+        "steps": [
+            { "engine": "pub", "op": "assert", "schema": "Trig", "slots": { "v": 7 } },
+            { "engine": "pub", "op": "pump" },
+            { "engine": "hub_time", "op": "forward_external", "from": "pub" },
+            { "engine": "hub_int", "op": "forward_external", "from": "pub" },
+            { "engine": "hub_time", "op": "pump" },
+            { "engine": "hub_int", "op": "pump" }
+        ],
+        "expected_external_statuses": [0, -219],
+        "engine_fact_counts_after": {
+            "pub": 1,
+            "hub_time": 1,
+            "hub_int": 0
+        }
+    }
+}

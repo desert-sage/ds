@@ -107,6 +107,19 @@
 
 :- pred container_of(atom_id::in, container::out) is semidet.
 
+    % The containers an atom may stand in ([RFCS.17.1]): the census's
+    % `Container-legality` column ([RDSC.7.1], [RFCS.3.1]), one row per atom,
+    % which the registries gate holds to the census.
+    %
+:- type legality
+    --->    legal_dsc
+    ;       legal_stream
+    ;       legal_both.
+
+:- func atom_legality(atom_id) = legality.
+
+:- pred legal_in(atom_id::in, container::in) is semidet.
+
 :- type frame
     --->    frame(
                 fr_atom   :: atom_ref,
@@ -292,6 +305,78 @@ atom_message(at_fact_publish)                    = "FactPublish".
 
 container_of(at_dsc_header, container_dsc).
 container_of(at_stream_header, container_stream).
+
+legal_in(A, C) :-
+    L = atom_legality(A),
+    (
+        C = container_dsc,
+        ( L = legal_dsc ; L = legal_both )
+    ;
+        C = container_stream,
+        ( L = legal_stream ; L = legal_both )
+    ).
+
+atom_legality(at_fact_assert) = legal_stream.
+atom_legality(at_fact_retract) = legal_stream.
+atom_legality(at_clock_advance) = legal_stream.
+atom_legality(at_pump_boundary) = legal_stream.
+atom_legality(at_external_assert) = legal_stream.
+atom_legality(at_cache_seed) = legal_stream.
+atom_legality(at_realtime_contract) = legal_dsc.
+atom_legality(at_series_backend_interval_pulse) = legal_dsc.
+atom_legality(at_series_backend_numeric_integral) = legal_dsc.
+atom_legality(at_initial_fact) = legal_dsc.
+atom_legality(at_initial_cache_seed) = legal_dsc.
+atom_legality(at_schema_def) = legal_both.
+atom_legality(at_slot) = legal_both.
+atom_legality(at_stream_header) = legal_stream.
+atom_legality(at_rule_fire_annotation) = legal_stream.
+atom_legality(at_call_issued) = legal_stream.
+atom_legality(at_dsc_header) = legal_dsc.
+atom_legality(at_dialect_info) = legal_dsc.
+atom_legality(at_capability_info) = legal_dsc.
+atom_legality(at_ds_source) = legal_dsc.
+atom_legality(at_alpha_node) = legal_dsc.
+atom_legality(at_beta_node) = legal_dsc.
+atom_legality(at_terminal_node) = legal_dsc.
+atom_legality(at_oracle_activated) = legal_dsc.
+atom_legality(at_oracle_emit) = legal_dsc.
+atom_legality(at_oracle_publish) = legal_dsc.
+atom_legality(at_oracle_call) = legal_dsc.
+atom_legality(at_oracle_cache_set) = legal_dsc.
+atom_legality(at_oracle_cache_delete) = legal_dsc.
+atom_legality(at_oracle_log) = legal_dsc.
+atom_legality(at_oracle_retract) = legal_dsc.
+atom_legality(at_oracle_working_memory) = legal_dsc.
+atom_legality(at_compiled_code) = legal_dsc.
+atom_legality(at_schema_logical) = legal_dsc.
+atom_legality(at_schema_ttl) = legal_dsc.
+atom_legality(at_hydration) = legal_dsc.
+atom_legality(at_schema_source) = legal_dsc.
+atom_legality(at_line_span) = legal_dsc.
+atom_legality(at_doc_string) = legal_dsc.
+atom_legality(at_rule_cooldown) = legal_dsc.
+atom_legality(at_rule_source) = legal_dsc.
+atom_legality(at_rule_debug_name) = legal_dsc.
+atom_legality(at_service_def) = legal_dsc.
+atom_legality(at_series_backend_welford_ewma) = legal_dsc.
+atom_legality(at_series_backend_ring_buffer) = legal_dsc.
+atom_legality(at_series_backend_monotonic_deque) = legal_dsc.
+atom_legality(at_series_backend_fifo_deque) = legal_dsc.
+atom_legality(at_series_backend_reservoir) = legal_dsc.
+atom_legality(at_test_case) = legal_dsc.
+atom_legality(at_test_fact) = legal_dsc.
+atom_legality(at_test_cache_seed) = legal_dsc.
+atom_legality(at_test_response) = legal_dsc.
+atom_legality(at_test_reply) = legal_dsc.
+atom_legality(at_oracle_exclusive) = legal_dsc.
+atom_legality(at_computation_error) = legal_stream.
+atom_legality(at_fact_emit) = legal_stream.
+atom_legality(at_fact_withdraw) = legal_stream.
+atom_legality(at_type_error) = legal_stream.
+atom_legality(at_bounds_error) = legal_stream.
+atom_legality(at_engine_error) = legal_stream.
+atom_legality(at_fact_publish) = legal_stream.
 
 %-----------------------------------------------------------------------------%
 

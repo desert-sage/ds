@@ -1,0 +1,31 @@
+{
+    "id": "LSIG.2.3.2_golden_in_5",
+    "clauses": ["LSIG.2.3.2", "LSIG.2.3.3"],
+    "category": "logical",
+    "scenario": "Golden vector IN-5 (specs/conformance/SERIES_SIGNAL_VECTORS.md), read by a rule: an entry that straddles t - W stays whole across several assertions, and the read discounts its out-of-window part. `integral sliding 10s` over 3.0 at 0 s, 1.0 at 8 s, 2.0 at 12 s, 4.0 at 14 s and 5.0 at 17 s. The interval [0, 8) ends after t - W at the assertions at 8, 12, 14 and 17 s (cutoffs -2, 2, 4 and 7 s), so it is never evicted and its 24e9 stays in S, which reaches 44e9. Read at 17.5 s, over (7.5, 17.5]: its part before 7.5 s (3.0 * 7.5e9 = 22.5e9) is discounted, the open interval adds 5.0 * 0.5e9 = 2.5e9, and (44e9 - 22.5e9 + 2.5e9) / 1e9 is 24.0: 1.5 + 4 + 4 + 12 + 2.5. A runtime that evicts the straddling entry, or drops its in-window 1.5, reads 22.5. At 17.5 s a `Probe` arrives and `read` logs the binding's `integral` ([NSBK.6.3]).",
+    "rules_ds": "use default\n\nschema Flow scope logical:\n    entity_id: String key\n    q: Float mutable\n\nschema Probe scope explicit:\n    k: Int\n\nseries Flow.q:\n    integral sliding 10s\n\nrule read:\n    Probe\n    Flow f\n->\n    log info \"{f.integral}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "set", "now_ns": 0 },
+            { "op": "assert", "schema": "Flow", "slots": { "entity_id": "f1", "q": 3.0 } },
+            { "op": "pump" },
+            { "op": "set", "now_ns": 8000000000 },
+            { "op": "assert", "schema": "Flow", "slots": { "entity_id": "f1", "q": 1.0 } },
+            { "op": "pump" },
+            { "op": "set", "now_ns": 12000000000 },
+            { "op": "assert", "schema": "Flow", "slots": { "entity_id": "f1", "q": 2.0 } },
+            { "op": "pump" },
+            { "op": "set", "now_ns": 14000000000 },
+            { "op": "assert", "schema": "Flow", "slots": { "entity_id": "f1", "q": 4.0 } },
+            { "op": "pump" },
+            { "op": "set", "now_ns": 17000000000 },
+            { "op": "assert", "schema": "Flow", "slots": { "entity_id": "f1", "q": 5.0 } },
+            { "op": "pump" },
+            { "op": "set", "now_ns": 17500000000 },
+            { "op": "assert", "schema": "Probe", "slots": { "k": 1 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["24.0"]
+    }
+}

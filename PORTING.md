@@ -67,12 +67,21 @@ beside it accepts: the generated Python modules check it at import.
 
 ## Building `libds.a`
 
-Run Make **from the libds directory**. The recipes use paths relative to it:
+From the repository root:
+
+    make libds
+
+That runs `runtime/src/libds/Makefile`. `make` alone builds `libds.a` and the
+compiler ([below](#the-compiler)). A variable you give the root `make` reaches
+that Makefile, so the knobs below apply to it as they are.
+
+The Makefile also runs on its own, **from the libds directory**. The recipes use
+paths relative to it:
 
     cd runtime/src/libds
     make
 
-That writes `libds.a` beside the sources.
+Either way, `libds.a` is written beside the sources.
 
 **The archive stamps its version.** `VERSION` defaults to what
 `scripts/build/ds-version.py` derives: the repository's `VERSION` file, followed by
@@ -160,11 +169,12 @@ RE2 above:
 
 Then, from the repository root:
 
-    make -f mercury.mk all
+    make dsc
 
-That writes the compiler to `.build/mdsc/dsc_cli`, linked against the system's
-RE2 rather than statically, and the standard library to
-`.build/share/ds/stdlib`. The target `test_ds` builds the second runtime's test
+That runs `make -f mercury.mk all`, which writes the compiler to
+`.build/mdsc/dsc_cli`, linked against the system's RE2 rather than statically,
+and the standard library to `.build/share/ds/stdlib`. `mercury.mk`'s target
+`test_ds` builds the second runtime's test
 program (`.build/mercury/runtime/test_ds`). The target `mercury` installs the
 Mercury runtime as the library `mercury_ds_runtime` under
 `.build/mercury/prefix/`

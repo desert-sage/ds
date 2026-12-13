@@ -9,7 +9,7 @@
 % every category but `compiler`, which `test_conformance` judges.
 %
 % `test_conformance`'s rules hold: every indexed fixture must open and parse,
-% and every fixture must pass or be deprecated, or the gate fails.
+% and every fixture must pass, or the gate fails.
 %
 % The expectation semantics are `runner.py`'s, kind by kind:
 %
@@ -91,16 +91,30 @@
 :- module test_behave.
 :- interface.
 
+:- import_module ds.
+:- import_module ds.json.
 :- import_module io.
+:- import_module maybe.
 
     % (passed, failed) over the gate's checks. The corpus census is printed.
     %
 :- pred run(int::out, int::out, io::di, io::uo) is det.
 
+    % Why `Fixture`, of `expect.kind` `Kind`, fails for a field it carries
+    % that a clause gives to other kinds alone, or for a field of a shape its
+    % clause does not admit, or `no`: [RCTS.1.2.18]'s `replay_cache_cap`,
+    % [RCTS.1.2.21]'s `tamper`, [RCTS.1.2.23]'s recording fields,
+    % [RCTS.1.2.24]'s `timetag_offset`, [RCTS.1.2.25]'s, [RCTS.1.2.26]'s,
+    % [RCTS.1.2.27]'s, [RCTS.1.2.28]'s and [RCTS.1.2.29]'s, and [RCTS.1.2.30]
+    % to [RCTS.1.2.33]'s. The checks `classify` makes on every behavioural
+    % fixture it runs; `test_conformance` makes them on the `compiler`
+    % category, which only that suite reads.
+    %
+:- func misplaced_fields(string, json) = maybe(string).
+
 %-----------------------------------------------------------------------------%
 :- implementation.
 
-:- import_module ds.
 :- import_module ds.action.
 :- import_module ds.atom.
 :- import_module ds.chrono.
@@ -114,7 +128,6 @@
 :- import_module ds.fault.
 :- import_module ds.id.
 :- import_module ds.intern.
-:- import_module ds.json.
     % Used, not imported: its `parsed` / `refused` constructors would overload
     % this module's `refused` (`refusal`). Only `jr_int_outside_int64` and
     % `jr_float_outside_double` are read.
@@ -150,7 +163,6 @@
 :- import_module int64.
 :- import_module list.
 :- import_module map.
-:- import_module maybe.
 :- import_module pair.
 :- import_module string.
 :- import_module uint32.
@@ -164,7 +176,6 @@
             % The expectation held.
     ;       bo_fail
             % It ran and the expectation did not hold.
-    ;       bo_deprecated
     ;       bo_stopped
             % The front end refused it.
     ;       bo_rejected
@@ -180,7 +191,6 @@
 
 outcome_name(bo_pass) = "pass".
 outcome_name(bo_fail) = "fail".
-outcome_name(bo_deprecated) = "deprecated".
 outcome_name(bo_stopped) = "stopped".
 outcome_name(bo_rejected) = "rejected".
 outcome_name(bo_unlowered) = "unlowered".
@@ -189,8 +199,8 @@ outcome_name(bo_unsupported) = "unsupported".
 
 :- func all_outcomes = list(outcome).
 
-all_outcomes = [bo_pass, bo_fail, bo_deprecated, bo_stopped, bo_rejected,
-    bo_unlowered, bo_load_failed, bo_unsupported].
+all_outcomes = [bo_pass, bo_fail, bo_stopped, bo_rejected, bo_unlowered,
+    bo_load_failed, bo_unsupported].
 
     % The detail of a fixture whose kind this driver does not evaluate. One
     % string, so the report can find those failures again among the others.
@@ -199,22 +209,6 @@ all_outcomes = [bo_pass, bo_fail, bo_deprecated, bo_stopped, bo_rejected,
 
 unevaluated_kind =
     "this driver does not evaluate the expectation kind ([RCTS.1.2.7])".
-
-    % The detail of a fixture whose kind is about an unregistered integrator
-    % callback. This runtime's pump returns its effects as one list
-    % (MERCURY.md §16.2), so the kind is a binding's to judge. A `fail`
-    % ([RCTS.1.2.7]), with a detail of its own.
-    %
-:- func no_callback_kind = string.
-
-no_callback_kind =
-    "this runtime has no integrator callback to leave unregistered: its pump "
-    ++ "returns its effects; a binding's kind, failed per [RCTS.1.2.7]".
-
-:- pred callback_kind(string::in) is semidet.
-
-callback_kind("adapter_essential_null_cb_error").
-callback_kind("adapter_cache_volatile_no_cb").
 
     % One fixture's outcome, its kind, and what makes a non-pass triageable:
     % the want/got of a failure, the reason a rule went unlowered, the code a
@@ -345,13 +339,7 @@ run_fixture(Registry, Stdlib, Name, Result, !IO) :-
         (
             Parsed = json_ok(Fixture),
             % [RCTS.1.2.3]: the index names each fixture `<directory>/<file>`.
-            % A retired fixture is judged by nothing here (`classify`), as
-            % `runner.py` skips it before its format.
             ( if
-                not (
-                    Fixture = j_object(FixtureMs),
-                    lookup_member(FixtureMs, "deprecated", _)
-                ),
                 string.split_at_char('/', Name) = [Dir | _],
                 rcts_1_2_3_refusal(Dir, Fixture) = yes(Why)
             then
@@ -447,9 +435,7 @@ attach_staged(Kind, File, Member, Parsed0, Parsed, !IO) :-
 
 classify(Registry, Stdlib, Repeats, Fixture, Result) :-
     Fixture = j_object(Members),
-    ( if lookup_member(Members, "deprecated", _) then
-        Result = behave_result(bo_deprecated, "", "")
-    else
+    (
         lookup_member(Members, "expect", ExpectJ),
         ExpectJ = j_object(Expect),
         lookup_member(Expect, "kind", KindJ),
@@ -488,13 +474,36 @@ classify(Registry, Stdlib, Repeats, Fixture, Result) :-
                 timetag_offset_placed(Kind, Expect,
                 replay_cache_cap_placed(Kind, Expect,
                 dead_rules_result(Members, Fired, Result0)))))))
-        else if callback_kind(Kind) then
-            Format = well_formed(_),
-            Result = behave_result(bo_fail, Kind, no_callback_kind)
         else
             Format = well_formed(_),
             Result = behave_result(bo_fail, Kind, unevaluated_kind)
         )
+    ).
+
+    % `classify`'s chain of placement checks, but `dead_rules_result`, which
+    % reads a run, over a pass: whatever comes back that is no pass is the
+    % refusal.
+    %
+misplaced_fields(Kind, Fixture) = Refusal :-
+    ( if
+        Fixture = j_object(Members),
+        lookup_member(Members, "expect", ExpectJ),
+        ExpectJ = j_object(Expect)
+    then
+        Placed = steps_placed(Members, Expect, Kind,
+            kind_fields_placed(Kind, Expect,
+            recording_fields_placed(Kind, Expect,
+            tamper_placed(Kind, Expect,
+            timetag_offset_placed(Kind, Expect,
+            replay_cache_cap_placed(Kind, Expect,
+                behave_result(bo_pass, Kind, ""))))))),
+        ( if Placed ^ br_outcome = bo_pass then
+            Refusal = no
+        else
+            Refusal = yes(Placed ^ br_detail)
+        )
+    else
+        Refusal = no
     ).
 
     % [RCTS.1.2.15]: the fixture passes only when the format check refuses it
@@ -734,7 +743,8 @@ judge_run(Kind, _, compile_rejected(Diagnostics)) = {Result, no} :-
             list.sort_and_remove_dups(
                 list.map(func(D) = code_name(D ^ dg_code), Diagnostics))))
     ).
-judge_run(Kind, Expect, compiled(Bytes, _, _)) = Judged :-
+judge_run(Kind, Expect, compiled(ArtefactBM, _, _)) = Judged :-
+    Bytes = bytes_of_bitmap(ArtefactBM),
     ( if
         lookup_member(Expect, "tamper", TamperJ),
         ( Kind = "runtime_error" ; Kind = "replay_determinism" ),
@@ -836,7 +846,7 @@ judge_loaded(Kind, Expect, Bytes) = Judged :-
     % and `drop_terminal_parent` removes the BetaNode a rule's TerminalNode
     % names [RDSC.11.1]; `truncate_to` keeps the first N bytes, `drop_atom`
     % removes atom K's frame and `insert_bytes` puts octets before atom K,
-    % for [RDSC.11.1]'s whole-frame rows. A refusal at load is matched
+    % or after the last atom for `"end"`, for [RDSC.11.1]'s whole-frame rows. A refusal at load is matched
     % against `libds_load_status`; an edited artefact that loads is handed to
     % the inputs, whose fault `run_runtime_error` judges.
     % `drop_call_operand`'s artefact always loads, and `judge_run` hands it
@@ -969,13 +979,45 @@ structural_edit(j_object(O), Bytes, Edited) :-
             field_path(PathJ, Path),
             field_write_of(ValueJ, Value),
             field_set(Bytes, Where, Path, Value, Edited)
+        else if Op = "repeat_field" then
+            % [RDSC.9.5]: the field the path names written a second time,
+            % right after its first occurrence, in the atom `set_field`
+            % would select.
+            members(AO) = [Selector - SelectorJ, "path" - j_array(PathJ)],
+            field_selector(Selector, SelectorJ, Where),
+            field_path(PathJ, Path),
+            field_set(Bytes, Where, Path, fv_repeat, Edited)
+        else if Op = "nest_expr" then
+            % [RDSC.11.4]: the Expr the path names wrapped `levels` times in
+            % `not`, in the atom `set_field` would select; `inner`, when
+            % given, is the innermost Expr's body.
+            list.filter(
+                ( pred(M::in) is semidet :-
+                    M = K - _,
+                    K \= "path", K \= "levels", K \= "inner"
+                ), members(AO), [Selector - SelectorJ]),
+            field_selector(Selector, SelectorJ, Where),
+            lookup_member(AO, "path", j_array(PathJ)),
+            field_path(PathJ, Path),
+            lookup_member(AO, "levels", j_int(L64)),
+            Levels = int64.cast_to_int(L64),
+            Levels >= 1,
+            ( if lookup_member(AO, "inner", InnerJ) then
+                InnerJ = j_string(InnerHex),
+                lower_hex_octets(InnerHex, InnerOctets),
+                InnerOctets = [_ | _],
+                Inner = yes(InnerOctets)
+            else
+                Inner = no
+            ),
+            field_set(Bytes, Where, Path, fv_nest(Levels, Inner), Edited)
         else if Op = "insert_bytes" then
-            % Octets before atom K, or after the last.
-            members(AO) = ["at" - j_int(K64), "hex" - j_string(Hex)],
-            K64 >= 0i64,
+            % Octets before atom K, or after the last atom for `"end"`.
+            members(AO) = ["at" - AtJ, "hex" - j_string(Hex)],
+            insert_at(AtJ, At),
             lower_hex_octets(Hex, Octets),
             Octets = [_ | _],
-            bytes_inserted(Bytes, int64.cast_to_int(K64), Octets, Edited)
+            bytes_inserted(Bytes, At, Octets, Edited)
         else if Op = "nest_action_expr" then
             members(AO) = ["levels" - j_int(L64), "rule" - j_string(Rule)],
             Levels = int64.cast_to_int(L64),
@@ -1425,6 +1467,41 @@ set_field_checks(!T, !IO) :-
                 - j_object(object(["node" - j_int(5i64),
                     "path" - j_array([j_int(1i64)])]))])), Art, _)
           then yes else no ), !T, !IO),
+    % [RDSC.9.5]'s shapes: `repeat_field` writes the first occurrence of the
+    % field its path names a second time, as written, right after it, the
+    % cases `test_runner_codes.py`'s `test_repeat_field_*` run on
+    % `dsc_seal.py`. Fails on: the copy put at the message's end, the field
+    % rewritten once as `set_field` does, or a stale frame on the path.
+    Repeat = (func(RNode, RPath) = j_object(object(["repeat_field"
+        - j_object(object(["node" - j_int(int64.from_int(RNode)),
+            "path" - j_array(list.map(
+                (func(RP) = j_int(int64.from_int(RP))), RPath))]))]))),
+    Lit = tamper_delimited(4, t_int(1, 1)),
+    check("RCTS.1.2.21:repeat_field writes a field's first occurrence a "
+            ++ "second time, right after it",
+        ( if
+            structural_edit(Repeat(5, [3, 0, 4]), Art, LitTwice),
+            LitTwice = Alpha(t_int(1, 5) ++ Name
+                ++ tamper_delimited(3, t_int(2, 0) ++ Lit ++ Lit)
+                ++ tamper_delimited(3, Cmp)),
+            structural_edit(Repeat(5, [3]), Art, TestTwice),
+            TestTwice = Alpha(t_int(1, 5) ++ Name ++ tamper_delimited(3, Eq)
+                ++ tamper_delimited(3, Eq) ++ tamper_delimited(3, Cmp)),
+            structural_edit(Repeat(5, [2]), Art, NameTwice),
+            NameTwice = Alpha(t_int(1, 5) ++ Name ++ Name ++ Tests)
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.21:repeat_field without a site, or off its shape",
+        ( if
+            not structural_edit(Repeat(5, [5]), Art, _),
+            not structural_edit(Repeat(99, [1]), Art, _),
+            not structural_edit(Repeat(5, [3, 2, 4]), Art, _),
+            not structural_edit(Repeat(5, []), Art, _),
+            not structural_edit(Repeat(0, [1]), Art, _),
+            not structural_edit(j_object(object(["repeat_field"
+                - j_object(object(["node" - j_int(5i64),
+                    "path" - j_array([j_int(1i64)]),
+                    "value" - j_int(0i64)]))])), Art, _)
+          then yes else no ), !T, !IO),
     % `atom` and `f64`, over two Slot atoms (257) of schema "S",
     % slots "m" and "n", the cases `TestSetField` runs on `dsc_seal.py`.
     SlotM = [0x0Au8, 0x01u8, 0x53u8, 0x12u8, 0x01u8, 0x6Du8, 0x18u8, 0x01u8],
@@ -1472,7 +1549,154 @@ set_field_checks(!T, !IO) :-
             not structural_edit(AtomSet(257i64, 0i64, [7],
                 j_object(object(["g64" - j_string("7ff0000000000001")]))),
                 SlotAtom(SlotN), _)
+          then yes else no ), !T, !IO),
+    Raw = (func(RH) = j_object(object(["raw" - j_string(RH)]))),
+    % [RDSC.11.4]'s eleven-byte varint, and a field rewritten raw. Fails on:
+    % the octets written as a string, behind a key and a length of their
+    % own; written before the message's other fields; or the field's old
+    % occurrence kept beside them.
+    check("RCTS.1.2.21:set_field raw writes its octets as the whole field",
+        ( if
+            structural_edit(AtomSet(257i64, 0i64, [5],
+                Raw("28ffffffffffffffffffff01")), SlotAtom(SlotN), Over),
+            Over = SlotAtom(SlotN ++ [0x28u8] ++ list.duplicate(10, 0xFFu8)
+                ++ [0x01u8]),
+            structural_edit(AtomSet(257i64, 0i64, [2], Raw("120178")),
+                SlotAtom(SlotN), Renamed),
+            Renamed = SlotAtom([0x0Au8, 0x01u8, 0x53u8, 0x18u8, 0x01u8,
+                0x12u8, 0x01u8, 0x78u8]),
+            not structural_edit(AtomSet(257i64, 0i64, [5], Raw("")),
+                SlotAtom(SlotN), _),
+            not structural_edit(AtomSet(257i64, 0i64, [5], Raw("2")),
+                SlotAtom(SlotN), _),
+            not structural_edit(AtomSet(257i64, 0i64, [5], Raw("2A")),
+                SlotAtom(SlotN), _),
+            not structural_edit(AtomSet(257i64, 0i64, [5],
+                j_object(object(["raw" - j_int(40i64)]))), SlotAtom(SlotN), _),
+            not structural_edit(AtomSet(257i64, 0i64, [5],
+                j_object(object(["raw" - j_string("28"),
+                    "x" - j_int(1i64)]))), SlotAtom(SlotN), _)
+          then yes else no ), !T, !IO),
+    nest_expr_checks(!T, !IO).
+
+    % `nest_expr`, run on every build: the cases `test_runner_codes.py`'s
+    % `TestNestExpr` runs on `dsc_seal.py`, over a BetaNode (269): node 2,
+    % one join test (field 4), then right_alpha_id 1, so an edit made in
+    % place is told from one made at the end.
+    % @spec [RCTS.1.2.21]
+    %
+:- pred nest_expr_checks(tally::in, tally::out, io::di, io::uo) is det.
+
+nest_expr_checks(!T, !IO) :-
+    True = t_int(4, 1),
+    One = t_int(1, 1),
+    Beta = (func(BBody) = [0x0Au8] ++ varint_u8(list.length(BInner))
+            ++ BInner :-
+        BInner = tamper_delimited(269, BBody)),
+    WithTest = (func(Test) = Beta(t_int(1, 2) ++ tamper_delimited(4, Test)
+        ++ t_int(2, 1))),
+    Nest = (func(NPath, NLevels, NMore) = j_object(object(["nest_expr"
+        - j_object(object(["atom" - j_array([j_int(269i64), j_int(0i64)]),
+            "path" - j_array(list.map(
+                (func(NP) = j_int(int64.from_int(NP))), NPath)),
+            "levels" - NLevels | NMore]))]))),
+    Binop = (func(Left) = tamper_delimited(6, t_int(1, 6)
+        ++ tamper_delimited(2, Left) ++ tamper_delimited(3, One))),
+    % Fails on: a level too few or too many, which moves the depth a vector
+    % sits on; the nested test written after right_alpha_id; or the second
+    % join test wrapped.
+    check("RCTS.1.2.21:nest_expr wraps the first Expr levels times in place",
+        ( if
+            structural_edit(Nest([4], j_int(2i64), []), WithTest(True), Two),
+            Two = WithTest(wrap_not(2, True)),
+            TwoTests = Beta(t_int(1, 2) ++ tamper_delimited(4, True)
+                ++ tamper_delimited(4, One)),
+            structural_edit(Nest([4], j_int(1i64), []), TwoTests, FirstOnly),
+            FirstOnly = Beta(t_int(1, 2)
+                ++ tamper_delimited(4, wrap_not(1, True))
+                ++ tamper_delimited(4, One))
+          then yes else no ), !T, !IO),
+    % [RDSC.11.4]'s unread bytes, a body opening with tag 0x0F; and an
+    % operand inside the test, by its path. Fails on: `inner` in a frame of
+    % its own, the field's own body kept beneath it, or the binop or its
+    % right operand wrapped for the left.
+    check("RCTS.1.2.21:nest_expr takes an inner body, and any Expr by its path",
+        ( if
+            structural_edit(Nest([4], j_int(1i64),
+                ["inner" - j_string("0f2001")]), WithTest(True), Inner),
+            Inner = WithTest(wrap_not(1, [0x0Fu8, 0x20u8, 0x01u8])),
+            structural_edit(Nest([4, 0, 6, 0, 2], j_int(1i64), []),
+                WithTest(Binop(True)), LeftNested),
+            LeftNested = WithTest(Binop(wrap_not(1, True)))
+          then yes else no ), !T, !IO),
+    % Lengths cross one, two and three varint bytes. Fails on: a length
+    % computed for one width and written in another.
+    check("RCTS.1.2.21:nest_expr's chain frames every length it writes",
+        ( if
+            list.all_true(
+                ( pred(L::in) is semidet :-
+                    tamper_not_chain(L, True) = wrap_not(L, True)
+                ), [0, 1, 2, 31, 32, 1000]),
+            Deep = tamper_not_chain(100000, True),
+            not_chain_unwrapped(100000, Deep, list.length(Deep), True)
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.21:nest_expr without a site, or off its shape",
+        ( if
+            not structural_edit(Nest([4], j_int(1i64), []),
+                Beta(t_int(1, 2) ++ t_int(4, 1)), _),
+            not structural_edit(Nest([5], j_int(1i64), []), WithTest(True), _),
+            not structural_edit(Nest([4, 1, 6], j_int(1i64), []),
+                WithTest(True), _),
+            not structural_edit(Nest([4], j_int(0i64), []), WithTest(True), _),
+            not structural_edit(Nest([4], j_int(-1i64), []), WithTest(True), _),
+            not structural_edit(Nest([4], j_bool(yes), []), WithTest(True), _),
+            not structural_edit(Nest([4], j_string("1"), []), WithTest(True),
+                _),
+            not structural_edit(Nest([4], j_int(1i64),
+                ["inner" - j_string("")]), WithTest(True), _),
+            not structural_edit(Nest([4], j_int(1i64),
+                ["inner" - j_string("0F")]), WithTest(True), _),
+            not structural_edit(Nest([4], j_int(1i64),
+                ["inner" - j_string("0")]), WithTest(True), _),
+            not structural_edit(Nest([4], j_int(1i64),
+                ["inner" - j_null]), WithTest(True), _),
+            not structural_edit(Nest([4], j_int(1i64), ["x" - j_int(1i64)]),
+                WithTest(True), _),
+            not structural_edit(Nest([4], j_int(1i64),
+                ["node" - j_int(2i64)]), WithTest(True), _),
+            not structural_edit(Nest([], j_int(1i64), []), WithTest(True), _),
+            not structural_edit(j_object(object(["nest_expr"
+                - j_object(object(["atom" - j_array([j_int(269i64),
+                    j_int(1i64)]), "path" - j_array([j_int(4i64)]),
+                    "levels" - j_int(1i64)]))])), WithTest(True), _),
+            not structural_edit(j_object(object(["nest_expr"
+                - j_object(object(["atom" - j_array([j_int(269i64),
+                    j_int(0i64)]), "path" - j_array([j_int(4i64)])]))])),
+                WithTest(True), _)
           then yes else no ), !T, !IO).
+
+    % `Expr`, `Remaining` bytes long, is `Levels` `not`s over `Inner`, each
+    % frame's length read and held to the bytes that remain: FAILS on a
+    % frame that does not end where its parent does. The length is carried,
+    % not counted, so a chain 100 000 deep is one pass.
+    %
+:- pred not_chain_unwrapped(int::in, list(uint8)::in, int::in,
+    list(uint8)::in) is semidet.
+
+not_chain_unwrapped(Levels, Expr, Remaining, Inner) :-
+    ( if Levels =< 0 then
+        Expr = Inner
+    else
+        Expr = [0x3Au8 | AfterKey],
+        byte_varint(AfterKey, 0, 0, 0, Unop, UnopEnd),
+        Remaining - 1 = UnopEnd + Unop,
+        list.det_drop(UnopEnd, AfterKey, UnopBody),
+        UnopBody = [0x12u8 | AfterOperand],
+        byte_varint(AfterOperand, 0, 0, 0, Len, LenEnd),
+        Unop - 1 = LenEnd + Len,
+        list.det_drop(LenEnd, AfterOperand, Body),
+        not_chain_unwrapped(Levels - 1, Body, Len, Inner)
+    ).
 
 :- func t_int(int, int) = list(uint8).
 
@@ -1567,7 +1791,17 @@ drop_terminal_parent(Bytes, Rule, Out) :-
     ;       fv_fixed64(list(uint8))
             % A `double`'s eight octets, least significant first.
     ;       fv_bytes(list(uint8))
-    ;       fv_remove.
+    ;       fv_remove
+    ;       fv_repeat
+            % `repeat_field`: the field's first occurrence written a second
+            % time, as it is written, right after it.
+    ;       fv_raw(list(uint8))
+            % `{"raw": H}`: the whole field, its key included, written as
+            % these octets.
+    ;       fv_nest(int, maybe(list(uint8))).
+            % `nest_expr`: the field's first occurrence, an Expr, wrapped N
+            % times in `not` in its place; with `yes(Inner)`, the innermost
+            % Expr's body is `Inner` and not the field's own.
 
     % Where `set_field` edits: the RETE node whose `node_id` is N, or
     % occurrence I, from 0, of the atoms numbered F.
@@ -1615,10 +1849,14 @@ field_set(Bytes, Where, Path, Value, Edited) :-
     % `Body` with the field `Path` names set to `Value`: the message each
     % (field, occurrence) pair of the path selects, then the last field of
     % it, every occurrence of which is removed and, but for `fv_remove`,
-    % written once after the message's other fields. Every message on the
+    % written once after the message's other fields; for `fv_repeat`, its
+    % first occurrence is instead written a second time right after it; for
+    % `fv_nest`, its first occurrence, length-delimited, is replaced in place
+    % by the same field holding the chain of `not`s. Every message on the
     % way is re-framed. FAILS when the path has no site: an occurrence the
     % message does not carry, a selected field that is not length-delimited,
-    % or a field to remove that the message does not carry.
+    % a field to remove, repeat or nest that the message does not carry, or
+    % one to nest whose first occurrence is not length-delimited.
     % `dsc_seal.py`'s `_set_in`.
     %
 :- pred set_in(list(uint8)::in, list(int)::in, field_write::in,
@@ -1647,6 +1885,27 @@ set_in(Body, Path, Value, Out) :-
         ;
             Value = fv_bytes(B),
             Out = Kept ++ tamper_delimited(Field, B)
+        ;
+            Value = fv_repeat,
+            list.find_first_match(
+                ( pred({N2, _, _, _}::in) is semidet :- N2 = Field ), Spans,
+                {_, S2, E2, _}),
+            list.split_list(E2, Body, UpToEnd, AfterEnd),
+            list.split_list(S2, UpToEnd, _, Copy),
+            Out = UpToEnd ++ Copy ++ AfterEnd
+        ;
+            Value = fv_raw(Raw),
+            Out = Kept ++ Raw
+        ;
+            Value = fv_nest(Levels, MaybeInner),
+            list.find_first_match(
+                ( pred({N3, _, _, _}::in) is semidet :- N3 = Field ), Spans,
+                {_, S3, E3, Own}),
+            byte_varint(Body, S3, 0, 0, Key3, _),
+            Key3 /\ 7 = 2,
+            ( if MaybeInner = yes(Given) then Deepest = Given else Deepest = Own ),
+            tamper_replace_span(Body, S3, E3,
+                tamper_delimited(Field, tamper_not_chain(Levels, Deepest)), Out)
         )
     else
         Path = [Outer, Index | Rest],
@@ -1700,10 +1959,42 @@ field_write_of(j_int(V64), fv_varint(V)) :-
     V = int64.cast_to_int(V64).
 field_write_of(j_string(S), fv_bytes(B)) :-
     B = utf8_bytes(S).
-field_write_of(j_object(O), fv_fixed64(list.reverse(BigEndian))) :-
-    members(O) = ["f64" - j_string(Hex)],
-    lower_hex_octets(Hex, BigEndian),
-    list.length(BigEndian) = 8.
+field_write_of(j_object(O), Write) :-
+    members(O) = [Name - j_string(Hex)],
+    lower_hex_octets(Hex, Octets),
+    ( if Name = "f64" then
+        list.length(Octets) = 8,
+        Write = fv_fixed64(list.reverse(Octets))
+    else
+        Name = "raw",
+        Octets = [_ | _],
+        Write = fv_raw(Octets)
+    ).
+
+    % `N` nested `not`s over the Expr body `Inner`: each an Expr's `unop`
+    % (field 7) and its length, then the UnopExpr's `operand` (field 2) and
+    % its length, the op UNOP_NOT written absent. Written from the inside
+    % out by length, so a chain 100 000 deep is one pass ([RDSC.9.9]).
+    % `dsc_seal.py`'s `not_chain`.
+    %
+:- func tamper_not_chain(int, list(uint8)) = list(uint8).
+
+tamper_not_chain(N, Inner) =
+    list.condense(tamper_not_heads(N, list.length(Inner), [])) ++ Inner.
+
+    % The heads of the `K` `not`s above an Expr body `Len` bytes long, the
+    % outermost first.
+    %
+:- func tamper_not_heads(int, int, list(list(uint8))) = list(list(uint8)).
+
+tamper_not_heads(K, Len, Acc) = Heads :-
+    ( if K =< 0 then
+        Heads = Acc
+    else
+        Unop = 1 + list.length(varint_u8(Len)) + Len,
+        Head = [0x3Au8] ++ varint_u8(Unop) ++ [0x12u8] ++ varint_u8(Len),
+        Heads = tamper_not_heads(K - 1, Len + list.length(Head), [Head | Acc])
+    ).
 
     % The octets `Hex` spells, two digits to an octet, most significant digit
     % first. FAILS on an odd count, a character that is not a hexadecimal
@@ -1727,30 +2018,48 @@ atom_dropped(Bytes, K, Out) :-
     list.index0(atom_frames(Bytes, 0), K, {_, FStart, FEnd, _, _}),
     cut_out(Bytes, FStart, FEnd, Out).
 
+    % `insert_bytes`'s `at` ([RCTS.1.2.21]): `yes(K)` for an integer K of at
+    % least 0, `no` for `"end"`, after the last atom whatever their number.
+    % FAILS on any other value.
+    %
+:- pred insert_at(json::in, maybe(int)::out) is semidet.
+
+insert_at(AtJ, At) :-
+    ( if AtJ = j_string("end") then
+        At = no
+    else
+        AtJ = j_int(K64),
+        K64 >= 0i64,
+        At = yes(int64.cast_to_int(K64))
+    ).
+
     % `insert_bytes`: `Octets` before atom `K`, counted from 0 by
-    % `atom_frames`, or after the last atom when `K` is their number. They
-    % need not be a frame. FAILS when `K` is past that number, or the walk
+    % `atom_frames`, or after the last atom for `no`, `"end"`. They need not
+    % be a frame. FAILS when `K` is not less than the number of atoms, so the
+    % end is named by `"end"` alone and never by a count, or when the walk
     % stops before the end of `Bytes`. Not re-sealed. `dsc_seal.py`'s
     % `insert_bytes`, by this module's own walk.
     %
-:- pred bytes_inserted(list(uint8)::in, int::in, list(uint8)::in,
+:- pred bytes_inserted(list(uint8)::in, maybe(int)::in, list(uint8)::in,
     list(uint8)::out) is semidet.
 
-bytes_inserted(Bytes, K, Octets, Out) :-
+bytes_inserted(Bytes, At, Octets, Out) :-
     Frames = atom_frames(Bytes, 0),
     ( if list.last(Frames, {_, _, LastEnd, _, _}) then
         LastEnd = list.length(Bytes)
     else
         Bytes = []
     ),
-    K >= 0,
-    ( if list.index0(Frames, K, {_, Start, _, _, _}) then
-        At = Start
-    else
-        K = list.length(Frames),
-        At = list.length(Bytes)
+    (
+        At = no,
+        Pos = list.length(Bytes)
+    ;
+        At = yes(K),
+        K >= 0,
+        list.index0(Frames, K, {_, Start, _, _, _}),
+        Pos = Start
     ),
-    list.split_list(At, Bytes, Before, After),
+    list.split_list(Pos, Bytes, Before, After),
     Out = Before ++ Octets ++ After.
 
     % `drop_call_operand` ([RDSC.4a.9.3]): in the one TerminalNode
@@ -1926,9 +2235,10 @@ field_varint_or_zero(Bytes, Start, End, Field) = V :-
 
     % `Edited` sealed as the compiler seals: the stored hash zeroed, the whole
     % artefact hashed, the digest written in [RDSC.3.6]. The hash is the
-    % 32-byte field 7 of the first DscHeader (263) the walk of the frames
-    % reaches (`sealed_hash_offset`), wherever it stands, since an edit can
-    % put bytes before it [RCTS.1.2.21]. With none, there is no hash to
+    % first 32-byte field 7 of the first DscHeader (263) the walk of the
+    % frames reaches (`sealed_hash_offset`), wherever it stands, since an edit
+    % can put bytes before it, and a later one keeps the octets the edit
+    % wrote [RCTS.1.2.21]. With none, there is no hash to
     % recompute, and `Edited` is what is loaded. `dsc_seal.py`'s
     % `seal`, by this module's own walk.
     %
@@ -2245,20 +2555,41 @@ libds_load_status(E, -504, Text) :-
         % zero, `-inf` included, refused in the walk as `handle_slot` refuses
         % it.
         Text = "dsc: Slot.tolerance is less than zero (RDSC.9.11)"
-    else if Clause = "IRET.6.3" then
-        % [RDSC.4a.6.1]'s one shape that is not the body's: an alpha REGEX
-        % pattern that does not compile, which this runtime refuses as
-        % [IRET.6.3]'s load-time compile.
-        Text = "rete_loader: an alpha REGEX pattern does not compile "
-            ++ "(IRET.6.3)"
+    else if Clause = "RLOW.5.2.3" then
+        % [RLOW.5.2.3]: a regex pattern RE2 refuses, in an alpha test, a join
+        % test, a fire guard or an action. libds words an alpha test's apart,
+        % under [RDSC.4a.6.1]; this runtime refuses all four as one
+        % `lek_semantic` under the clause, so the text is libds's for the
+        % other three.
+        Text = "regex_precompile: a pattern RE2 refuses (RLOW.5.2.3)"
     else if Clause = "RDSC.5a.5.3" then
         % [RDSC.5a.5.3]: a ring buffer, FIFO deque or numeric integral whose
-        % `element_type` is unspecified or not its slot's. libds words the
-        % two shapes apart; this runtime refuses both as one `lek_semantic`
-        % under the clause, so what the two share is the clause's id.
+        % `element_type` is unspecified, a number no member holds, or not its
+        % slot's. libds words the three apart; this runtime refuses each as
+        % one `lek_semantic` under the clause, so what the two share is the
+        % clause's id.
         Text = "dsc: a series backing's element_type is "
-            ++ "SERIES_ELEMENT_UNSPECIFIED or not the element type of the "
+            ++ "SERIES_ELEMENT_UNSPECIFIED, a number no member of "
+            ++ "SeriesElementType holds, or not the element type of the "
             ++ "slot it names (RDSC.5a.5.3)"
+    else if Clause = "RDSC.5a.10.3" then
+        % [RDSC.5a.10.3]: a numeric integral whose `time_model` and
+        % `window_ns` are neither of [RDSC.5a.10.2]'s pairs. libds words the
+        % three cases apart; this runtime refuses each as one `lek_semantic`
+        % under the clause, so what the two share is the clause's id.
+        Text = "dsc: a numeric integral's time_model and window_ns are "
+            ++ "neither SERIES_TIME_MODEL_SLIDING with a window nor "
+            ++ "SERIES_TIME_MODEL_ALL_TIME without one (RDSC.5a.10.3)"
+    else if Clause = "RDSC.11.1" then
+        % [RDSC.11.1], [RFCS.17.3]: an atom of the fact stream's alone in a
+        % `.dsc`, refused on its number before its body is decoded. libds's
+        % words (`rdsc_11_1_stream_only`), less the field number this
+        % runtime's error does not carry.
+        Atom = ( if E ^ le_atom = yes(A) then A else "an atom" ),
+        At = ( if E ^ le_offset = yes(O)
+               then " at offset " ++ string.int_to_string(O) else "" ),
+        Text = "dsc: " ++ Atom ++ At ++ " is an atom of the fact stream's "
+            ++ "alone, which no .dsc holds (RDSC.11.1, RFCS.17.3)"
     else
         Clause = "RDSC.11.3",
         Text = "rete_loader: an expression the artefact does not state, or "
@@ -2291,6 +2622,25 @@ libds_load_status(E, -602,
 libds_load_status(E, -501,
         "dsc: the first atom is not a DscHeader (RDSC.11.1)") :-
     E ^ le_kind = lek_bad_first_atom.
+    % [RDSC.9.2]: the header's `compiler_version` is outside this runtime's
+    % `<major>.<minor>.` series ([LDET.1.10]), judged before any later atom.
+    % libds's detail names both versions; this is its wording without them.
+libds_load_status(E, -502,
+        "dsc: artefact was compiled by another DS series ([LDET.1.10])") :-
+    E ^ le_kind = lek_version.
+    % [RDSC.4.5.1]: a `SchemaDef` or `DsSource` whose `compression` is not
+    % `COMPRESSION_NONE`, an absent one included.
+libds_load_status(E, -507,
+        "dsc: no decompressor — COMPRESSION_ZLIB retired (RDSC.4.5.1)") :-
+    E ^ le_kind = lek_decompress.
+    % [RDSC.16.2.7]: `requires` names a capability this build lacks, a
+    % value `Capability` does not allocate included; the lowest is named.
+libds_load_status(E, -514, Text) :-
+    E ^ le_kind = lek_capability_absent(Lacking),
+    Text = "dsc: this build lacks capability "
+        ++ string.int_to_string(Lacking)
+        ++ " (proto/capabilities.proto#Capability), which the artefact "
+        ++ "requires (RDSC.16.2.7)".
     % [RDSC.4a.3]: a node whose `node_id` is 0, the id reserved as
     % null, refused as its body is decoded and so before any name [RDSC.8.7].
 libds_load_status(E, -601,
@@ -2831,7 +3181,7 @@ replay_determinism_result(Kind, Expect, P, EA, Stamped) = Result :-
     % (`ds.replay`). It passes when the unaltered recording replays with no
     % refusal and the altered one ends at a refusal whose
     % `replay_refusal_code` is the fixture's `code` -- the code libds's
-    % replayer returns for the same atom.
+    % replay returns for the same atom.
     %
     % `late_start: N` alters when the recording begins instead: the records
     % of the first N steps are numbered and left out, so the altered
@@ -3030,16 +3380,17 @@ replay_refusal(P, Bytes, Why) :-
 replay_refusal_in(P, E00, Bytes, Why) :-
     decode_stream(from_bytes(Bytes), init_interns, Decoded),
     (
-        Decoded = decode_failed(Clause, Offset),
-        ( if Clause = "RBND.1.3" then
-            % [RBND.1.3]: a malformed header `capabilities` list is
-            % refused where the header is read. libds's
-            % `ds_rfcs_decode_header` refuses it with DS_ERR_PARSE, the code
-            % a fixture names; this decoder names the clause.
-            Why = "-100"
+        Decoded = decode_failed(Clause, _),
+        % The status a host is given for a recording the reader refuses, as
+        % `bindings/mercury/src/mercury_ds.session.m`'s `decode_status` gives
+        % it and libds's `rfcs/codec.c` returns it: a version outside the
+        % series is DS_ERR_FS_VERSION, and every other refusal, a malformed
+        % header ([RBND.1.3]) or body ([RFCS.6.3]) among them, DS_ERR_PARSE.
+        % The decoder names the clause; a fixture names the code.
+        ( if Clause = "LDET.1.10" then
+            Why = "-720"
         else
-            Why = string.format("does not decode: %s at %d",
-                [s(Clause), i(Offset)])
+            Why = "-100"
         )
     ;
         Decoded = decoded(DS),
@@ -3075,6 +3426,56 @@ fault_atom("ComputationError", 325, 7).
 
 publish_name_field("schema_name", 1).
 publish_name_field("rule_name", 2).
+
+    % Where the value of the first field of wire type 1 starts in the message
+    % body from `Pos` to `End`. FAILS when the body has none, or stops walking
+    % before one. `stream_edit.py`'s `first_fixed64`, by this module's walk.
+    %
+:- pred first_fixed64(list(uint8)::in, int::in, int::in, int::out)
+    is semidet.
+
+first_fixed64(Bytes, Pos, End, At) :-
+    Pos < End,
+    byte_varint(Bytes, Pos, 0, 0, Key, After),
+    Wire = Key /\ 7,
+    ( if Wire = 1 then
+        After + 8 =< End,
+        At = After
+    else
+        (
+            Wire = 0,
+            byte_varint(Bytes, After, 0, 0, _, Next)
+        ;
+            Wire = 2,
+            byte_varint(Bytes, After, 0, 0, Len, VStart),
+            Next = VStart + Len
+        ;
+            Wire = 5,
+            Next = After + 4
+        ),
+        first_fixed64(Bytes, Next, End, At)
+    ).
+
+    % The fields of the `fact` (field 3) of the `Index`-th FactAssert (1),
+    % counting from 0, as `tamper_spans` gives them. FAILS when there is no
+    % such FactAssert, its `fact` is not written, or the `fact` does not walk
+    % to its end. `stream_edit.py`'s `_fact_fields`, by this module's walk.
+    %
+:- pred nth_fact_fields(list(uint8)::in, int::in,
+    list({int, int, int, list(uint8)})::out) is semidet.
+
+nth_fact_fields(Bytes, Index, Fields) :-
+    Asserts = list.filter(
+        ( pred({ANum, _, _}::in) is semidet :- ANum = 1 ),
+        stream_atoms(Bytes, 0)),
+    list.index0(Asserts, Index, {_, AStart, AEnd}),
+    body_fields(Bytes, AStart, AEnd, AFields),
+    list.find_first_match(
+        ( pred({AF, _, _, _}::in) is semidet :- AF = 3 ),
+        tamper_spans(AFields, AEnd), {_, _, FactEnd, Fact}),
+    FactStart = FactEnd - list.length(Fact),
+    body_fields(Bytes, FactStart, FactEnd, FFields),
+    Fields = tamper_spans(FFields, FactEnd).
 
     % The first atom numbered `Num`: where its frame starts and ends, and its
     % body's start. `From` is where the first of `Atoms` starts.
@@ -3215,6 +3616,90 @@ stream_mutated(j_object(O), Bytes, Out) :-
         list.same_length(POld, PNew),
         POld \= PNew,
         overwrite_at(PNew, PValueEnd - list.length(POld), Bytes, Out)
+    else if
+        Members = ["bits" - j_string(NBits), "index" - j_int(NIndex64),
+                   "op" - j_string("float_nan")]
+    then
+        % [RFCS.6.3]: the 64 bits of the first `Float` field written in the
+        % `fact` (field 3) of the `index`-th FactAssert (1) become those
+        % `bits` spells, 16 lowercase hexadecimal digits, most significant
+        % first, written least significant first as a `double` is. Only a
+        % `Float` slot's field is a `double` ([RDSC.5.8.7]), so it is the
+        % body's first field of wire type 1 (`first_fixed64`). Every length is
+        % kept. No site when there is no `index`-th FactAssert, its `fact` is
+        % not written or holds no such field before it stops walking, or the
+        % field already holds `bits`. `stream_edit.py`'s `float_nan`.
+        NIndex64 >= 0i64,
+        lower_hex_octets(NBits, NBigEndian),
+        list.length(NBigEndian) = 8,
+        NNew = list.reverse(NBigEndian),
+        NAsserts = list.filter(
+            ( pred({ANum, _, _}::in) is semidet :- ANum = 1 ),
+            stream_atoms(Bytes, 0)),
+        list.index0(NAsserts, int64.cast_to_int(NIndex64), {_, NStart, NEnd}),
+        body_fields(Bytes, NStart, NEnd, NFields),
+        list.find_first_match(
+            ( pred({NF, _, _, _}::in) is semidet :- NF = 3 ),
+            tamper_spans(NFields, NEnd), {_, _, NFactEnd, NFact}),
+        first_fixed64(Bytes, NFactEnd - list.length(NFact), NFactEnd, NAt),
+        list.drop(NAt, Bytes, NFromAt),
+        list.take(8, NFromAt, NOld),
+        NOld \= NNew,
+        overwrite_at(NNew, NAt, Bytes, Out)
+    else if
+        Members = ["field" - j_int(FwF64), "index" - j_int(FwI64),
+                   "op" - j_string("field_wire"), "wire" - j_int(FwW64)]
+    then
+        % [RFCS.6.3]: the first field `field` (1 to 15, so its key is one
+        % octet) in the `fact` of the `index`-th FactAssert, a varint, written
+        % with wire type `wire`, its length kept: for 2 a varint of one octet
+        % becomes a length-delimited field of length 0, for 5 a varint of four
+        % octets becomes four zero octets. No site when there is no such
+        % `fact`, no field `field` in it, or that field is no varint of the
+        % width the wire type takes. `stream_edit.py`'s `field_wire`.
+        FwI64 >= 0i64,
+        FwF = int64.cast_to_int(FwF64),
+        FwF >= 1, FwF =< 15,
+        nth_fact_fields(Bytes, int64.cast_to_int(FwI64), FwFields),
+        list.find_first_match(
+            ( pred({FwN, _, _, _}::in) is semidet :- FwN = FwF ),
+            FwFields, {_, FwAt, FwEnd, _}),
+        list.drop(FwAt, Bytes, [FwKey | _]),
+        varint_u8(FwF * 8) = [FwKey],
+        FwWidth = FwEnd - FwAt - 1,
+        ( if FwW64 = 2i64 then
+            FwWidth = 1,
+            FwNew = varint_u8(FwF * 8 + 2) ++ [0u8]
+        else
+            FwW64 = 5i64,
+            FwWidth = 4,
+            FwNew = varint_u8(FwF * 8 + 5) ++ [0u8, 0u8, 0u8, 0u8]
+        ),
+        overwrite_at(FwNew, FwAt, Bytes, Out)
+    else if
+        Members = ["field" - j_int(RnF64), "index" - j_int(RnI64),
+                   "op" - j_string("renumber_field"), "to" - j_int(RnT64)]
+    then
+        % [RFCS.6.3]: the first field `field` in the `fact` of the
+        % `index`-th FactAssert given the number `to` (both 1 to 15, and
+        % different), its wire type and value kept, so the `fact` holds field
+        % `to` twice. Every length is kept. No site when there is no such
+        % `fact`, or no field `field` or no field `to` in it.
+        % `stream_edit.py`'s `renumber_field`.
+        RnI64 >= 0i64,
+        RnF = int64.cast_to_int(RnF64),
+        RnT = int64.cast_to_int(RnT64),
+        RnF >= 1, RnF =< 15, RnT >= 1, RnT =< 15, RnF \= RnT,
+        nth_fact_fields(Bytes, int64.cast_to_int(RnI64), RnFields),
+        list.find_first_match(
+            ( pred({RnN, _, _, _}::in) is semidet :- RnN = RnT ), RnFields, _),
+        list.find_first_match(
+            ( pred({RnM, _, _, _}::in) is semidet :- RnM = RnF ),
+            RnFields, {_, RnAt, _, _}),
+        list.drop(RnAt, Bytes, [RnKey | _]),
+        RnKeyInt = uint8.cast_to_int(RnKey),
+        RnKeyInt >> 3 = RnF,
+        overwrite_at(varint_u8(RnT * 8 + (RnKeyInt /\ 7)), RnAt, Bytes, Out)
     else if
         Members = ["atom" - j_int(A64), "op" - j_string("split_timetag")]
     then
@@ -4803,8 +5288,7 @@ refused_step_reason(Kind, j_object(Ms)) = Why :-
     ).
 
     % [RCTS.1.2.28], [RCTS.1.2.29]: a fixture whose steps break the step
-    % vocabulary fails, whatever its run would have said. A deprecated
-    % fixture never reaches here (`classify`).
+    % vocabulary fails, whatever its run would have said.
     %
 :- func steps_placed(json_members, json_members, string, behave_result)
     = behave_result.
@@ -4846,9 +5330,41 @@ rcts_1_2_28_refusal(Category, Expect) = Refusal :-
             Refusal = yes(Why)
         ;
             Reasons = [],
-            Refusal = rcts_1_2_29_published_at_refusal(Cross, Category,
-                Labels, Expect)
+            ( if
+                rcts_1_2_29_published_at_refusal(Cross, Category, Labels,
+                    Expect) = yes(AtWhy)
+            then
+                Refusal = yes(AtWhy)
+            else
+                Refusal = rcts_1_2_29_external_statuses_refusal(Cross,
+                    Category, Expect)
+            )
         )
+    ).
+
+    % [RCTS.1.2.29]: why a fixture's `expect.expected_external_statuses` is
+    % refused, or `no`: it is a cross-tier fixture's alone, and an array of
+    % integers each 0 or less. Its length is judged after the steps, against
+    % the records the `forward_external` steps handed over. `runner.py`'s
+    % `_external_statuses_refusal` refuses the same fixtures.
+    %
+:- func rcts_1_2_29_external_statuses_refusal(bool, string, json_members)
+    = maybe(string).
+
+rcts_1_2_29_external_statuses_refusal(Cross, Category, Expect) = Refusal :-
+    ( if lookup_member(Expect, "expected_external_statuses", J) then
+        ( if Cross = no then
+            Refusal = yes("expect.expected_external_statuses is a "
+                ++ "cross-tier fixture's alone ([RCTS.1.2.29]); this fixture "
+                ++ "is `" ++ Category ++ "`")
+        else if pump_status_array(J, _) then
+            Refusal = no
+        else
+            Refusal = yes("expect.expected_external_statuses is not an "
+                ++ "array of integers each 0 or less ([RCTS.1.2.29])")
+        )
+    else
+        Refusal = no
     ).
 
     % [RCTS.1.2.29]: why a fixture's `expect.expected_published_asserted_at`
@@ -5325,6 +5841,31 @@ step_vocabulary_checks(Registry, Stdlib, !T, !IO) :-
             published_at_failure(["a" - [yes(5i64)]],
                 map.from_assoc_list(["a" - [no]])) = yes(NoRecord),
             string.sub_string_search(NoRecord, "carried no FactExternal", _)
+          then yes else no ), !T, !IO),
+    % `runner.py`'s `test_rcts_1_2_29__expected_external_statuses_*` admit
+    % and refuse the same cases.
+    ExtStatuses = (func(XJ) = "expected_external_statuses" - XJ),
+    check("RCTS.1.2.29:expected_external_statuses of its shape stands",
+        ( if
+            rcts_1_2_28_refusal("cross-tier", object([Engines,
+                ExtStatuses(j_array([j_int(0i64), j_int(-219i64)]))])) = no,
+            rcts_1_2_28_refusal("cross-tier", object([Engines,
+                ExtStatuses(j_array([]))])) = no
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.29:expected_external_statuses off its shape, or off "
+            ++ "cross-tier, fails",
+        ( if
+            Refused("logical", object([ExtStatuses(j_array([]))])),
+            Refused("cross-tier", object([Engines,
+                ExtStatuses(j_object(object([])))])),
+            Refused("cross-tier", object([Engines,
+                ExtStatuses(j_array([j_int(1i64)]))])),
+            Refused("cross-tier", object([Engines,
+                ExtStatuses(j_array([j_bool(yes)]))])),
+            Refused("cross-tier", object([Engines,
+                ExtStatuses(j_array([j_string("-219")]))])),
+            Refused("cross-tier", object([Engines,
+                ExtStatuses(j_array([j_float(-219.0)]))]))
           then yes else no ), !T, !IO),
     % An engine's `wall_clock`: `runner.py`'s
     % `test_rcts_1_2_29__an_engine_s_wall_clock_*` admit and refuse the same.
@@ -5829,8 +6370,10 @@ tamper_checks(!T, !IO) :-
     Slot = Frame(257, [0x0Au8, 0x01u8, 0x54u8]),
     Art = Hdr ++ Slot,
     NoSite = (pred(NJ::in) is semidet :- not structural_edit(NJ, Art, _)),
-    Insert = (func(IK, IHex) = j_object(object(["insert_bytes"
-        - j_object(object(["at" - j_int(IK), "hex" - j_string(IHex)]))]))),
+    InsertJ = (func(IAt, IHex) = j_object(object(["insert_bytes"
+        - j_object(object(["at" - IAt, "hex" - j_string(IHex)]))]))),
+    Insert = (func(IK, IHex2) = InsertJ(j_int(IK), IHex2)),
+    EndJ = j_string("end"),
     check("RCTS.1.2.21:drop_atom removes one whole frame",
         ( if
             structural_edit(Edit("drop_atom", j_int(0i64)), Art, Slot),
@@ -5840,26 +6383,35 @@ tamper_checks(!T, !IO) :-
             NoSite(Edit("drop_atom", j_string("0")))
           then yes else no ), !T, !IO),
     check("RCTS.1.2.21:insert_bytes puts octets before atom K, or after "
-            ++ "the last",
+            ++ "the last for \"end\", whatever the number of atoms",
         ( if
             structural_edit(Insert(0i64, "0a03fa7f00"), Art,
                 Frame(2047, []) ++ Art),
             structural_edit(Insert(1i64, "0a00"), Art,
                 Hdr ++ [0x0Au8, 0x00u8] ++ Slot),
-            structural_edit(Insert(2i64, "00ff"), Art,
-                Art ++ [0x00u8, 0xFFu8])
+            structural_edit(InsertJ(EndJ, "00ff"), Art,
+                Art ++ [0x00u8, 0xFFu8]),
+            structural_edit(InsertJ(EndJ, "00ff"), Art ++ Slot,
+                Art ++ Slot ++ [0x00u8, 0xFFu8])
           then yes else no ), !T, !IO),
-    check("RCTS.1.2.21:insert_bytes without a site, or off its shape",
+    % The atom count is no site: a fixture says "end", so its octets stay
+    % trailing bytes when a compiler writes more atoms.
+    check("RCTS.1.2.21:insert_bytes without a site, or off its shape, the "
+            ++ "atom count included",
         ( if
+            NoSite(Insert(2i64, "00")),
             NoSite(Insert(3i64, "00")),
             NoSite(Insert(-1i64, "00")),
+            NoSite(InsertJ(j_string("End"), "00")),
+            NoSite(InsertJ(j_string("2"), "00")),
+            NoSite(InsertJ(j_null, "00")),
             NoSite(Insert(0i64, "")),
             NoSite(Insert(0i64, "0")),
             NoSite(Insert(0i64, "0A")),
             NoSite(Insert(0i64, "zz")),
             NoSite(j_object(object(["insert_bytes"
                 - j_object(object(["at" - j_int(0i64)]))]))),
-            not structural_edit(Insert(2i64, "00"), Art ++ [0u8], _)
+            not structural_edit(InsertJ(EndJ, "00"), Art ++ [0u8], _)
           then yes else no ), !T, !IO),
     check("RCTS.1.2.21:the re-seal finds the header the walk reaches, or "
             ++ "none",
@@ -5873,6 +6425,25 @@ tamper_checks(!T, !IO) :-
             reseal(Slot, Slot),
             reseal([], []),
             reseal([0x0Bu8, 0x00u8] ++ Art, [0x0Bu8, 0x00u8] ++ Art)
+          then yes else no ), !T, !IO),
+    % A header holding field 7 twice, as `repeat_field` on `dsc_sha256`
+    % writes it: the digest goes in the first occurrence, and the second
+    % keeps the octets the edit wrote, as `test_runner_codes.py` holds
+    % `dsc_seal.py` to. Fails on: the digest written in the second
+    % occurrence, or in both.
+    check("RCTS.1.2.21:the re-seal writes the first 32-octet field 7 and "
+            ++ "leaves a later one as the edit wrote it",
+        ( if
+            SCopy = list.duplicate(32, 0xABu8),
+            STwo = Frame(263, [0x3Au8, 0x20u8] ++ list.duplicate(32, 0u8)
+                ++ [0x3Au8, 0x20u8] ++ SCopy) ++ Slot,
+            reseal(STwo, SSealed),
+            sealed_hash_offset(STwo, SAt),
+            list.split_list(SAt, SSealed, _, STail),
+            list.split_list(32, STail, SHash, SRest),
+            SHash = ds.sha256.sha256(STwo),
+            SRest = [0x3Au8, 0x20u8 | SSecond],
+            list.split_list(32, SSecond, SCopy, _)
           then yes else no ), !T, !IO),
     Passed = (func(K) = behave_result(bo_pass, K, "")),
     check("RCTS.1.2.21:the field on another kind fails",
@@ -6250,7 +6821,176 @@ withdraw_cause_checks(!T, !IO) :-
             not stream_mutated(AppendOp, Assert ++ [0xFFu8], _),
             not stream_mutated(AppendOp, [], _)
           then yes else no ), !T, !IO),
-    seed_after_event_checks(!T, !IO).
+    seed_after_event_checks(!T, !IO),
+    float_nan_checks(!T, !IO),
+    field_wire_checks(!T, !IO).
+
+    % `replay_refused`'s `field_wire` and `renumber_field`:
+    % `test_runner_codes.py`'s `test_field_wire_*` and `test_renumber_field_*`.
+    % @spec [RCTS.1.2.18]
+    %
+:- pred field_wire_checks(tally::in, tally::out, io::di, io::uo) is det.
+
+field_wire_checks(!T, !IO) :-
+    Atom = (func(ANum, ABody) = [0x0Au8] ++ varint_u8(list.length(AInner))
+            ++ AInner :-
+        AInner = tamper_delimited(ANum, ABody)),
+    Asserting = (func(SId, SFact) = Atom(1, t_int(1, SId)
+        ++ tamper_delimited(2, utf8_bytes("T")) ++ tamper_delimited(3, SFact))),
+    % Three Int fields: 1, 7 (one octet) and 2^21 (four octets).
+    Big = t_int(3, 2097152),
+    Three = t_int(1, 1) ++ t_int(2, 7) ++ Big,
+    Wire = (func(WI, WF, WW) = j_object(object([
+        "op" - j_string("field_wire"), "index" - j_int(WI),
+        "field" - j_int(WF), "wire" - j_int(WW)]))),
+    First = Asserting(1, Three),
+    Second = Asserting(2, Three),
+    % Fails on: the first FactAssert edited whatever the index, another field
+    % edited, the field number moved, the value kept under the new wire type,
+    % or a length moved.
+    check("RCTS.1.2.18:field_wire writes the first varint with another wire "
+            ++ "type, its length kept",
+        ( if
+            stream_mutated(Wire(1i64, 2i64, 2i64), First ++ Second,
+                First ++ Asserting(2, t_int(1, 1) ++ [0x12u8, 0u8] ++ Big)),
+            stream_mutated(Wire(0i64, 3i64, 5i64), First ++ Second,
+                Asserting(1, t_int(1, 1) ++ t_int(2, 7)
+                    ++ [0x1Du8, 0u8, 0u8, 0u8, 0u8]) ++ Second)
+          then yes else no ), !T, !IO),
+    One = Asserting(1, Three ++ tamper_delimited(4, utf8_bytes("x"))),
+    Broken = Asserting(1, [0x10u8, 0x07u8, 0x18u8, 0x80u8]),
+    NoFact = Atom(1, t_int(1, 1) ++ tamper_delimited(2, utf8_bytes("T"))),
+    % Fails on: a field the fact does not carry, a varint of the wrong width
+    % for the wire type, a field that is no varint, no index-th FactAssert,
+    % no `fact`, a `fact` that does not walk; and members of the wrong shape.
+    check("RCTS.1.2.18:field_wire without a site",
+        ( if
+            not stream_mutated(Wire(0i64, 5i64, 2i64), One, _),
+            not stream_mutated(Wire(0i64, 2i64, 5i64), One, _),
+            not stream_mutated(Wire(0i64, 3i64, 2i64), One, _),
+            not stream_mutated(Wire(0i64, 4i64, 2i64), One, _),
+            not stream_mutated(Wire(1i64, 2i64, 2i64), One, _),
+            not stream_mutated(Wire(0i64, 2i64, 2i64), NoFact, _),
+            not stream_mutated(Wire(0i64, 2i64, 2i64), Broken, _),
+            not stream_mutated(Wire(0i64, 2i64, 1i64), One, _),
+            not stream_mutated(Wire(0i64, 2i64, 3i64), One, _),
+            not stream_mutated(Wire(0i64, 16i64, 2i64), One, _),
+            not stream_mutated(Wire(0i64, 0i64, 2i64), One, _),
+            not stream_mutated(Wire(-1i64, 2i64, 2i64), One, _),
+            not stream_mutated(j_object(object([
+                "op" - j_string("field_wire"), "index" - j_int(0i64),
+                "field" - j_int(2i64)])), One, _),
+            not stream_mutated(j_object(object([
+                "op" - j_string("field_wire"), "index" - j_int(0i64),
+                "field" - j_int(2i64), "wire" - j_int(2i64),
+                "extra" - j_int(1i64)])), One, _)
+          then yes else no ), !T, !IO),
+    Renumber = (func(RI, RF, RT) = j_object(object([
+        "op" - j_string("renumber_field"), "index" - j_int(RI),
+        "field" - j_int(RF), "to" - j_int(RT)]))),
+    Nine = t_int(1, 1) ++ t_int(2, 7) ++ t_int(3, 9),
+    RFirst = Asserting(1, Nine),
+    % Fails on: the first FactAssert edited whatever the index, or the value
+    % or wire type changed with the number.
+    check("RCTS.1.2.18:renumber_field writes a field twice",
+        ( if
+            stream_mutated(Renumber(1i64, 3i64, 2i64),
+                RFirst ++ Asserting(2, Nine),
+                RFirst ++ Asserting(2, t_int(1, 1) ++ t_int(2, 7)
+                    ++ t_int(2, 9)))
+          then yes else no ), !T, !IO),
+    % Fails on: a `to` the fact does not carry, so nothing is written twice;
+    % a `field` it does not carry; no index-th FactAssert; a `fact` that does
+    % not walk; and members of the wrong shape.
+    check("RCTS.1.2.18:renumber_field without a site",
+        ( if
+            not stream_mutated(Renumber(0i64, 3i64, 4i64), RFirst, _),
+            not stream_mutated(Renumber(0i64, 4i64, 2i64), RFirst, _),
+            not stream_mutated(Renumber(1i64, 3i64, 2i64), RFirst, _),
+            not stream_mutated(Renumber(0i64, 2i64, 3i64), Broken, _),
+            not stream_mutated(Renumber(0i64, 2i64, 2i64), RFirst, _),
+            not stream_mutated(Renumber(0i64, 16i64, 2i64), RFirst, _),
+            not stream_mutated(Renumber(0i64, 3i64, 0i64), RFirst, _)
+          then yes else no ), !T, !IO).
+
+    % `replay_refused`'s `float_nan`: `test_runner_codes.py`'s
+    % `test_float_nan_*`.
+    % @spec [RCTS.1.2.18]
+    %
+:- pred float_nan_checks(tally::in, tally::out, io::di, io::uo) is det.
+
+float_nan_checks(!T, !IO) :-
+    Atom = (func(ANum, ABody) = [0x0Au8] ++ varint_u8(list.length(AInner))
+            ++ AInner :-
+        AInner = tamper_delimited(ANum, ABody)),
+    % Doubles as a fact body writes them, least significant octet first.
+    OneAndAHalf = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xF8u8, 0x3Fu8],
+    TwoF = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x40u8],
+    QuietNan = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xF8u8, 0x7Fu8],
+    SignallingNan = [0x01u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0xF0u8, 0x7Fu8],
+    % An Int (field 1), then two Floats (fields 2 and 3, wire type 1).
+    Fact = (func(FFirst) = t_int(1, 7) ++ [0x11u8] ++ FFirst ++ [0x19u8]
+        ++ TwoF),
+    Asserting = (func(SId, SFact) = Atom(1, t_int(1, SId)
+        ++ tamper_delimited(2, utf8_bytes("T")) ++ tamper_delimited(3, SFact))),
+    Nan = (func(NIndex, NBits) = j_object(object([
+        "op" - j_string("float_nan"), "index" - j_int(NIndex),
+        "bits" - j_string(NBits)]))),
+    First = Asserting(1, Fact(OneAndAHalf)),
+    Second = Asserting(2, Fact(OneAndAHalf)),
+    % Fails on: the first FactAssert edited whatever the index, the second
+    % Float or the Int edited, the bits written most significant first, or a
+    % length moved.
+    check("RCTS.1.2.18:float_nan writes the index-th assert's first Float",
+        ( if
+            stream_mutated(Nan(1i64, "7ff8000000000000"), First ++ Second,
+                First ++ Asserting(2, Fact(QuietNan))),
+            stream_mutated(Nan(0i64, "7ff0000000000001"), First ++ Second,
+                Asserting(1, Fact(SignallingNan)) ++ Second)
+          then yes else no ), !T, !IO),
+    Emit = Atom(326, t_int(1, 1) ++ tamper_delimited(2, utf8_bytes("T"))
+        ++ tamper_delimited(3, Fact(OneAndAHalf))),
+    NoFloat = Asserting(1, t_int(1, 7)),
+    Outside = Atom(1, t_int(1, 1) ++ [0x31u8] ++ OneAndAHalf
+        ++ tamper_delimited(3, t_int(1, 7))),
+    Broken = Asserting(1, [0x08u8, 0x80u8]),
+    NoFact = Atom(1, t_int(1, 1) ++ tamper_delimited(2, utf8_bytes("T"))),
+    NanBits = "7ff8000000000000",
+    % Fails on: a FactEmit's Float or a fixed64 outside `fact` taken for the
+    % FactAssert's; no index-th FactAssert, no `fact`, one with no Float or
+    % that stops walking before one, the bits it already holds; and members
+    % of the wrong shape, missing or extra.
+    check("RCTS.1.2.18:float_nan without a site",
+        ( if
+            not stream_mutated(Nan(0i64, NanBits), Emit ++ NoFloat, _),
+            not stream_mutated(Nan(0i64, NanBits), Outside, _),
+            not stream_mutated(Nan(1i64, NanBits), First, _),
+            not stream_mutated(Nan(0i64, NanBits), NoFact, _),
+            not stream_mutated(Nan(0i64, NanBits), NoFloat, _),
+            not stream_mutated(Nan(0i64, NanBits), Broken, _),
+            not stream_mutated(Nan(0i64, "3ff8000000000000"), First, _),
+            not stream_mutated(Nan(0i64, "7FF8000000000000"), First, _),
+            not stream_mutated(Nan(0i64, "7ff800000000000"), First, _),
+            not stream_mutated(Nan(0i64, "7ff80000000000000"), First, _),
+            not stream_mutated(Nan(0i64, "7ff800000000000g"), First, _),
+            not stream_mutated(Nan(-1i64, NanBits), First, _),
+            not stream_mutated(j_object(object([
+                "op" - j_string("float_nan"), "index" - j_int(0i64),
+                "bits" - j_int(1i64)])), First, _),
+            not stream_mutated(j_object(object([
+                "op" - j_string("float_nan"), "index" - j_bool(yes),
+                "bits" - j_string(NanBits)])), First, _),
+            not stream_mutated(j_object(object([
+                "op" - j_string("float_nan"), "index" - j_int(0i64)])),
+                First, _),
+            not stream_mutated(j_object(object([
+                "op" - j_string("float_nan"), "bits" - j_string(NanBits)])),
+                First, _),
+            not stream_mutated(j_object(object([
+                "op" - j_string("float_nan"), "index" - j_int(0i64),
+                "bits" - j_string(NanBits), "extra" - j_int(1i64)])),
+                First, _)
+          then yes else no ), !T, !IO).
 
     % `replay_refused`'s `seed_after_event` and `replay_cache_cap`:
     % `test_runner_codes.py`'s `TestStreamEdit` and `TestLateStart` cases.
@@ -6779,6 +7519,32 @@ kind_fields_checks(!T, !IO) :-
         ( if
             Judged([], [-216]) = bo_fail,
             Judged([], [0, 0]) = bo_pass
+          then yes else no ), !T, !IO),
+    % [RCTS.1.2.29]'s `expected_external_statuses`, judged as the pumps' are.
+    XJudged = (func(XMs, XGot) = external_statuses_result(
+        "cross_tier_fact_counts", object(XMs), XGot,
+        Passed("cross_tier_fact_counts")) ^ br_outcome),
+    XTwo = "expected_external_statuses"
+        - j_array([j_int(0i64), j_int(-219i64)]),
+    check("RCTS.1.2.29:the records' statuses must be the array",
+        ( if
+            XJudged([XTwo], [0, -219]) = bo_pass,
+            XJudged([XTwo], [0, 0]) = bo_fail,
+            XJudged([XTwo], [-219, 0]) = bo_fail,
+            XJudged([XTwo], [0]) = bo_fail,
+            XJudged([XTwo], [0, -219, 0]) = bo_fail
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.29:without the field, a refused record fails",
+        ( if
+            XJudged([], [-101]) = bo_fail,
+            XJudged([], [0, 0]) = bo_pass,
+            XJudged([], []) = bo_pass
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.29:a refused record's status is libds's number",
+        ( if
+            libds_external_status(xr_schema_unknown) = -101,
+            libds_external_status(xr_schema_hash_mismatch) = -219,
+            libds_external_status(xr_parse) = -100
           then yes else no ), !T, !IO),
     check("RCTS.1.2.30:on a cross-tier kind it stands, one entry per pump",
         ( if
@@ -8069,9 +8835,7 @@ log_message(eff_event(se_log_emitted(_, Message))) = Message.
     %
     % What pyds hands a callback is what this runtime returns as an event:
     % `se_call_issued`, `se_cache_set` and `se_cache_delete`, in delivery
-    % order. So the two kinds about an unregistered callback,
-    % `adapter_essential_null_cb_error` and `adapter_cache_volatile_no_cb`,
-    % fail with `no_callback_kind`'s detail: they are a binding's kinds.
+    % order.
     %
     % A call's body is its typed arguments, compared as `runner.py` compares
     % pyds's `args` dict with the fixture's `body`: Python's equality, so key
@@ -8401,16 +9165,19 @@ run_cross_tier(Registry, Kind, Libraries, Expect) = Result :-
         ;
             Built = xt_built(Tiers0),
             run_tier_steps(array_member(Expect, "steps"), Tiers0, Tiers,
-                [], RevStatuses, Status),
+                [], RevStatuses, [], RevExternal, Status),
             (
                 Status = xt_ok,
                 % [RCTS.1.2.30]'s pump statuses, then [RCTS.1.2.29]'s
-                % published `asserted_at`, then the kind's own expectation,
-                % the first that fails being the result, as in `runner.py`.
+                % `forward_external` statuses, then its published
+                % `asserted_at`, then the kind's own expectation, the first
+                % that fails being the result, as in `runner.py`.
                 Result = pump_statuses_result(Kind, Expect,
                     list.reverse(RevStatuses),
-                    published_at_result(Kind, Expect, Tiers,
-                        judge_tiers(Kind, Expect, Tiers)))
+                    external_statuses_result(Kind, Expect,
+                        list.reverse(RevExternal),
+                        published_at_result(Kind, Expect, Tiers,
+                            judge_tiers(Kind, Expect, Tiers))))
             ;
                 Status = xt_failed(Why),
                 Result = behave_result(bo_fail, Kind, Why)
@@ -8475,8 +9242,8 @@ build_tiers(Registry, Kind, Libraries, [Label - DeclJ | Decls], Tiers0,
 :- func build_program(string, compile_result) = xt_built(program).
 
 build_program(Kind, Compiled) = Built :-
-    ( if Compiled = compiled(Bytes, _, _) then
-        load_dsc(from_bytes(Bytes), Load),
+    ( if Compiled = compiled(ArtefactBM, _, _) then
+        load_dsc(ArtefactBM, Load),
         (
             Load = loaded(P),
             Built = xt_built(P)
@@ -8491,19 +9258,22 @@ build_program(Kind, Compiled) = Built :-
 
     % The steps in order, noting the status each `pump` step reports, on
     % whichever engine it names (`pump_status_code`), newest first, for
-    % [RCTS.1.2.30]'s `expected_pump_statuses`.
+    % [RCTS.1.2.30]'s `expected_pump_statuses`; and the status of each record
+    % a `forward_external` step hands over (`receive_on_tier`), newest first,
+    % for [RCTS.1.2.29]'s `expected_external_statuses`.
     %
 :- pred run_tier_steps(list(json)::in,
                        map(string, tier_run)::in, map(string, tier_run)::out,
                        list(int)::in, list(int)::out,
+                       list(int)::in, list(int)::out,
                        xt_status::out) is det.
 
-run_tier_steps([], !Tiers, !RevStatuses, xt_ok).
-run_tier_steps([Step | Steps], !Tiers, !RevStatuses, Status) :-
-    run_tier_step(Step, !Tiers, !RevStatuses, StepStatus),
+run_tier_steps([], !Tiers, !RevStatuses, !RevExternal, xt_ok).
+run_tier_steps([Step | Steps], !Tiers, !RevStatuses, !RevExternal, Status) :-
+    run_tier_step(Step, !Tiers, !RevStatuses, !RevExternal, StepStatus),
     (
         StepStatus = xt_ok,
-        run_tier_steps(Steps, !Tiers, !RevStatuses, Status)
+        run_tier_steps(Steps, !Tiers, !RevStatuses, !RevExternal, Status)
     ;
         ( StepStatus = xt_failed(_)
         ; StepStatus = xt_unsupported(_)
@@ -8524,9 +9294,10 @@ run_tier_steps([Step | Steps], !Tiers, !RevStatuses, Status) :-
 :- pred run_tier_step(json::in,
                       map(string, tier_run)::in, map(string, tier_run)::out,
                       list(int)::in, list(int)::out,
+                      list(int)::in, list(int)::out,
                       xt_status::out) is det.
 
-run_tier_step(Step, !Tiers, !RevStatuses, Status) :-
+run_tier_step(Step, !Tiers, !RevStatuses, !RevExternal, Status) :-
     ( if
         Step = j_object(Ms),
         lookup_member(Ms, "engine", LabelJ),
@@ -8577,7 +9348,7 @@ run_tier_step(Step, !Tiers, !RevStatuses, Status) :-
                     else
                         XPending = []
                     ),
-                    receive_on_tier(XPending, T0, XT1, Status),
+                    receive_on_tier(XPending, T0, XT1, !RevExternal, Status),
                     XT = XT1 ^ tr_forwarded_external :=
                         map.set(XT1 ^ tr_forwarded_external, XFrom,
                             list.length(External)),
@@ -8618,15 +9389,21 @@ carried_steps([yes(Step) | Pending], [Step | Steps]) :-
 
     % `forward_external`: each publication's FactExternal ([RFCS.23.1])
     % handed to this engine's `assert_external` ([NCBK.10.4]), in publication
-    % order. Only the record crosses ([RFCS.23.6]: no TTL). A publication that
-    % carried no record stops the fixture as `unsupported`; a record the
-    % engine refuses, or asserts only part of, fails it.
+    % order. Only the record crosses ([RFCS.23.6]: no TTL). Each record's
+    % status goes to `!RevExternal`, newest first: 0 for one the engine
+    % asserted, libds's number for one it refused whole
+    % (`libds_external_status`), and the next record follows either way, as a
+    % refused pump does ([RCTS.1.2.29]); `external_statuses_result` judges
+    % them. A publication that carried no record stops the fixture as
+    % `unsupported`; one asserted only in part, its asserts stopped by a halt,
+    % fails it.
     %
 :- pred receive_on_tier(list(maybe(list(uint8)))::in, tier_run::in,
-                        tier_run::out, xt_status::out) is det.
+                        tier_run::out, list(int)::in, list(int)::out,
+                        xt_status::out) is det.
 
-receive_on_tier([], !T, xt_ok).
-receive_on_tier([MaybeBytes | Rest], T0, T, Status) :-
+receive_on_tier([], !T, !RevExternal, xt_ok).
+receive_on_tier([MaybeBytes | Rest], T0, T, !RevExternal, Status) :-
     (
         MaybeBytes = no,
         T = T0,
@@ -8639,13 +9416,68 @@ receive_on_tier([MaybeBytes | Rest], T0, T, Status) :-
         Rev = [{engine_now(E), Effects} | Rev0],
         capture_publishes(Effects, Pub0, Pub, Ext0, Ext, At0, At),
         T1 = tier_run(P, E, H, Rev, Pub, Ext, At, Fwd, FwdX),
-        ( if Received = ext_asserted then
-            receive_on_tier(Rest, T1, T, Status)
-        else
+        (
+            Received = ext_asserted,
+            !:RevExternal = [0 | !.RevExternal],
+            receive_on_tier(Rest, T1, T, !RevExternal, Status)
+        ;
+            Received = ext_refused(Why),
+            !:RevExternal = [libds_external_status(Why) | !.RevExternal],
+            receive_on_tier(Rest, T1, T, !RevExternal, Status)
+        ;
+            Received = ext_stopped(_),
             T = T1,
             Status = xt_failed("forward_external: the record was not "
                 ++ "asserted: " ++ string.string(Received))
         )
+    ).
+
+    % `libds.h`'s number for each reason `assert_external` refuses a record
+    % whole, as `ds_engine_assert_external` returns it. A switch, so a new
+    % `external_refusal` is a compile error here until it has its number.
+    %
+:- func libds_external_status(external_refusal) = int.
+
+libds_external_status(xr_parse) = -100.                % DS_ERR_PARSE
+libds_external_status(xr_schema_unknown) = -101.       % DS_ERR_SCHEMA_UNKNOWN
+libds_external_status(xr_schema_hash_mismatch) = -219. % DS_ERR_SCHEMA_HASH_MISMATCH
+libds_external_status(xr_fact_ref_conflict) = -220.    % DS_ERR_FACT_REF_CONFLICT
+libds_external_status(xr_slot_type_mismatch) = -104.   % DS_ERR_SLOT_TYPE_MISMATCH
+libds_external_status(xr_nan_rejected) = -216.         % DS_ERR_NAN_REJECTED
+libds_external_status(xr_json_limit) = -221.           % DS_ERR_JSON_LIMIT
+libds_external_status(xr_time_range) = -205.           % DS_ERR_TIME_RANGE
+libds_external_status(xr_inval) = -1.                  % DS_ERR_INVAL
+libds_external_status(xr_contract_breach) = -710.      % DS_ERR_CONTRACT_BREACH
+libds_external_status(xr_halted(_)) = -10.             % DS_ERR_ENGINE_HALTED
+
+    % [RCTS.1.2.29]: with `expected_external_statuses`, the statuses of the
+    % records the `forward_external` steps hand over must be the array;
+    % without it, a record the engine refuses fails the fixture. The
+    % field's shape is `rcts_1_2_29_external_statuses_refusal`'s.
+    %
+:- func external_statuses_result(string, json_members, list(int),
+    behave_result) = behave_result.
+
+external_statuses_result(Kind, Expect, Got, Result0) = Result :-
+    ( if
+        lookup_member(Expect, "expected_external_statuses", WantJ),
+        pump_status_array(WantJ, Want)
+    then
+        ( if Want = Got then
+            Result = Result0
+        else
+            Result = behave_result(bo_fail, Kind, "forward_external "
+                ++ "statuses: want " ++ ints_text(Want) ++ ", got "
+                ++ ints_text(Got))
+        )
+    else if list.find_first_match((pred(S::in) is semidet :- S \= 0), Got,
+            Refused) then
+        Result = behave_result(bo_fail, Kind, string.format(
+            "forward_external: a record was refused with %d, and the "
+            ++ "fixture carries no expected_external_statuses to state it "
+            ++ "([RCTS.1.2.29])", [i(Refused)]))
+    else
+        Result = Result0
     ).
 
     % Steps on one engine, each step's publications captured as it ends.
@@ -10765,17 +11597,7 @@ report(Names, Results, !T, !IO) :-
     list.foldl(report_count(Pairs), all_outcomes, !IO),
 
     report_rows("wrong behaviour",
-        list.filter(
-            ( pred(_ - R::in) is semidet :-
-                R ^ fr_result ^ br_outcome = bo_fail,
-                R ^ fr_result ^ br_detail \= no_callback_kind
-            ), Full), !IO),
-    report_rows("failing by design: no callback to leave unregistered",
-        list.filter(
-            ( pred(_ - R::in) is semidet :-
-                R ^ fr_result ^ br_outcome = bo_fail,
-                R ^ fr_result ^ br_detail = no_callback_kind
-            ), Full), !IO),
+        list.filter(has_outcome(bo_fail), Full), !IO),
     report_rows("the runtime's loader refused",
         list.filter(has_outcome(bo_load_failed), Full), !IO),
     report_rows("a step this driver does not model",
@@ -10791,21 +11613,19 @@ report(Names, Results, !T, !IO) :-
                     R ^ fr_result ^ br_detail = unevaluated_kind
                 ), Full)), !IO),
 
-    % Every fixture passes, or is deprecated ([RCTS.1.2.12]: kept, not run).
-    % Any other outcome fails the gate.
+    % Every fixture passes ([RCTS.1.2.12]: one that does not apply is
+    % deleted, and one carrying `deprecated` is malformed). Any other outcome
+    % fails the gate.
     NotPassing = list.filter(
         ( pred(_ - R::in) is semidet :-
-            O = R ^ fr_result ^ br_outcome,
-            O \= bo_pass,
-            O \= bo_deprecated
+            R ^ fr_result ^ br_outcome \= bo_pass
         ), Full),
     % Each is named from the set the check counts, which the rows above do
     % not cover.
-    report_rows("every fixture that neither passes nor is deprecated",
-        NotPassing, !IO),
+    report_rows("every fixture that does not pass", NotPassing, !IO),
     ( NotPassing = [], PassOk = yes ; NotPassing = [_ | _], PassOk = no ),
     check(string.format(
-        "every behavioural fixture passes or is deprecated (%d do not)",
+        "every behavioural fixture passes (%d do not)",
         [i(list.length(NotPassing))]), PassOk, !T, !IO).
 
 :- func corresponding(pair(string, maybe(fixture_row)))

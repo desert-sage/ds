@@ -1,0 +1,10 @@
+{
+    "id": "LSER.17.8_a_name_that_is_no_aggregation_is_refused",
+    "category": "compiler",
+    "scenario": "[LSER.17.8]: the compiler refuses, with DS_VALIDATE_SERIES_AGG_NOT_SUPPORTED, an `agg_name` ([LGRA.7.1]) that names none of [LSER.17.2]'s aggregations, no `pXX`, and none of [LSIG.1.1]'s signal aggregations. The series line `foo sliding 10_min` parses, since any identifier is an `agg_name`, and names no aggregation, so it is refused with that code and no other ([RCTS.1.2.36]). Its control, LSER.17.8_aggregation_and_quantile_names_compile, is the same program with `mean, p95` in its place, and compiles. PATH PINNED: `dsc.series.applicability_agg`'s second arm, reached when `lser_17_2_aggregation` holds neither a row of `aggregation_table` nor a `pXX` for the name.",
+    "rules_ds": "schema Reading scope logical:\n    id: String key\n    level: Float mutable\n\nseries Reading.level (by: id):\n    foo sliding 10_min\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_SERIES_AGG_NOT_SUPPORTED"
+    }
+}

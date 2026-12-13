@@ -361,8 +361,9 @@ ltim_2_8_5__first_sample_must_be_recorded Refl impossible
 ||| A recorder that writes a step's input BEFORE the step's `ClockAdvance`:
 ||| the shape [LTIM.2.8.5] forbids ("must record a sample before it records
 ||| the input or the pump boundary the sample was taken for"), and
-||| RARC.5.8.10 with it. [RFCS.10.5] binds the replayer to apply a
-||| `ClockAdvance` before the atom after it, which is why the order matters.
+||| RARC.5.8.10 with it. [RFCS.10.5] has replay supply a `ClockAdvance`'s
+||| sample before the runtime reads the atom after it, which is why the
+||| order matters.
 public export
 rfcs_10_5__record_input_first : Ltim_2_8_1__source -> Nat -> List Nat -> List Rfcs_10_1__atom
 rfcs_10_5__record_input_first src n [] = []

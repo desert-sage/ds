@@ -140,6 +140,7 @@ static const char *k_rules_same =
     "->\n"
     "    emit Derived logical d: \"x\"\n";
 
+/* @spec [LLOG.1.1] */
 static int test_llog_1__logical_fact_follows_its_justifier(void)
 {
     llog_probe_t p = { .n = 0, .overflow = 0 };
@@ -165,6 +166,7 @@ static int test_llog_1__logical_fact_follows_its_justifier(void)
     return 0;
 }
 
+/* @spec [LLOG.2.4] [LLOG.2.5] [LLOG.2.7.1] */
 static int test_llog_2__multi_justifier_coalescence(void)
 {
     llog_probe_t p = { .n = 0, .overflow = 0 };

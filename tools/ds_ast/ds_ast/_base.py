@@ -55,6 +55,7 @@ class AST:
                             f"argument(s): {unknown}")
 
     def __repr__(self) -> str:
-        parts = ", ".join(f"{name}={getattr(self, name, '<unset>')!r}"
+        parts = ", ".join(f"{name}={getattr(self, name)!r}"
+                          if hasattr(self, name) else f"{name}=<unset>"
                           for name in self._fields)
         return f"{type(self).__name__}({parts})"

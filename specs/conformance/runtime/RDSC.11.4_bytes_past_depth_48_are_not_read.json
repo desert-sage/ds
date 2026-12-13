@@ -1,0 +1,14 @@
+{
+    "id": "RDSC.11.4_bytes_past_depth_48_are_not_read",
+    "category": "runtime",
+    "scenario": "[RDSC.11.4]: a loader must not read the bytes inside an `Expr` nested deeper than 48, so a body whose bytes decode down to that limit is DS_ERR_DSC_SEMANTIC (-504) whatever those bytes hold. The harness compiles the two-pattern rule `pair`, then `runtime_error`'s `tamper` list ([RCTS.1.2.21]) edits the first `BetaNode` (atom 269) and re-seals `dsc_sha256` once ([RDSC.3.6]): `set_field` with `raw` writes its join test (field 4) as 22 02 20 01, and `nest_expr` wraps it in 55 `not`s with `inner` as the innermost body, so the `Expr` at depth 55 opens with tag 0f, field 1 of wire type 7, which no decoder reads, followed by five `not`s over `lit_bool true` (3a 14 12 12 3a 10 12 0e 3a 0c 12 0a 3a 08 12 06 3a 04 12 02 20 01). Fails on: a loader that reads past depth 48 meets the bad tag and refuses with -503. PATHS: libds's `rdsc_11_4_gate` (`ds_pb_rdsc_11_4_judge`) in `dsc/rete_loader.c`, which reads the `Expr` at depth 49 as a tag and a length and no more; the Mercury runtime's `ds.dsc_judge.rdsc_11_4_judge`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nschema Sensor scope logical:\n    id: String key\n\nrule pair:\n    Reading r\n    Sensor s where s.id == r.id\n->\n    log info \"p\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": [
+            {"set_field": {"atom": [269, 0], "path": [4], "value": {"raw": "22022001"}}},
+            {"nest_expr": {"atom": [269, 0], "path": [4], "levels": 55, "inner": "0f3a1412123a10120e3a0c120a3a0812063a0412022001"}}
+        ],
+        "code": "-504"
+    }
+}

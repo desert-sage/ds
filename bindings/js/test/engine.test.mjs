@@ -19,8 +19,9 @@ import { fileURLToPath } from "node:url";
 
 import {
     open, Cache, Clock, DsError, Engine, EngineEvent, Fact, JsonText, STREAM_EVENT_KINDS, status as S, compile,
-    compileFile, CompileRefused, InternalCompilerError, compileWasm,
+    compileFile, CompileRefused, InternalCompilerError, compileWasm, runDsc,
 } from "../lib/index.js";
+import { DSC_DEFAULT_HEAP, DSC_MAX_HEAP } from "../lib/dsc-wasm.js";
 
 const TARGET = process.env.DS_JS_TARGET ?? "native";
 const FIXTURES = process.env.DS_JS_FIXTURES;
@@ -1837,6 +1838,87 @@ test("compileWasm: exit 3 is InternalCompilerError, exit 1 CompileRefused, exit 
     await assert.rejects(compileWasm(stopping(2), "use default\n", { file: "big.ds" }),
                          (err) => err instanceof Error && !(err instanceof InternalCompilerError)
                              && !(err instanceof CompileRefused) && /^dsc exited 2 on big\.ds:/.test(err.message));
+});
+
+/**
+ * A stand-in for ds_dsc's factory that records what each run's `main` was
+ * given: its argv, and `MERCURY_OPTIONS` as the module's environment holds it.
+ * With `env` false the module exports no `ENV`, as one linked without it.
+ * Its `callMain` puts the program at the head of the array it is given, as
+ * Emscripten's does.
+ * @param {{ env?: boolean }} [o]
+ */
+function recordingDsc({ env = true } = {}) {
+    /** @type {{ argv: string[], options: string | undefined }[]} */
+    const runs = [];
+    /** @param {any} options */
+    const factory = async (options) => {
+        /** @type {Record<string, string>} */
+        const ENV = {};
+        const M = {
+            FS: { init: () => {}, mkdirTree: () => {}, writeFile: () => {} },
+            callMain: (/** @type {string[]} */ args) => {
+                args.unshift("/ds_dsc/bin/dsc");
+                runs.push({ argv: [...args], options: ENV.MERCURY_OPTIONS });
+                return 0;
+            },
+            ...(env ? { ENV } : {}),
+        };
+        for (const f of options.preRun) f(M);
+        return M;
+    };
+    return { factory, runs };
+}
+
+test("runDsc leaves the caller's argv as it was, so one array serves any number of runs", async () => {
+    const { factory, runs } = recordingDsc();
+    const argv = ["compile", "-", "-o", "-"];
+    await runDsc(factory, argv);
+    await runDsc(factory, argv);
+    assert.deepEqual(argv, ["compile", "-", "-o", "-"]);
+    assert.deepEqual(runs.map((r) => r.argv), [
+        ["/ds_dsc/bin/dsc", "compile", "-", "-o", "-"],
+        ["/ds_dsc/bin/dsc", "compile", "-", "-o", "-"],
+    ]);
+});
+
+test("runDsc gives a run past the runtime's own heap one in proportion to its input, and a small run none", async () => {
+    const { factory, runs } = recordingDsc();
+    const KiB = 1024;
+    const MiB = 1024 * KiB;
+    await runDsc(factory, ["compile", "-", "-o", "-"], { stdin: new Uint8Array(10) });
+    // 64 KiB of input is 64 MiB of heap, twice the runtime's own.
+    await runDsc(factory, ["compile", "-", "-o", "-"], { stdin: new Uint8Array(64 * KiB) });
+    await runDsc(factory, ["compile", "/w/m.ds", "-o", "-", "-L", "/w/lib"],
+                 { files: { "/w/m.ds": "", "/w/lib/big.ds": "x".repeat(64 * KiB) } });
+    // The standard library is not input: a compile reads it as far as it imports it.
+    await runDsc(factory, ["compile", "-", "-o", "-"],
+                 { files: { "/ds_dsc/share/ds/stdlib/big.ds": "x".repeat(64 * KiB) } });
+    await runDsc(factory, ["compile", "-", "-o", "-"], { stdin: new Uint8Array(3 * MiB) });
+    await runDsc(factory, ["compile", "-", "-o", "-"], { stdin: new Uint8Array(10), heapSize: DSC_DEFAULT_HEAP });
+    assert.deepEqual(runs.map((r) => r.options), [
+        undefined,
+        "--heap-size 65536",
+        "--heap-size 65536",
+        undefined,
+        `--heap-size ${DSC_MAX_HEAP / KiB}`,
+        `--heap-size ${DSC_DEFAULT_HEAP / KiB}`,
+    ]);
+});
+
+test("runDsc refuses a heapSize it cannot give, and one a module without ENV cannot take", async () => {
+    const { factory, runs } = recordingDsc();
+    await assert.rejects(runDsc(factory, ["--version"], { heapSize: /** @type {any} */ ("32M") }), TypeError);
+    for (const heapSize of [0, 1000, 1.5 * 1024, DSC_MAX_HEAP + 1024])
+        await assert.rejects(runDsc(factory, ["--version"], { heapSize }), RangeError, `${heapSize}`);
+    assert.equal(runs.length, 0);
+    const bare = recordingDsc({ env: false });
+    await assert.rejects(runDsc(bare.factory, ["--version"], { heapSize: DSC_DEFAULT_HEAP }),
+                         /exports no `ENV`, so `heapSize` cannot be set/);
+    // A sized heap it cannot take leaves the runtime's own, and the run goes ahead.
+    const r = await runDsc(bare.factory, ["compile", "-", "-o", "-"], { stdin: new Uint8Array(64 * 1024) });
+    assert.equal(r.status, 0);
+    assert.deepEqual(bare.runs.map((x) => x.options), [undefined]);
 });
 
 // The compiler shim, wasm runner: under Node the wasm target compiles

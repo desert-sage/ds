@@ -605,6 +605,22 @@ Dropping `%0`, or the timeline the session follows, is refused.
 
 *(Spec: [NDBG.14.17.2], Source: tools/dsdb/lib/dap/server.js)*
 
+### `ds/saveTrace`
+
+**`{ "path": "/home/me/session.trace", "timeline": "%1" }`**
+
+`ds/saveTrace` writes a timeline to a file as a trace, a [fact stream](inv:internals:std:doc#artefacts/fact-stream), and responds with `bytes`, the number of octets written.
+
+`timeline` names a timeline as [`ds/timelines`](#dstimelines) lists it. Absent, it is the timeline the session follows. The file holds the timeline's whole recording, from its first atom to the last it holds, wherever in the timeline the session stands.
+
+A fork's trace is the recording of the fork's own run: its parent's inputs up to the fork's position, its change there as an input, and what followed. It replays from its own start and carries no mark that it was a fork.
+
+[`launch`](#launch)'s `trace` and [`ds/loadRecording`](#dsloadrecording) read the file back, and it passes the [binding check](dsdb.md#binding-check).
+
+`path` is absolute. The file is written where `path` names, replacing any file there. A `path` that is not absolute, a `timeline` that names no timeline the session holds, and a `path` that cannot be written are each refused with a DAP error, and nothing is written.
+
+*(Spec: [NDBG.14.21.1])*
+
 ## Custom events
 
 ### `ds/streamEvents`

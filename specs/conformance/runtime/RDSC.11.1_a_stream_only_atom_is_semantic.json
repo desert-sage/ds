@@ -1,0 +1,12 @@
+{
+    "id": "RDSC.11.1_a_stream_only_atom_is_semantic",
+    "clauses": ["RDSC.9.4", "RFCS.17.3"],
+    "category": "runtime",
+    "scenario": "[RDSC.11.1]'s row for an atom of the fact stream's alone: one in a `.dsc` is refused with DS_ERR_DSC_SEMANTIC (-504), judged on its number before its body is decoded. [RDSC.9.4]: a loader must not step over it; [RFCS.17.3]: its container-legality does not admit a `.dsc`. `runtime_error`'s `tamper: {insert_bytes: {at: 1, hex: \"0a030a01ff\"}}` ([RCTS.1.2.21]) puts a `FactAssert` frame, `Atom` field 1 in `proto/atom.proto`, after the compiled artefact's DscHeader and before its second atom: outer tag 0x0A, outer length 3, inner tag 0x0A (field 1, length-delimited), inner length 1, and a one-byte body 0xFF, wire type 7, which no protobuf decodes. The walk reaches the DscHeader first, so `dsc_sha256` is re-sealed over the edited artefact and the refusal is the frame's, not the hash's. The body is undecodable so that the code says which judgement came first: the number, -504, before the body, -503. Fails on: a loader that steps over the atom and loads the rest, which passes as unrefused; one that decodes the body before judging the number, which refuses with -503. Its control, RDSC.9.4_a_docstring_in_a_dsc_is_stepped_over, inserts a `DocString` at the same place and loads. PATHS: libds's `ds_dsc_load` atom walk (`dsc/loader.c`), whose `ds_pbf_legal_in(field, DS_PBF_CONTAINER_DSC)` refuses ahead of every handler; the Mercury runtime's `ds.dsc.dispatch_atom`, whose `ds.atom.legal_in(A, container_dsc)` refuses with `lek_semantic` under RDSC.11.1, through test_behave.m's `bytes_inserted` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema NoKey scope logical:\n    entity_id: String mutable\n    v: Int mutable\n\nschema Out scope ttl 1_h:\n    tag: String\n\nrule touch:\n    NoKey\n->\n    emit Out tag: \"seen\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"insert_bytes": {"at": 1, "hex": "0a030a01ff"}},
+        "code": "-504"
+    }
+}

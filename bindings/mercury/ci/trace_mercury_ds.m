@@ -95,8 +95,11 @@
 :- import_module maybe.
 :- import_module pair.
 :- import_module string.
+:- import_module uint32.
 :- import_module uint64.
 :- import_module uint8.
+
+:- use_module ds.wire.
 
 %---------------------------------------------------------------------------%
 
@@ -353,39 +356,9 @@ run_step(sc_wall(Utc), Run0, Result) :-
         Result = ok(refused("wall", Error, no, Run1))
     ).
 run_step(sc_resend(K), Run0, Result) :-
-    % The K-th fact this run sent as a call argument, from 0, asserted back
-    % as another tier's ([NCBK.10.4]): the bytes this runtime wrote, as
-    % pyds feeds back the ones libds wrote.
-    Sent = Run0 ^ run_sent,
-    ( if list.index0(Sent, K, Bytes) then
-        S0 = Run0 ^ run_session,
-        Before = live_ids(facts(S0)),
-        assert_external(Bytes, Step, S0, S),
-        trace_reports(Step ^ step_reports, _, (Run0 ^ run_session := S),
-            Run1),
-        Outcome = Step ^ step_outcome,
-        (
-            Outcome = ok,
-            % A HANDLE FOR EACH FACT IT PUT INTO WORKING MEMORY, in
-            % assertion order, which is id order: the facts live after it
-            % and not before, so a no-op adds none.
-            New = list.sort(list.filter(
-                (pred(Id::in) is semidet :- not list.member(Id, Before)),
-                live_ids(facts(S)))),
-            Run = add_handles(New, Run1)
-        ;
-            % WHICH REFUSAL, by its status number, as trace_libds.py prints
-            % it. A record turned away is not a breach, so not
-            % `engine_error`.
-            Outcome = error(Error),
-            Run = add_line(["external_refused", status_text(Error)],
-                note("resend " ++ string.int_to_string(K), Error, Run1))
-        ),
-        Result = ok(Run)
-    else
-        Result = error(string.format("resend %d: the run has sent %d facts",
-            [i(K), i(list.length(Sent))]))
-    ).
+    resend(no, K, Run0, Result).
+run_step(sc_resend_deeper(K), Run0, Result) :-
+    resend(yes, K, Run0, Result).
 run_step(sc_pump, Run0, Result) :-
     % THE PUMP BOUNDARY MARKER, the driver's own and on every trace alike, so
     % that a run of bare `retract` lines can be told apart by pump.
@@ -1178,6 +1151,138 @@ fill_bytes([B | Bs], I, BM0) =
     fill_bytes(Bs, I + 1, BM0 ^ byte(I) := uint8.cast_to_int(B)).
 
 %---------------------------------------------------------------------------%
+% Sending a fact back
+%---------------------------------------------------------------------------%
+
+    % `resend K`, and with `Deeper = yes` `resend_deeper K`: the K-th fact
+    % this run sent as a call argument, from 0, asserted back as another
+    % tier's ([NCBK.10.4]): the bytes this runtime wrote, as pyds feeds back
+    % the ones libds wrote.
+    %
+:- pred resend(bool::in, int::in, run::in, maybe_error(run, string)::out)
+    is det.
+
+resend(Deeper, K, Run0, Result) :-
+    Sent = Run0 ^ run_sent,
+    (
+        Deeper = no,
+        Op = "resend"
+    ;
+        Deeper = yes,
+        Op = "resend_deeper"
+    ),
+    ( if list.index0(Sent, K, SentBytes) then
+        ( if
+            (
+                Deeper = no,
+                Bytes = SentBytes
+            ;
+                Deeper = yes,
+                nest_deeper(SentBytes, Bytes)
+            )
+        then
+            S0 = Run0 ^ run_session,
+            Before = live_ids(facts(S0)),
+            assert_external(Bytes, Step, S0, S),
+            trace_reports(Step ^ step_reports, _,
+                (Run0 ^ run_session := S), Run1),
+            Outcome = Step ^ step_outcome,
+            (
+                Outcome = ok,
+                % A HANDLE FOR EACH FACT IT PUT INTO WORKING MEMORY, in
+                % assertion order, which is id order: the facts live after
+                % it and not before, so a no-op adds none.
+                New = list.sort(list.filter(
+                    (pred(Id::in) is semidet :- not list.member(Id, Before)),
+                    live_ids(facts(S)))),
+                Run = add_handles(New, Run1)
+            ;
+                % WHICH REFUSAL, by its status number, as trace_libds.py
+                % prints it. A record turned away is not a breach, so not
+                % `engine_error`.
+                Outcome = error(Error),
+                Run = add_line(["external_refused", status_text(Error)],
+                    note(Op ++ " " ++ string.int_to_string(K), Error, Run1))
+            ),
+            Result = ok(Run)
+        else
+            Result = error(string.format(
+                "%s %d: the sent fact does not parse", [s(Op), i(K)]))
+        )
+    else
+        Result = error(string.format("%s %d: the run has sent %d facts",
+            [s(Op), i(K), i(list.length(Sent))]))
+    ).
+
+    % trace_libds.py's `nest_deeper`: the FactExternal `Record` with the fact
+    % each of its fields inlines (`FactExternal.fields`, 3; `Arg.fact`, 9)
+    % replaced by `Record` itself, so every fact it inlines is one level
+    % deeper. Every other field is written back as it was read. Fails on
+    % bytes that do not parse, or a field 3 or 9 that is not
+    % length-delimited.
+    %
+:- pred nest_deeper(bitmap::in, bitmap::out) is semidet.
+
+nest_deeper(Record, Deeper) :-
+    ds.wire.fold_fields(ds.wire.init_reader(Record),
+        deeper_field(ds.wire.bytes_of_bitmap(Record)),
+        ds.wire.init_builder, ds.wire.ff_ok(Builder)),
+    Deeper = ds.wire.builder_bitmap(Builder).
+
+:- pred deeper_field(list(uint8)::in, uint32::in, ds.wire.field_value::in,
+    ds.wire.builder::in, ds.wire.builder::out) is semidet.
+
+deeper_field(Record, Num, Value, !B) :-
+    ( if Num = 3u32 then
+        Value = ds.wire.fv_bytes(Arg),
+        ds.wire.fold_fields(Arg, deeper_arg_field(Record),
+            ds.wire.init_builder, ds.wire.ff_ok(ArgBuilder)),
+        ds.wire.put_message(3u32, ArgBuilder, !B)
+    else
+        put_field_as_read(Num, Value, !B)
+    ).
+
+:- pred deeper_arg_field(list(uint8)::in, uint32::in,
+    ds.wire.field_value::in, ds.wire.builder::in, ds.wire.builder::out)
+    is semidet.
+
+deeper_arg_field(Record, Num, Value, !B) :-
+    ( if Num = 9u32 then
+        Value = ds.wire.fv_bytes(_),
+        ds.wire.put_delimited(9u32, Record, !B)
+    else
+        put_field_as_read(Num, Value, !B)
+    ).
+
+:- pred put_field_as_read(uint32::in, ds.wire.field_value::in,
+    ds.wire.builder::in, ds.wire.builder::out) is det.
+
+put_field_as_read(Num, ds.wire.fv_varint(V), !B) :-
+    ds.wire.put_tag(Num, ds.wire.wt_varint, !B),
+    ds.wire.put_varint(V, !B).
+put_field_as_read(Num, ds.wire.fv_fixed64(V), !B) :-
+    ds.wire.put_tag(Num, ds.wire.wt_fixed64, !B),
+    ds.wire.put_bytes(little_endian(8, V), !B).
+put_field_as_read(Num, ds.wire.fv_fixed32(V), !B) :-
+    ds.wire.put_tag(Num, ds.wire.wt_fixed32, !B),
+    ds.wire.put_bytes(
+        little_endian(4, uint64.cast_from_int(uint32.cast_to_int(V))), !B).
+put_field_as_read(Num, ds.wire.fv_bytes(R), !B) :-
+    ds.wire.put_delimited(Num, ds.wire.reader_bytes(R), !B).
+
+    % The low `N` bytes of `V`, least significant first.
+    %
+:- func little_endian(int, uint64) = list(uint8).
+
+little_endian(N, V) =
+    ( if N =< 0 then
+        []
+    else
+        [uint8.det_from_int(uint64.cast_to_int(V /\ 0xffu64))
+            | little_endian(N - 1, V >> 8)]
+    ).
+
+%---------------------------------------------------------------------------%
 % The scenario
 %---------------------------------------------------------------------------%
 
@@ -1197,6 +1302,9 @@ fill_bytes([B | Bs], I, BM0) =
     ;       sc_resend(int)
             % `resend K`: the K-th fact sent as a call argument, from 0,
             % asserted back as another tier's.
+    ;       sc_resend_deeper(int)
+            % `resend_deeper K`: the same, with every fact it inlines one
+            % level deeper (`nest_deeper`).
     ;       sc_convert(string, string, unit_direction, scenario_value)
             % `convert <Schema> <slot> <to_stored|from_stored> <number>`: a
             % number through the slot's unit conversion ([NFCT.1.4.6]). A read.
@@ -1276,6 +1384,8 @@ parse_line([Head | Rest]) = Parsed :-
         Parsed = with_int(Head, Rest, (func(N) = sc_retract(N)))
     else if Head = "resend" then
         Parsed = with_int(Head, Rest, (func(N) = sc_resend(N)))
+    else if Head = "resend_deeper" then
+        Parsed = with_int(Head, Rest, (func(N) = sc_resend_deeper(N)))
     else if Head = "refracted", Rest = [] then
         Parsed = parsed_step(sc_refracted)
     else if Head = "trace" then

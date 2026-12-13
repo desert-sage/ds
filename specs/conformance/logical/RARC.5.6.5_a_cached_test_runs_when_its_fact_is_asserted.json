@@ -1,0 +1,18 @@
+{
+    "id": "RARC.5.6.5_a_cached_test_runs_when_its_fact_is_asserted",
+    "clauses": ["RARC.5.6.5", "RLOW.5.1", "LSTO.4.3.1b"],
+    "category": "logical",
+    "scenario": "[RARC.5.6.5]: a host assert is propagated through the network's alpha and beta memories, populating or updating the agenda, inside the assert call ([RARC.5.6.1]); rules fire only in a pump ([RARC.5.6.6]). A `cached()` conjunct is never an alpha test ([RLOW.5.2.1]), so it is the join test of its pattern's beta node ([RLOW.5.1]), and it runs when its fact is asserted. Rule `writer` matches `Trig` and writes `k`; rule `reader` matches `Probe` gated by `where cached(\"k\") is not null`. `writer` is declared first, so by [LDET.5.4] it fires first in a pump where both rules have an activation. Probe(1) and Trig(1) are asserted, then one pump runs: Probe(1)'s test ran at its assert, against the empty cache, so `reader` has no activation and only `writer` fires, logging `wrote`. Probe(2) is asserted and a pump runs: `reader` logs `read 2`, the control. Pin: `[\"wrote\", \"read 2\"]`. A runtime that put Probe(1) on the agenda and evaluated the `where` at firing would fire `writer` first, then evaluate `reader` against the written cache and log `read 1`. LSTO.9.5_a_cache_write_fires_no_rule declares `reader` first and cannot see that failure; a runtime that re-tests facts on a cache write fails both vectors. PATHS: the assert path into the network, libds's `ds_engine_assert` and the Mercury runtime's `host_assert_core` (ds.engine.m), each running `reader`'s join test, whose read is `adapter_ds_cache_get` (rete/adapters.c) and `ds.eval`'s `fn_cache_get` arm.",
+    "rules_ds": "schema Probe scope logical:\n    n: Int key\n\nschema Trig scope logical:\n    k: Int key\n\nrule writer:\n    Trig\n->\n    cache key: \"k\" value: 1\n    log info \"wrote\"\n\nrule reader:\n    Probe p where cached(\"k\") is not null\n->\n    log info \"read {p.n}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Probe", "slots": { "n": 1 } },
+            { "op": "assert", "schema": "Trig", "slots": { "k": 1 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "Probe", "slots": { "n": 2 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["wrote", "read 2"]
+    }
+}

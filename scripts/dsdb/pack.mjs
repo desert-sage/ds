@@ -29,6 +29,18 @@
 //   package/                          @ds-lang/ds: its `files`, README.md, LICENSE, build/
 //     node_modules/<each --bundle>/   @emnapi/runtime, and what it depends on
 //
+// Its package.json lists each of PLATFORMS in `optionalDependencies`, at the
+// same version, so npm installs the one that fits the machine beside it. The
+// tools package's @ds-lang/ds lists none: dsdb runs on wasm.
+//
+// A PLATFORM PACKAGE, @ds-lang/ds-<platform>-<arch> (--platform): one native
+// build, as bindings/js/lib/compile.js finds it:
+//
+//   package/                          its package.json (`os`, `cpu`, `libc`), README.md, LICENSE
+//     ds.node                         the glue linked with libds (--node)
+//     bin/dsc                         the compiler (--dsc)
+//     share/ds/stdlib/                the standard library (--stdlib)
+//
 // README.md is the package's npm/README.md, written for someone who finds the
 // package on npm, which builds the package's page from it. Each package's
 // directory keeps its contributors' README beside it, which is not this one.
@@ -45,7 +57,7 @@
 // are `"private": true`, which refuses an `npm publish` of a working tree;
 // the packed ones drop it and carry `publishConfig.access: public`, which a
 // scoped package needs on its first publish. So what reaches npm is what the
-// release built, installed and tested, and nothing else (#5776).
+// release built, installed and tested, and nothing else.
 //
 // THE COMPILER AND THE RUNTIME COME FROM ONE RELEASE: libds loads the .dsc of
 // its own version only ([LDET.1.10]), so --compiler must be the
@@ -76,7 +88,35 @@ const NOTICES = "THIRD_PARTY_NOTICES.md";
 export const NPM_EPOCH = 499162500;
 
 const USAGE = `usage: node scripts/dsdb/pack.mjs [--binding] --version V --glue ds_wasm.mjs --compiler ds_dsc-V.tgz
-                                [--bundle PKG.tgz]... [--stdlib DIR] --out DIR`;
+                                [--bundle PKG.tgz]... [--stdlib DIR] --out DIR
+       node scripts/dsdb/pack.mjs --platform PLATFORM-ARCH --version V --node ds.node --dsc dsc
+                                [--stdlib DIR] --out DIR`;
+
+/**
+ * The platform packages: one per native build the release ships, by Node's
+ * `process.platform` and `process.arch`, and the C library it is linked
+ * against. Each is a row of runtime/docker/release.build.
+ */
+export const PLATFORMS = Object.freeze([
+    Object.freeze({ platform: "linux", arch: "x64", libc: "glibc" }),
+    Object.freeze({ platform: "linux", arch: "arm64", libc: "glibc" }),
+]);
+
+/**
+ * A platform package's npm name: `@ds-lang/ds-<platform>-<arch>`.
+ * @param {{ platform: string, arch: string }} p
+ * @returns {string}
+ */
+export function platformName(p) {
+    return `${JS_NAME}-${p.platform}-${p.arch}`;
+}
+
+/**
+ * A scoped package's tarball name, as `npm pack` gives it.
+ * @param {string} name
+ * @param {string} version
+ */
+const tarballName = (name, version) => `${name.slice(1).replace("/", "-")}-${version}.tgz`;
 
 /** A version npm takes: 1.0.0, 0.19.0-rc.1, 0.0.0+dev. */
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -429,8 +469,70 @@ export function packBinding({ version, glue, compiler, bundles = [], stdlib = ST
     const jsPkg = readJson(join(JS_BINDING, "package.json"));
     put("package/package.json",
         packed(jsPkg, version, { dependencies: { ...jsPkg.dependencies, "@emnapi/runtime": runtime },
-                                 bundleDependencies: ["@emnapi/runtime"] }));
-    return write(files, out, `${JS_NAME.slice(1).replace("/", "-")}-${version}.tgz`, epoch);
+                                 bundleDependencies: ["@emnapi/runtime"],
+                                 optionalDependencies: Object.fromEntries(
+                                     PLATFORMS.map((p) => [platformName(p), version])) }));
+    return write(files, out, tarballName(JS_NAME, version), epoch);
+}
+
+/**
+ * Pack one platform package, `@ds-lang/ds-<platform>-<arch>`; its path.
+ * @param {object} o
+ * @param {string} o.version  the release's
+ * @param {string} o.platform  `<platform>-<arch>`, one of PLATFORMS
+ * @param {string} o.node  the glue, ds.node, linked with this platform's libds
+ * @param {string} o.dsc  this platform's compiler, executable
+ * @param {string} [o.stdlib]  the standard library's directory
+ * @param {string} o.out  the directory the tarball is written to
+ * @param {number} [o.epoch]  every entry's time, in seconds
+ * @returns {string}
+ */
+export function packPlatform({ version, platform, node, dsc, stdlib = STDLIB, out, epoch = NPM_EPOCH }) {
+    const p = PLATFORMS.find((q) => `${q.platform}-${q.arch}` === platform);
+    if (p === undefined)
+        throw new PackError(`--platform ${platform} is none of ${PLATFORMS.map((q) => `${q.platform}-${q.arch}`).join(", ")}`);
+    const { files, put } = archive(version, epoch);
+    const jsPkg = readJson(join(JS_BINDING, "package.json"));
+    if (jsPkg.name !== JS_NAME)
+        throw new PackError(`bindings/js/package.json is named ${jsPkg.name}, not ${JS_NAME}`);
+    const name = platformName(p);
+
+    // The names lib/index.js and lib/compile.js look for.
+    if (basename(node) !== "ds.node") throw new PackError(`--node ${node}: the glue is ds.node, which lib/index.js loads`);
+    /** @param {string} flag @param {string} path @returns {Entry} */
+    const input = (flag, path) => {
+        try {
+            return fileEntry(path);
+        } catch {
+            throw new PackError(`${flag}: no ${path}`);
+        }
+    };
+    put("package/ds.node", input("--node", node));
+    const compiler = input("--dsc", dsc);
+    if (compiler.mode !== 0o755) throw new PackError(`--dsc ${dsc} is not executable`);
+    put("package/bin/dsc", compiler);
+    // [LIMP.3.3.1]: <the compiler's directory>/../share/ds/stdlib.
+    let library;
+    try {
+        library = walk(stdlib);
+    } catch (err) {
+        if (err instanceof PackError) throw err;
+        throw new PackError(`--stdlib ${stdlib}: not a directory`);
+    }
+    for (const rel of library) put(`package/share/ds/stdlib/${rel}`, fileEntry(join(stdlib, rel)));
+
+    put("package/README.md", readmeEntry(JS_BINDING));
+    put(`package/${LICENSE}`, fileEntry(join(ROOT, LICENSE)));
+    put(`package/${NOTICES}`, noticesEntry());
+    const { license, homepage, repository, bugs, engines } = jsPkg;
+    put("package/package.json", packed({
+        name,
+        description: `The native build of ${JS_NAME} for ${p.platform} ${p.arch} (${p.libc}), which ${JS_NAME} installs where it fits.`,
+        license, homepage, repository, bugs, engines,
+        os: [p.platform], cpu: [p.arch], libc: [p.libc],
+        main: "ds.node",
+    }, version, {}));
+    return write(files, out, tarballName(name, version), epoch);
 }
 
 /**
@@ -518,7 +620,8 @@ function binding(put, js, { version, glue, compiler, stdlib }, bundles, modules)
  * @returns {number}
  */
 export function main(argv) {
-    /** @type {{ version?: string, glue?: string, compiler?: string, bundles: string[], stdlib?: string, out?: string }} */
+    /** @type {{ version?: string, glue?: string, compiler?: string, bundles: string[], stdlib?: string, out?: string,
+     *     platform?: string, node?: string, dsc?: string }} */
     const o = { bundles: [] };
     let which = pack;
     for (let i = 0; i < argv.length; i++) {
@@ -536,20 +639,34 @@ export function main(argv) {
         case "--stdlib": o.stdlib = value(); break;
         case "--out": o.out = value(); break;
         case "--binding": which = packBinding; break;
+        case "--platform": o.platform = value(); break;
+        case "--node": o.node = value(); break;
+        case "--dsc": o.dsc = value(); break;
         case "-h": case "--help":
             process.stdout.write(`${USAGE}\n`);
             return 0;
         default: throw new PackError(`no option ${flag}\n${USAGE}`);
         }
     }
-    for (const k of /** @type {const} */ (["version", "glue", "compiler", "out"]))
-        if (o[k] === undefined) throw new PackError(`--${k} is needed\n${USAGE}`);
     const env = process.env.SOURCE_DATE_EPOCH;
     if (env !== undefined && env !== "" && !/^\d+$/.test(env))
         throw new PackError(`SOURCE_DATE_EPOCH ${JSON.stringify(env)} is not whole seconds`);
+    const epoch = env ? Number(env) : NPM_EPOCH;
+    if (o.platform !== undefined) {
+        if (which !== pack) throw new PackError(`--platform and --binding are two packages\n${USAGE}`);
+        for (const k of /** @type {const} */ (["version", "node", "dsc", "out"]))
+            if (o[k] === undefined) throw new PackError(`--${k} is needed with --platform\n${USAGE}`);
+        const file = packPlatform({ version: /** @type {string} */ (o.version), platform: o.platform,
+                                    node: /** @type {string} */ (o.node), dsc: /** @type {string} */ (o.dsc),
+                                    stdlib: o.stdlib, out: /** @type {string} */ (o.out), epoch });
+        process.stdout.write(`pack: ${file} (${statSync(file).size} bytes)\n`);
+        return 0;
+    }
+    for (const k of /** @type {const} */ (["version", "glue", "compiler", "out"]))
+        if (o[k] === undefined) throw new PackError(`--${k} is needed\n${USAGE}`);
     const file = which({ version: /** @type {string} */ (o.version), glue: /** @type {string} */ (o.glue),
                         compiler: /** @type {string} */ (o.compiler), bundles: o.bundles, stdlib: o.stdlib,
-                        out: /** @type {string} */ (o.out), epoch: env ? Number(env) : NPM_EPOCH });
+                        out: /** @type {string} */ (o.out), epoch });
     process.stdout.write(`pack: ${file} (${statSync(file).size} bytes)\n`);
     return 0;
 }

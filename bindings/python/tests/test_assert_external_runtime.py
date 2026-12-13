@@ -68,6 +68,7 @@ def _readings(eng):
     return [(f.slots["id"], f.slots["n"]) for f in eng.facts.of("Reading")]
 
 
+# @spec [NCBK.10.4]
 def test_an_encoded_fact_asserts_in_another_engine():
     rx = pyds.from_source(_RECEIVER)
     assert rx.assert_external(_sent()) is None
@@ -80,6 +81,7 @@ def test_its_bytes_alone_do_as_well():
     assert _readings(rx) == [("k", 3)]
 
 
+# @spec [NCBK.10.4]
 @pytest.mark.parametrize(
     "program, family, status",
     [
@@ -97,6 +99,7 @@ def test_a_refused_record_raises_and_asserts_nothing(program, family, status):
     assert len(rx.facts) == before
 
 
+# @spec [NCBK.10.4]
 def test_bytes_that_are_no_fact_external_are_a_parse_error():
     rx = pyds.from_source(_RECEIVER)
     with pytest.raises(pyds.InputError) as refused:

@@ -71,34 +71,17 @@ check = _load_check()
 # THE PROTOCOLS' PUBLISHED SCHEMAS: what dsdb's suite checks every
 # message `ds dap` and `ds lsp` send against (test/dap_schema.mjs,
 # test/lsp_schema.mjs, which find them in the directory PROTOCOL_ENV names).
-# Neither file ships in an npm package, so each is pinned at a commit of its
-# own repository and held to its sha256; a raw file at a commit is that
-# commit's blob, so its bytes do not move.
-#   debugAdapterProtocol.json: microsoft/debug-adapter-protocol main,
-#     2026-10-05 (MIT).
-#   metaModel.json: microsoft/language-server-protocol, LSP 3.17.0's
-#     metaModel as last changed on 2025-05-14 (MIT).
-PROTOCOL_SCHEMAS = {
-    "debugAdapterProtocol.json": (
-        "https://raw.githubusercontent.com/microsoft/debug-adapter-protocol/"
-        "c10f18c3332ca04cece1081aa00232a9d882438d/debugAdapterProtocol.json",
-        "ff8ae4c6cfd588a050e9346c35fd104748a27ef4518d1c3268529ca6f8ff5818"),
-    "metaModel.json": (
-        "https://raw.githubusercontent.com/microsoft/language-server-protocol/"
-        "f20ba0702f2bbfe538226a5255739fc118744407/_specifications/lsp/3.17/metaModel/metaModel.json",
-        "c207890d9e0f54d8f9e462a924670f563423ec9af90a0a369645ff55384c8d6d"),
-}
+# Each is a raw file at a commit of its own repository, held to its sha256:
+# scripts/js/fetch.lock's [protocol-schemas].
+PROTOCOL_SCHEMAS = check.fetch_pins("protocol-schemas").files
 PROTOCOL_ENV = "DS_PROTOCOL_SCHEMAS"
 
-# The packer's bundles: npm's own dist.integrity. @emnapi/runtime is the
-# glue's own pin (@ds-lang/ds's check's EMNAPI), so the package bundles the
-# runtime its glue was built against; tslib is what @emnapi/runtime 1.11.3
-# depends on (`^2.4.0`), at 2.8.1.
-BUNDLES = {
-    "runtime-1.11.3.tgz": check.EMNAPI["emnapi-runtime"],
-    "tslib-2.8.1.tgz": ("https://registry.npmjs.org/tslib/-/tslib-2.8.1.tgz",
-                        "oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w=="),
-}
+# The packer's bundles, by file name: npm's own dist.integrity. @emnapi/runtime
+# is the glue's own pin (@ds-lang/ds's check's EMNAPI), so the package bundles
+# the runtime its glue was built against; tslib is what @emnapi/runtime
+# depends on.
+BUNDLES = {Path(pin[0]).name: pin
+           for pin in (check.EMNAPI["emnapi-runtime"], check.NPM["tslib"])}
 
 
 def _fetch_sha256(label: str, url: str, sha256: str) -> bytes:

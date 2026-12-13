@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.10.3.7_cached_interpolated_key_refused",
+    "clauses": ["LGRA.9.8.2"],
+    "category": "compiler",
+    "scenario": "[LGRA.10.3.7]: the key of a read, `cached(<key>)`, is a literal on the terms a `cache` key is: a `STRING_LIT` with no interpolation site. `cached(\"last-cmd-{d.device_id}\")`, in a `where`, carries a site, so the program is refused with DS_VALIDATE_DYNAMIC_IDENT_KWARG at the read, and with that code alone: the fixture names no `also_raises`, so a DS_VALIDATE_INTERP_INERT_POSITION beside it fails it ([RCTS.1.2.36]). `d.device_id` is a non-nullable `String`, so no rule about the segment's type is what refuses it. A compiler that still admits an interpolated read key compiles the program. PATH PINNED: `dsc.validate.lgra_10_3_7_cached_read_key` over the rule's expressions, finding a key `lgra_10_3_7_string_lit` refuses; `inert_interpolation` skips the string directly under `cached`.",
+    "rules_ds": "schema DispatchCommand scope logical:\n    entity_id: String key\n    device_id: String mutable\n    revision: Int mutable\n\nrule dispatch:\n    DispatchCommand d where d.revision != cached(\"last-cmd-{d.device_id}\")\n->\n    log info \"dispatch\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_DYNAMIC_IDENT_KWARG"
+    }
+}

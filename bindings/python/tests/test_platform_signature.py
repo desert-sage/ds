@@ -69,6 +69,7 @@ def test_platform_signature_includes_pyds_backends():
         assert parts[1].startswith("ds-"), f"unexpected name: {b!r}"
 
 
+# @spec [NDET.2.2]
 def test_platform_signature_stable_across_calls():
     """Repeated reads return identical strings: the field values don't drift.
 

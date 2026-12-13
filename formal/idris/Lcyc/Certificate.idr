@@ -63,8 +63,10 @@
 ||| `Lcyc_3_1__edge_mono` reads edges off
 ||| `lcyc_3_2_2__write_kinds` and `lcyc_3_2_2__read_kinds`; a guard is an
 ||| opaque Bool here, so no edge is ever dropped by reading it. [LCYC.6.1]
-||| drops an edge when the emit's literal refutes every positive pattern
-||| of the target, and [LCYC.3.1.1] admits over that pruned graph. So a
+||| drops an edge when the target has a positive pattern on the emitted
+||| schema, the emit's literal refutes every one, and the target has no
+||| `no` pattern on the schema; [LCYC.3.1.1] admits over that pruned
+||| graph. So a
 ||| program the compiler admits only by the break -- the kind-flip
 ||| `compiler/LCYC.6.1_self_edge_kind_flip_ok`, [LCYC.6.1.3]'s staged
 ||| derivation -- keeps a kind-level edge inside an SCC and has NO

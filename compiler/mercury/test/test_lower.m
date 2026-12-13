@@ -43,14 +43,12 @@
 :- import_module dsc.imports.
 :- import_module test_conformance.
 
-:- import_module bitmap.
 :- import_module bool.
 :- import_module int.
 :- import_module list.
 :- import_module map.
 :- import_module maybe.
 :- import_module string.
-:- import_module uint8.
 
 %-----------------------------------------------------------------------------%
 
@@ -223,7 +221,7 @@ lower_one(Stdlib, Name, Row, !IO) :-
                 list.filter_map(rule_skip_reason, Diagnostics), Deferred)
         ;
             Result = compiled(Bytes, _, _),
-            load_dsc(from_bytes(Bytes), Load),
+            load_dsc(Bytes, Load),
             (
                 Load = loaded(Program),
                 Terms = list.length(terminal_nodes(network(Program))),
@@ -306,22 +304,6 @@ report_skip(Why, !IO) :-
 
 rule_skip_reason(D) = D ^ dg_message :-
     D ^ dg_code = dc_validate(dv_rule_not_lowered).
-
-    % `bitmap.init` takes a bit count.
-    %
-:- func from_bytes(list(uint8)) = bitmap.
-
-from_bytes(Bs) = BM :-
-    BM0 = bitmap.init(list.length(Bs) * 8),
-    fill_bytes(0, Bs, BM0, BM).
-
-:- pred fill_bytes(int::in, list(uint8)::in,
-                   bitmap::bitmap_di, bitmap::bitmap_uo) is det.
-
-fill_bytes(_, [], !BM).
-fill_bytes(I, [B | Bs], !BM) :-
-    bitmap.set_uint8(I, B, !BM),
-    fill_bytes(I + 1, Bs, !BM).
 
 %-----------------------------------------------------------------------------%
 :- end_module test_lower.

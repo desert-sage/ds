@@ -93,8 +93,20 @@
     %
 :- func stored_value(ds_value) = ds_value.
 
+    % [RDSC.9.10], [NDET.1.4]: a NaN of any payload, judged on its bits
+    % (`ds.wire.nan_bits`), so no floating-point operation takes a host's
+    % signalling NaN as an operand before it is refused. Each refusal of a
+    % host's NaN asks this.
+    %
+:- pred float_nan(float::in) is semidet.
+
 %-----------------------------------------------------------------------------%
 :- implementation.
+
+:- import_module ds.wire.
+
+float_nan(F) :-
+    nan_bits(bits_of_float(F)).
 
 is_absent(null).
 

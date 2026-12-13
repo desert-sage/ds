@@ -6,8 +6,10 @@
 #
 # `Main` and `Pair` are derived from a `Ref` they refer to, so replacing or
 # retracting the `Ref` takes them with it; `Pair` refers to one `Ref` twice.
-# `N0` .. `N17` are a chain, so a record of `Ni` inlines a fact at depth i;
-# [RFCS.23.4] admits 16. Each `send_*` rule consumes its trigger, so the
+# `N0` .. `N16` are a chain, so a record of `Ni` inlines a fact at depth i;
+# [RFCS.23.4] admits 16 and [LGRA.5.7a.4] declares no deeper chain, so the
+# scenario's 17-deep record is the sent `N16` nested one level deeper
+# (`resend_deeper`). Each `send_*` rule consumes its trigger, so the
 # `resend` indices count exactly the calls the scenario asked for.
 
 schema Ref scope logical:
@@ -33,9 +35,6 @@ schema SendPair scope explicit:
     n: Int
 
 schema SendN16 scope explicit:
-    n: Int
-
-schema SendN17 scope explicit:
     n: Int
 
 schema N0 scope logical:
@@ -105,10 +104,6 @@ schema N16 scope logical:
     n: Int key
     r: N15 mutable
 
-schema N17 scope logical:
-    n: Int key
-    r: N16 mutable
-
 service out.main:
     kwarg fact: Main
     no response
@@ -119,10 +114,6 @@ service out.pair:
 
 service out.n16:
     kwarg fact: N16
-    no response
-
-service out.n17:
-    kwarg fact: N17
     no response
 
 rule make_main:
@@ -217,11 +208,6 @@ rule c16:
 ->
     emit N16 logical n: x.n r: x
 
-rule c17:
-    N16 x
-->
-    emit N17 logical n: x.n r: x
-
 rule send_main:
     SendMain g
     Main m
@@ -242,10 +228,3 @@ rule send_n16:
 ->
     withdraw g
     call out.n16 fact: x nocooldown
-
-rule send_n17:
-    SendN17 g
-    N17 x
-->
-    withdraw g
-    call out.n17 fact: x nocooldown

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 # SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
-"""Build builds/ds-src-<version>.tar.gz, the source bundle: the public tree
+"""Build builds/ds-src-<version>.tar.gz, the source bundle: the release's tree
 `release_coord.py` copied before the graph ran, packed. A release.build step.
 
     python3 scripts/release/src_bundle.py [version]
@@ -9,11 +9,7 @@ Env override: DIST_DIR (default: <repo>/builds).
 
 The tree is named by $DS_PUBLIC_TREE, an absolute path: this step runs in a
 build-unit slot, a clone of the ref, and the copy is in the release's workspace.
-
-What may be in that tree is the driver's to hold: it refuses a copy holding a
-path PUBLICATION.toml leaves out, or a match of its `refuse` patterns, before
-the graph runs (public_tree.problems). This step reads no list, so a release
-rebuilt from the public tree, which carries none, packs it the same way.
+A release is cut from the public repository, so the tree is the public tree.
 """
 import os
 import sys

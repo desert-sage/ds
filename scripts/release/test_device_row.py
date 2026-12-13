@@ -47,12 +47,23 @@ import buildlib  # noqa: E402
 
 CORPUS = "specs/conformance/harness/test_conformance.py"
 
-# Each device row: the ssh alias the coordinator reaches its device by, the
-# directory on the device's own disk a run goes under (BUILD-RUNBOOK §1), and
-# the platform tag of the row's wheel.
+# Each device row: the environment variable naming the ssh alias the
+# coordinator reaches its device by, which the deployment sets, the directory
+# on the device's own disk a run goes under, and the platform tag of the row's
+# wheel.
 DEVICE_ROWS = {
-    "linux-glibc-armv6hf": ("ds32", "/srv/ds-run", "linux_armv6l"),
+    "linux-glibc-armv6hf": ("DS_DEVICE_ARMV6HF", "/srv/ds-run", "linux_armv6l"),
 }
+
+
+def device_alias(triple: str) -> str:
+    """The ssh alias of `triple`'s device, from the variable its row names."""
+    name = DEVICE_ROWS[triple][0]
+    alias = os.environ.get(name, "").strip()
+    if not alias:
+        raise SystemExit(f"test_device_row: ${name} is not set. It names the ssh "
+                         f"alias the coordinator reaches the {triple} device by.")
+    return alias
 
 # The amd64 wheel the record half runs: the one pyds row this host runs.
 RECORD_PLAT = "manylinux_2_39_x86_64"
@@ -68,31 +79,39 @@ TREE = ("specs/conformance", "specs/runtime/CONFORMANCE_TESTS", "proto",
 # `reads` names them in release.build; the rest (READMEs, bytecode) stay here.
 TREE_SUFFIXES = (".json", ".py", ".yaml", ".proto", ".ds")
 
-# The pure-Python wheels the device's venv installs beside the row's: pytest
-# and what it needs on Python 3.13, and protobuf, pyds's one dependency. The
-# versions are ds-python's pins (scripts/release/netbsd_preflight.py's
-# PIP_WHEELS). Each is fetched once into the harness store and held to its
-# digest there (`buildlib._pinned_wheel`), from PyPI, where anyone can fetch it.
-DEVICE_WHEELS = {
-    "pytest-9.1.1-py3-none-any.whl": (
-        "37a86b45efb9a47a61a36449063e8e18d0cab3161329fc099eb21783169c4f0c",
-        "https://files.pythonhosted.org/packages/24/25/1de2678b631f5a49215c6c96fff41ba892b0a34df68d6d80292b1b48aa7f/pytest-9.1.1-py3-none-any.whl"),
-    "pluggy-1.6.0-py3-none-any.whl": (
-        "e920276dd6813095e9377c0bc5566d94c932c33b27a3e3945d8389c374dd4746",
-        "https://files.pythonhosted.org/packages/54/20/4d324d65cc6d9205fabedc306948156824eb9f0ee1633355a8f7ec5c66bf/pluggy-1.6.0-py3-none-any.whl"),
-    "iniconfig-2.3.1-py3-none-any.whl": (
-        "9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7",
-        "https://files.pythonhosted.org/packages/56/43/4ca9e49d27a1fcf6bece6f6aec0ea46bb9112489b93d4b688fb415457bdb/iniconfig-2.3.1-py3-none-any.whl"),
-    "packaging-26.3-py3-none-any.whl": (
-        "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
-        "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl"),
-    "pygments-2.21.0-py3-none-any.whl": (
-        "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
-        "https://files.pythonhosted.org/packages/71/46/17f022dd3e953bf20a04a028a21ec746d942f8d2af30fa0f124fa0e6a684/pygments-2.21.0-py3-none-any.whl"),
-    "protobuf-7.36.2-py3-none-any.whl": (
-        "bdb3a345d48db958e6ce1f18e508beb0cc981d64f24088427549c866cd039f1e",
-        "https://files.pythonhosted.org/packages/e4/04/d52c7016b04b6c5108f26691f9d33ec82a9b65d041f1a9c771137693d618/protobuf-7.36.2-py3-none-any.whl"),
-}
+# The pure-Python wheels the device's venv installs beside the row's, each
+# {file: (sha256, address)}: device_wheels.lock's, an address being
+# `$DS_DEVICE_WHEELS/<file>` where that is set. Each is fetched once into the
+# harness store and held to its digest there (`buildlib._pinned_wheel`).
+DEVICE_WHEELS_LOCK = Path(__file__).resolve().with_name("device_wheels.lock")
+DEVICE_WHEELS_ENV = "DS_DEVICE_WHEELS"
+
+
+def device_wheels(path: Path = DEVICE_WHEELS_LOCK,
+                  environ=os.environ) -> dict[str, tuple[str, str]]:
+    import configparser
+    cp = configparser.ConfigParser(interpolation=None)
+    if not cp.read(path, encoding="utf-8") or "device-wheels" not in cp:
+        sys.exit(f"test_device_row: {path.name} has no [device-wheels]")
+    store = environ.get(DEVICE_WHEELS_ENV, "").strip().rstrip("/")
+    out: dict[str, tuple[str, str]] = {}
+    for line in cp["device-wheels"].get("files", "").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if (len(parts) != 3 or not parts[0].endswith(".whl") or parts[0] in out
+                or len(parts[1]) != 64 or set(parts[1]) - set("0123456789abcdef")
+                or not parts[2].endswith("/" + parts[0])):
+            sys.exit(f"test_device_row: {path.name} line {line.strip()!r} is not "
+                     f"`<file>.whl <sha256> <address ending in the file>`, or "
+                     f"names a file twice")
+        out[parts[0]] = (parts[1], f"{store}/{parts[0]}" if store else parts[2])
+    if not out:
+        sys.exit(f"test_device_row: {path.name} pins no wheel")
+    return out
+
+
+DEVICE_WHEELS = device_wheels()
 
 
 def one_wheel(version: str, plat: str) -> Path:
@@ -189,7 +208,8 @@ def main(argv: list[str]) -> int:
         print(f"test_device_row: {triple} is no device row; DEVICE_ROWS names "
               f"{sorted(DEVICE_ROWS)}", file=sys.stderr)
         return 2
-    device, device_dir, _ = DEVICE_ROWS[triple]
+    _, device_dir, _ = DEVICE_ROWS[triple]
+    device = device_alias(triple)
     work = REPO / ".build" / "device-row" / triple
     work.mkdir(parents=True, exist_ok=True)
 

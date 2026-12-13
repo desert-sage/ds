@@ -8,12 +8,55 @@
   "kind": "normative",
   "compiler_only": true,
   "heading": null,
-  "text": "- [LCYC.6.1] **Slot-value refinement.** A rule that matches\n  `Alert a where a.severity > 5` and emits an\n  `Alert` with `severity: 7` is self-referential,\n  and whether it re-triggers itself depends on the\n  value it emits. The compiler\n  applies a **literal-equality cycle-breaking\n  check to every edge of the rule graph**: if every\n  non-negated LHS pattern the target rule has for\n  the schema carries a `binding.slot == X`\n  where-clause constraint that the source rule's\n  RHS emit violates (emits `slot: Y` with literal\n  `Y ≠ X`), the compiler drops the edge. The emit provably\n  cannot satisfy that LHS, so it cannot close a\n  loop through it.\n  A \"kind flip\" (match `kind == \"enter\"`, emit\n  `kind: \"leave\"`) drops its edge this way, whether\n  the flip sits on one rule or is spread across\n  several. A constraint or an emitted value that is\n  not a literal (arithmetic, a slot reference) drops\n  no edge.\n\n",
+  "text": "- [LCYC.6.1] **Slot-value refinement.** A rule that matches\n  `Alert a where a.severity > 5` and emits an\n  `Alert` with `severity: 7` is self-referential,\n  and whether it re-triggers itself depends on the\n  value it emits. The compiler\n  applies a **literal-equality cycle-breaking\n  check to every edge of the rule graph**, judging each pattern the target\n  rule has for the emitted schema on its own. A pattern carrying a\n  `binding.slot == X` where-clause constraint that the source rule's RHS\n  emit violates (emits `slot: Y` with literal `Y ≠ X`) is **refuted**: the\n  emit provably cannot satisfy it.\n\n  The compiler **must** drop the edge when the target rule has at least one\n  non-negated pattern for the schema, every one of them is refuted, and it\n  has no `no` pattern for the schema. The emit cannot satisfy that LHS, so it\n  cannot close a loop through it.\n\n  The compiler **must** keep an edge into a rule that has a `no` pattern for\n  the schema, whatever the patterns' constraints. An emit the `no` pattern\n  does not refute can defeat it ([LCYC.3.4.1]). One it refutes can still\n  enable it, by replacing a fact of the same key whose slot holds `X`\n  ([LFAC.2.5.3]), as a `withdraw` into a `no` pattern enables its target\n  ([LCYC.3.2.2]). Where `slot` is a key slot no such replacement happens, and\n  the edge is kept all the same.\n\n  A \"kind flip\" (match `kind == \"enter\"`, emit\n  `kind: \"leave\"`) drops its edge this way, whether\n  the flip sits on one rule or is spread across\n  several. A constraint or an emitted value that is\n  not a literal (arithmetic, a slot reference) refutes\n  no pattern.\n\n",
+  "refs": [
+    "LCYC.3.2.2",
+    "LCYC.3.4.1",
+    "LFAC.2.5.3"
+  ],
   "checks": {
     "alloy": [
       {
         "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__admits",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__can_activate",
+        "tag": "spec",
+        "note": "Every way a firing of A can create an activation of B, read off the facts and not the break: the emitted fact can satisfy a positive or `no` pattern of B, or can replace a same-key fact satisfying a `no` pattern of B with one that does not ([LFAC.2.5.3]) where the slot is not a key slot."
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__can_write",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__dropped",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
         "name": "lcyc_6_1__edges",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__graph_keeps_every_activation",
+        "tag": "derives",
+        "verdict": "partial",
+        "note": "The break drops no edge a firing can create an activation across, at scope 6, with one compared slot per kind and one literal test per pattern. That a loop runs only across such edges is the header's argument, not a check."
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__kept_iff_no_or_unrefuted",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__key_slot",
         "tag": "spec"
       },
       {
@@ -23,8 +66,24 @@
       },
       {
         "path": "formal/alloy/cycle_detection.als",
-        "name": "lcyc_6_1__literal_mismatch_breaks_edge",
+        "name": "lcyc_6_1__refuted_is_unsatisfiable",
+        "tag": "derives"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__refutes",
         "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__slot_has_a_value",
+        "tag": "spec"
+      },
+      {
+        "path": "formal/alloy/cycle_detection.als",
+        "name": "lcyc_6_1__spare_edges_are_key_slot",
+        "tag": "derives",
+        "note": "What keeping the edge on a key slot costs: a kept edge no firing activates across is an emit into a `no` pattern it refutes, on a key slot, and `probe__key_slot_edge_kept` shows such an edge exists."
       }
     ]
   }

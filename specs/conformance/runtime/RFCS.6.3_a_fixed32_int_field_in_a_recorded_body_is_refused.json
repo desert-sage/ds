@@ -1,0 +1,17 @@
+{
+    "id": "RFCS.6.3_a_fixed32_int_field_in_a_recorded_body_is_refused",
+    "clauses": ["RFCS.6.3"],
+    "category": "runtime",
+    "scenario": "[RFCS.6.3]: an `Int` slot's field is an `int64` ([RDSC.5.8.7]), a varint, so a field of wire type 5 in its place does not decode with the schema's descriptor. The wire type 5 twin of runtime/RFCS.6.3_a_length_delimited_int_field_in_a_recorded_body_is_refused: the same program, with In asserted with k 1 and n 2097152, whose varint is four octets (`10 80 80 80 01`), so `field_wire` with `wire` 5 can write the field as four zero octets of wire type 5 (`15 00 00 00 00`), every length kept. The altered recording must be refused with DS_ERR_PARSE (-100). What it discriminates: a reader that steps over a field of wire type 5 whatever its number, as it may one no slot reads, leaves n at its seed, 0, and the replay's re-derived Out differs from the recorded one, DS_ERR_FS_DIVERGENCE (-725); one that reads the four octets as n's value reads 0 the same way. PATHS: libds's `decode_body` (rfcs/codec.c), which refuses a known slot's field of wire type 5; the Mercury runtime's `ds.rfcs.decode_fact_body` and `slot_value`.",
+    "rules_ds": "schema In scope logical:\n    k: Int key\n    n: Int mutable\n\nschema Out scope logical:\n    k: Int key\n    n: Int mutable\n\nrule r:\n    In i\n->\n    emit Out logical k: i.k n: i.n\n",
+    "expect": {
+        "kind": "replay_refused",
+        "steps": [
+            { "op": "set", "now_ns": 0 },
+            { "op": "assert", "schema": "In", "slots": { "k": 1, "n": 2097152 } },
+            { "op": "pump" }
+        ],
+        "mutation": { "op": "field_wire", "index": 0, "field": 2, "wire": 5 },
+        "code": "-100"
+    }
+}

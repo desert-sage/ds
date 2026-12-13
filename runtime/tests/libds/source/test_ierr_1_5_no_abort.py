@@ -9,8 +9,8 @@ the census reads the same way over an archive that folds them in.
 The lane defines `DS_DEBUG`, where the clause allows an assert, so the census
 reads which section each reference comes from: `-ffunction-sections` gives every
 function its own, and the `ld -r` partial links keep them apart. `__assert_fail`
-may come only from the engine's invariant walks, the functions compiled under
-`DS_DEBUG` alone. A release archive holds none of those
+may come only from the engine's DS_DEBUG-only checks, the invariant walks and
+the step check's judge, compiled under `DS_DEBUG` alone. A release archive holds none of those
 (`build_libds_tarball.debug_checks_in`), so an archive this census passes holds
 no assert once `DS_DEBUG` is off.
 
@@ -36,7 +36,8 @@ FORBIDDEN = ("abort", "exit", "longjmp", "_longjmp", "siglongjmp", "__longjmp_ch
 ASSERT = "__assert_fail"
 # scripts/private/tests/release/test_debug_checks.py holds this to the names a
 # release archive is refused for carrying.
-DEBUG_ONLY = ("ds_rete_beta_check", "ds_oa_check", "rete_invariant_check")
+DEBUG_ONLY = ("ds_rete_beta_check", "ds_oa_check", "rete_invariant_check",
+              "ds_rete_lawful_firing")
 
 _FOLDED = re.compile(r"(^|[/_-])(re2|absl|abseil)", re.IGNORECASE)
 _OWN_SEAM = "ds_re2"

@@ -489,7 +489,11 @@ def mercury_units(cwd: str, cc: str, cflags: list[str], stems: list[str]) -> lis
             for s in stems]
 
 
-def run_mercury(link: dict, out: Path) -> int:
+def mercury_census_units(link: dict) -> list[dict]:
+    """The link run again where the graph ran it, since mercury.build brings
+    back no generated C, and one unit per runtime module's C, compiled with
+    the C compiler and flags `mmc` states for that link. scripts/release/
+    b2d_census.py reads the same units."""
     cwd, argv = link["cwd"], link["argv"]
     options = mercury_options(argv)
 
@@ -503,10 +507,13 @@ def run_mercury(link: dict, out: Path) -> int:
 
     mmc(*argv[1:])
     stems = sorted(p.stem for p in (REPO / MERCURY_SRC).glob("*.m"))
-    units = mercury_units(cwd, mmc(*options, "--output-cc"),
-                          shlex.split(mmc(*options, "--output-cflags")), stems)
+    return mercury_units(cwd, mmc(*options, "--output-cc"),
+                         shlex.split(mmc(*options, "--output-cflags")), stems)
+
+
+def run_mercury(link: dict, out: Path) -> int:
     # Its scope is the runtime's own modules, which mercury_units holds whole.
-    return run(units, out, scope={})
+    return run(mercury_census_units(link), out, scope={})
 
 
 # ── run: each unit's conversions, from gcc's GIMPLE ──────────────────────────

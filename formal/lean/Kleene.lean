@@ -12,9 +12,9 @@
   three values. The domain is finite, so the two agree — but this is the
   version that says so without a scope.
 
-  It also states, as theorems, what issue #1321 measured about the Alloy
-  model's TEETH comment: which one-cell flip of the tables breaks which law.
-  Those rows were found by running Alloy on mutants; here they are proved.
+  It also states, as theorems, the Alloy model's TEETH: which one-cell flip of
+  the tables breaks which law. Alloy finds those rows by running on mutants;
+  here they are proved.
 
   Core Lean only: no Mathlib, no Lake. `lean formal/lean/Kleene.lean` checks it.
 -/
@@ -113,12 +113,11 @@ theorem lnul_5_3__coalesce_non_null (x d : Tri) (h : d ≠ null) :
     coalesce x d ≠ null := by
   cases x <;> simp [coalesce] <;> exact h
 
-/-! ## Teeth — issue #1321, proved
+/-! ## Teeth, proved
 
 Each law is only evidence if a wrong table would break it. These are the
-three one-cell flips #1321 ran as Alloy mutants, with the laws each breaks
-and the laws each leaves standing — the second half being what the Alloy
-model's comment had wrong. -/
+three one-cell flips the Alloy model runs as mutants, with the laws each breaks
+and the laws each leaves standing. -/
 
 /-- `not null = false`: the flip kleene_logic.als's TEETH comment names. -/
 def not3NullFalse : Tri → Tri

@@ -1,0 +1,16 @@
+{
+    "id": "LERR.9.5_one_assertion_per_site_per_pump_replacement",
+    "category": "logical",
+    "scenario": "With no `withdraw`, the cap of one fault-fact assertion per site per pump (LERR.9.5) also stops a pair of handlers that re-arm each other by making the live fault fact's slots alternate, since each replacement is a new fact and would fire the other handler. `divide`'s one RHS computes `floor(t.f) // t.d`: T(1.0, 0) traps DIVIDE_BY_ZERO at the `//`, and T(1.0e300, 1) traps NOT_REPRESENTABLE at the `floor`, both in `divide`'s activation, so both are the one (node, rule) site and the second fault fact differs from the first in `kind` alone. `on_divide` handles DIVIDE_BY_ZERO by emitting T(1.0e300, 1); `on_floor` handles NOT_REPRESENTABLE by emitting T(1.0, 0). `T` is `scope explicit`, so each emit is a new fact. Pump 1: the host's T(1.0, 0) traps, its fault fact is asserted, `on_divide` fires and emits T(1.0e300, 1), which traps at the same site; that fault differs from the live fact, but the site has asserted in this pump, so it is recorded and the live fact is not replaced. Pump 2: the host's T(1.0e300, 1) traps NOT_REPRESENTABLE, the first assertion at the site in this pump, so it replaces the live fact and `on_floor` fires; its T(1.0, 0) traps, and the site is spent again. Without the cap each replacement fires the other handler and the pump does not return. PATH PINNED (STYL.5.10.8): the per-pump check of libds rete/fault_fact.c assert_one, ahead of its replacement, and of Mercury ds.engine latched_assert, ahead of its `retract_one_fact`. Pin: assert T(1.0, 0); pump; assert T(1.0e300, 1); pump. Messages are ['handled DIVIDE_BY_ZERO', 'handled NOT_REPRESENTABLE'].",
+    "rules_ds": "from math import floor\n\nschema T:\n    f: Float\n    d: Int\n\nrule divide:\n    T t\n->\n    let q = floor(t.f) // t.d\n    log critical \"q {q}\"\n\nrule on_divide:\n    ComputationError e where e.kind == \"DIVIDE_BY_ZERO\"\n->\n    log critical \"handled {e.kind}\"\n    emit T f: 1.0e300 d: 1\n\nrule on_floor:\n    ComputationError e where e.kind == \"NOT_REPRESENTABLE\"\n->\n    log critical \"handled {e.kind}\"\n    emit T f: 1.0 d: 0\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "T", "slots": { "f": 1.0, "d": 0 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "T", "slots": { "f": 1E+300, "d": 1 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["handled DIVIDE_BY_ZERO", "handled NOT_REPRESENTABLE"]
+    }
+}

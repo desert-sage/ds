@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.16.2.7_an_unknown_required_capability_is_absent",
+    "category": "runtime",
+    "scenario": "[RDSC.16.2.7]: before decoding any atom body other than the header and the `CapabilityInfo` atom, the runtime compares `requires` against the capabilities it was built with, and a member it lacks, a `Capability` value it does not know included, fails the load with DS_ERR_DSC_CAPABILITY_ABSENT (-514). Every build lacks a value `proto/capabilities.proto` does not allocate, so the full build the corpus runs on reaches this refusal. The harness compiles the program, so the artefact carries one `CapabilityInfo` atom (field 265). `runtime_error`'s `tamper: {set_field: {atom: [265, 0], path: [3], value: 1000}}` ([RCTS.1.2.21]) replaces its `requires` (field 3) with the one entry 1000, written as one varint, which a proto3 reader takes for a repeated enum as it takes the packed form, and re-seals `dsc_sha256` ([RDSC.3.6]). `enabled` is left as the compiler wrote it, so it holds no 1000. What it discriminates: [RDSC.16.2]'s shape rule, that every member of `requires` is in `enabled`, also fails here, so a loader that judges the shape before the build's capabilities gives DS_ERR_DSC_SEMANTIC (-504); one that skips a value it does not know loads, and the vector fails as unrefused; one that answers the policy refusal, DS_ERR_BND_DIALECT_MISMATCH, confuses the two codes the clause keeps apart. PATHS: libds's `handle_capb` (`build_has_capability` before `capb_list_well_formed`), through pyds `load_dsc`; the Mercury runtime's `rdsc_16_2_capb` in `ds.dsc` (`lek_capability_absent`), through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nrule touch:\n    Reading\n->\n    log info \"r\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"set_field": {"atom": [265, 0], "path": [3], "value": 1000}},
+        "code": "-514"
+    }
+}

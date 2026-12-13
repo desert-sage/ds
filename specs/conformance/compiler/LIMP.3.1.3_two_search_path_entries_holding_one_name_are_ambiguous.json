@@ -1,0 +1,16 @@
+{
+    "id": "LIMP.3.1.3_two_search_path_entries_holding_one_name_are_ambiguous",
+    "category": "compiler",
+    "scenario": "[LIMP.3.1.3]: when more than one `.ds` file resolves for the identifier an `import` names, the compiler emits DS_VALIDATE_AMBIGUOUS_LIBRARY listing the candidates. `libraries` maps `ha` to two sources ([RCTS.1.2.13]), so the harness writes `ha.ds` on two search-path entries, `D/lib` and `D/lib2`, and compiles from files with both on the path ([RCTS.1.2.35]). Each file declares a different schema and either alone compiles the program, so the refusal is the ambiguity and nothing else. Its control, LIMP.3.1.3_a_name_on_two_entries_that_no_import_names_is_no_ambiguity, compiles the same two files with no `import ha`. PATH PINNED: dsc.cli `read_libraries`, which keeps every distinct directory's file for a name, and dsc.imports `limp_3_1_3_ambiguous`, reached from `load_one` at the import.",
+    "rules_ds": "use default\n\nimport ha\n\nschema Trig scope logical:\n    v: Int key\n",
+    "libraries": {
+        "ha": [
+            "schema Ping scope logical:\n    id: Int key\n",
+            "schema Pong scope logical:\n    id: Int key\n"
+        ]
+    },
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_AMBIGUOUS_LIBRARY"
+    }
+}

@@ -14,6 +14,7 @@
 #include "rete/engine.h"
 #include "rete/fault_fact.h"
 #include "rete/intern.h"
+#include "rete/lawful.h"
 #include "rete/schema_reg.h"
 #include "rete/terminal.h"
 #include "rete/val.h"
@@ -132,6 +133,7 @@ static ds_result_t latch_set(ds_rete_engine_t *engine, bool type_error,
         l->rule       = own;
     }
     l->fact_id = fact_id;
+    l->pump    = engine->fault_pump;
     return DS_OK_R;
 }
 
@@ -176,6 +178,15 @@ static ds_result_t assert_one(ds_rete_engine_t           *engine,
         || schema->slot_count != 5)
         return DS_OK_R;
 
+    /* [LERR.9.5]: one assertion per site per pump. Neither a replacement nor,
+       the live fact withdrawn, a fresh assertion; the fault is already on the
+       stream ([LERR.9.1]), and no FactEmit is recorded ([LERR.9.8]). */
+    const ds_rete_fault_latch_t *seen =
+        latch_for(engine, f->type_error, f->node, f->rule);
+    if (seen != NULL && engine->fault_pump != 0
+        && seen->pump == engine->fault_pump)
+        return DS_OK_R;
+
     ds_rete_val_t slots[5];
     ds_result_t r;
     if ((r = str_val(engine, f->what, &slots[i_what])).status != DS_OK) return r;
@@ -215,6 +226,9 @@ static ds_result_t assert_one(ds_rete_engine_t           *engine,
     r = ds_rete_wm_assert(engine, schema->id, slots, &fact);
     if (held) release_held(engine, slots);
     if (r.status != DS_OK || fact == NULL) return r;
+    /* Before the latch learns of it: the step check keeps its own sites. */
+    DS_RETE_LAWFUL(ds_rete_lawful_fault_asserted(engine, f->type_error,
+                                                 f->node, rule));
     r = latch_set(engine, f->type_error, f->node, rule, fact->id);
     if (r.status != DS_OK) return r;
 
@@ -247,6 +261,20 @@ ds_result_t ds_rete_fault_fact_drain(ds_rete_engine_t *engine)
     engine->fault_queue_n  = 0;
     engine->fault_draining = false;
     return first;
+}
+
+void ds_rete_fault_fact_pump_begin(ds_rete_engine_t *engine)
+{
+    if (engine == NULL) return;
+    engine->fault_pump = ++engine->fault_pump_count;
+    DS_RETE_LAWFUL(ds_rete_lawful_pump_begin(engine));
+}
+
+void ds_rete_fault_fact_pump_end(ds_rete_engine_t *engine)
+{
+    if (engine == NULL) return;
+    engine->fault_pump = 0;
+    DS_RETE_LAWFUL(ds_rete_lawful_pump_end(engine));
 }
 
 /* ---- handler sites ([LERR.9.6]) -------------------------------------- */
@@ -340,6 +368,8 @@ ds_result_t ds_rete_fault_fact_clone(ds_rete_engine_t       *dst,
     for (uint32_t i = 0; i < src->fault_latch_n; i++) {
         ds_rete_fault_latch_t *d = &dst->fault_latch[i];
         *d = src->fault_latch[i];
+        /* A clone is made between pumps, and numbers its own from 1. */
+        d->pump = 0;
         d->rule = copy_str(src->fault_latch[i].rule);
         if (d->rule == NULL) {
             dst->fault_latch_n = i;

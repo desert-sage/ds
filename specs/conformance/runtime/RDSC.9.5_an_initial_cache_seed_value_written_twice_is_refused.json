@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.9.5_an_initial_cache_seed_value_written_twice_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.9.5]: a body in which a singular message field occurs more than once is refused at load with DS_ERR_DSC_DECODE (-503). The program's `initial:` block seeds the cache with `\"level\": 3` ([LGRA.24.3]), so the artefact carries one `InitialCacheSeed` atom (132), whose `value` (field 3) is a message. `runtime_error`'s `tamper: {repeat_field: {atom: [132, 0], path: [3]}}` ([RCTS.1.2.21]) writes that `value` a second time right after the first, and re-seals `dsc_sha256` ([RDSC.3.6]). What it discriminates: a loader that seeds from either copy loads the artefact with a cache entry the compiler never wrote twice; [RDSC.9.5] refuses it. PATHS: libds's `InitialCacheSeed` body decode; the Mercury runtime's `.dsc` decode, through test_behave.m's `field_set` with `fv_repeat` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Trig scope logical:\n    v: Int key\n\ninitial:\n    cache \"level\": 3\n\nrule rd:\n    Trig\n->\n    let v = cached(\"level\")\n    log info \"level={v}\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"repeat_field": {"atom": [132, 0], "path": [3]}},
+        "code": "-503"
+    }
+}

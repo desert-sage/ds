@@ -451,7 +451,7 @@ WITHDRAW_CAUSE = 2  # FactWithdraw.cause ([RFCS.7a.2])
 def withdraw_cause(stream: bytes, index: int, cause: int) -> bytes | None:
     """The `index`-th FactWithdraw's `cause` (field 2), counting from 0 in
     stream order, replaced by `cause`, one varint byte, so the recorded
-    withdrawal differs from the one the replayer re-derives ([RFCS.7a.2],
+    withdrawal differs from the one the replay re-derives ([RFCS.7a.2],
     [RFCS.7a.3]). None when there is no `index`-th FactWithdraw, its
     cause is not written (proto3 writes no default) or is wider than one byte,
     or it already is `cause`."""
@@ -476,7 +476,7 @@ def publish_name(stream: bytes, index: int, field: str, to: str) -> bytes | None
     """`replay_refused`'s `publish_name` ([RCTS.1.2.18]): the `index`-th
     FactPublish's `schema_name` or `rule_name`, counting from 0 in stream
     order, replaced by `to`'s UTF-8 octets, so the recorded publish differs
-    from the one the replayer re-derives ([RFCS.27.2]). Every length is kept.
+    from the one the replay re-derives ([RFCS.27.2]). Every length is kept.
     None when `field` names neither, there is no `index`-th FactPublish, the
     field is not written, or `to` is of another length in UTF-8 or the value
     the field already holds."""
@@ -532,7 +532,7 @@ ENGINE_ERROR = 330
 
 def fault_node(stream: bytes, atom: str) -> bytes | None:
     """The first `atom`'s `node_id`, one varint byte, raised by one, so the
-    recorded fault differs from the one the replayer re-derives ([LFST.9.3.1]).
+    recorded fault differs from the one the replay re-derives ([LFST.9.3.1]).
     None when `atom` is no fault of the set, the recording holds none,
     or its `node_id` is not written, is wider than one byte or is 127."""
     if atom not in FAULT_ATOMS:
@@ -548,7 +548,7 @@ def fault_node(stream: bytes, atom: str) -> bytes | None:
 
 
 def drop_fault(stream: bytes, atom: str) -> bytes | None:
-    """The first `atom`'s frame removed, so the replayer re-derives a fault the
+    """The first `atom`'s frame removed, so the replay re-derives a fault the
     recording lacks ([LFST.9.3.1]). None when `atom` is no fault of the
     set, the recording holds none, or it does not walk to its end."""
     if atom not in FAULT_ATOMS:
@@ -566,7 +566,8 @@ def drop_fault(stream: bytes, atom: str) -> bytes | None:
 
 def append_engine_error(stream: bytes) -> bytes | None:
     """An EngineError added after the last atom: fault 1, seq 999, rule_name
-    `r`, so the recording holds a fault the replayer does not raise ([RFCS.6.7]).
+    `r`, so the recording holds a fault the engine does not raise on replay
+    ([RFCS.6.7]).
     None when the recording does not walk to its end or holds one."""
     found = atoms(stream)
     if not found or found[-1][2] != len(stream):
@@ -577,6 +578,165 @@ def append_engine_error(stream: bytes) -> bytes | None:
     inner = (_varint_bytes(ENGINE_ERROR << 3 | 2) + _varint_bytes(len(body))
              + body)
     return stream + b"\x0a" + _varint_bytes(len(inner)) + inner
+
+
+FACT_BODY = 3  # FactAssert.fact, the schema's message ([RFCS.6.3])
+
+
+def first_fixed64(buf: bytes, start: int, end: int) -> int | None:
+    """Where the value of the first field of wire type 1 starts in the
+    message body `buf[start:end]`, or None when the body has none or stops
+    walking before one. Only a `Float` slot's field is a `double`
+    ([RDSC.5.8.7]), so in a fact body this is the first `Float` field
+    written."""
+    pos = start
+    while pos < end:
+        step = _varint(buf, pos)
+        if step is None:
+            return None
+        key, pos = step
+        wire = key & 7
+        if wire == 1:
+            return pos if pos + 8 <= end else None
+        if wire == 0:
+            step = _varint(buf, pos)
+            if step is None:
+                return None
+            pos = step[1]
+        elif wire == 2:
+            step = _varint(buf, pos)
+            if step is None:
+                return None
+            pos = step[1] + step[0]
+        elif wire == 5:
+            pos += 4
+        else:
+            return None
+    return None
+
+
+def f64_octets(bits) -> bytes | None:
+    """The eight octets a `double` whose bits `bits` spells is written as:
+    `bits` 16 lowercase hexadecimal digits, most significant first, the
+    octets least significant first. None for any other value."""
+    if (not isinstance(bits, str) or len(bits) != 16
+            or any(c not in "0123456789abcdef" for c in bits)):
+        return None
+    return int(bits, 16).to_bytes(8, "little")
+
+
+def float_nan(stream: bytes, index: int, bits: str) -> bytes | None:
+    """`replay_refused`'s `float_nan` ([RCTS.1.2.18]): the 64 bits of the
+    first `Float` field written in the `fact` of the `index`-th FactAssert,
+    counting from 0 in stream order, replaced by `bits`, so with a NaN's bits
+    the recording holds a body a reader refuses ([RFCS.6.3]). Every length is
+    kept. None when `bits` is not 16 lowercase hexadecimal digits, there is
+    no `index`-th FactAssert, its `fact` is not written or holds no `Float`
+    field before it stops walking, or the field already holds `bits`."""
+    new = f64_octets(bits)
+    if new is None:
+        return None
+    asserts = [(s, e) for num, s, e in atoms(stream) if num == FACT_ASSERT]
+    if index >= len(asserts):
+        return None
+    span = string_span(stream, *asserts[index], FACT_BODY)
+    at = first_fixed64(stream, *span) if span is not None else None
+    if at is None or stream[at:at + 8] == new:
+        return None
+    return stream[:at] + new + stream[at + 8:]
+
+
+def body_field_spans(buf: bytes, start: int,
+                     end: int) -> list[tuple[int, int, int, int, int]] | None:
+    """Each field of the message body `buf[start:end]` as (number, wire type,
+    where its key starts, where its value starts, where it ends), in order;
+    None when the body does not walk to `end`."""
+    out: list[tuple[int, int, int, int, int]] = []
+    pos = start
+    while pos < end:
+        step = _varint(buf, pos)
+        if step is None:
+            return None
+        key, at = step
+        num, wire = key >> 3, key & 7
+        if wire == 0:
+            step = _varint(buf, at)
+            if step is None:
+                return None
+            nxt = step[1]
+        elif wire == 1:
+            nxt = at + 8
+        elif wire == 2:
+            step = _varint(buf, at)
+            if step is None:
+                return None
+            nxt = step[1] + step[0]
+        elif wire == 5:
+            nxt = at + 4
+        else:
+            return None
+        if nxt > end:
+            return None
+        out.append((num, wire, pos, at, nxt))
+        pos = nxt
+    return out
+
+
+def _fact_fields(stream: bytes,
+                 index: int) -> list[tuple[int, int, int, int, int]] | None:
+    """`body_field_spans` of the `fact` of the `index`-th FactAssert, counting
+    from 0 in stream order; None when there is none, its `fact` is not written,
+    or the `fact` does not walk to its end."""
+    asserts = [(s, e) for num, s, e in atoms(stream) if num == FACT_ASSERT]
+    if index >= len(asserts):
+        return None
+    span = string_span(stream, *asserts[index], FACT_BODY)
+    return None if span is None else body_field_spans(stream, *span)
+
+
+def field_wire(stream: bytes, index: int, field: int, wire: int) -> bytes | None:
+    """`replay_refused`'s `field_wire` ([RCTS.1.2.18]): the first field
+    `field` in the `fact` of the `index`-th FactAssert, a varint, written with
+    wire type `wire` and its length kept. For 2, a varint of one octet becomes
+    a length-delimited field of length 0; for 5, a varint of four octets
+    becomes four zero octets. A slot's field of another wire type than its
+    kind's is a body a reader refuses ([RFCS.6.3]). None when there is no such
+    `fact`, no field `field` in it, its key is wider than one octet, it is not
+    a varint, or its varint is not one octet for 2 or four for 5."""
+    fields = _fact_fields(stream, index)
+    found = next((f for f in fields or () if f[0] == field), None)
+    if found is None:
+        return None
+    _, old, key_at, value_at, end = found
+    if old != 0 or value_at - key_at != 1:
+        return None
+    if wire == 2 and end - value_at == 1:
+        new = bytes([field << 3 | 2, 0])
+    elif wire == 5 and end - value_at == 4:
+        new = bytes([field << 3 | 5]) + bytes(4)
+    else:
+        return None
+    return stream[:key_at] + new + stream[end:]
+
+
+def renumber_field(stream: bytes, index: int, field: int,
+                   to: int) -> bytes | None:
+    """`replay_refused`'s `renumber_field` ([RCTS.1.2.18]): the first field
+    `field` in the `fact` of the `index`-th FactAssert given the number `to`,
+    its wire type and value kept, so the `fact` holds field `to` twice, which a
+    reader reads as its last occurrence ([RFCS.6.3]). Every length is kept.
+    None when there is no such `fact`, no field `field` or no field `to` in it,
+    or the key of field `field` is wider than one octet."""
+    fields = _fact_fields(stream, index)
+    if fields is None or not any(f[0] == to for f in fields):
+        return None
+    found = next((f for f in fields if f[0] == field), None)
+    if found is None:
+        return None
+    _, wire, key_at, value_at, _ = found
+    if value_at - key_at != 1:
+        return None
+    return stream[:key_at] + bytes([to << 3 | wire]) + stream[value_at:]
 
 
 def _whole(value, low: int, high: int | None = None) -> bool:
@@ -600,6 +760,22 @@ def mutate(stream: bytes, mutation) -> bytes | None:
         index, field, to = mutation["index"], mutation["field"], mutation["to"]
         if _whole(index, 0) and isinstance(field, str) and isinstance(to, str):
             return publish_name(stream, index, field, to)
+        return None
+    if op == "float_nan" and set(mutation) == {"op", "index", "bits"}:
+        if _whole(mutation["index"], 0):
+            return float_nan(stream, mutation["index"], mutation["bits"])
+        return None
+    if op == "field_wire" and set(mutation) == {"op", "index", "field", "wire"}:
+        index, field, wire = mutation["index"], mutation["field"], mutation["wire"]
+        if (_whole(index, 0) and _whole(field, 1, 15)
+                and _whole(wire, 2, 5) and wire in (2, 5)):
+            return field_wire(stream, index, field, wire)
+        return None
+    if op == "renumber_field" and set(mutation) == {"op", "index", "field", "to"}:
+        index, field, to = mutation["index"], mutation["field"], mutation["to"]
+        if (_whole(index, 0) and _whole(field, 1, 15) and _whole(to, 1, 15)
+                and field != to):
+            return renumber_field(stream, index, field, to)
         return None
     if op == "rename_schema" and set(mutation) == {"op", "from", "to"}:
         old, new = mutation["from"], mutation["to"]

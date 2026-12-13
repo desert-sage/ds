@@ -1211,13 +1211,17 @@ ltim_3_3_local_day(Utc, OffsetS) = (Utc div Day) + (Local div Day) :-
     Local = (Utc mod Day) + int64.from_int(int32.to_int(OffsetS)) * 1000000000i64.
 
     % [LTIM.6.5]: one component of the instant `V` in the zone `Zone`, an `Int` in
-    % [LTIM.6.3]'s range, with `ltim_3_2_local`'s failures [LTIM.10.5.3].
+    % [LTIM.6.3]'s range, with `ltim_3_2_local`'s failures [LTIM.10.5.3]. A
+    % component takes no arguments, so a `null` instant is `null` [LNUL.5.6]:
+    % `t.utc` of a `null` `t`, and a `null` Date's midnight, reach it as one.
     %
 :- func ltim_6_5_component(eval_ctx, builtin_fn, ds_value, ds_value)
     = eval_outcome.
 
 ltim_6_5_component(Ctx, Fn, V, Zone) = Outcome :-
-    ( if instant_int(V, Utc), string_of(Ctx, Zone, Name) then
+    ( if V = null then
+        Outcome = ev_ok(null)
+    else if instant_int(V, Utc), string_of(Ctx, Zone, Name) then
         ( if ltim_10_7_resolve(Ctx, Zone, Name, Utc, OffsetS) then
             Outcome = ev_ok(int(component_at(Fn, Utc, OffsetS)))
         else
@@ -2273,8 +2277,11 @@ apply_builtin(Fn, Args, Ctx, Outcome) :-
     then
         % [LEXP.3.7.1]: `bit_count` counts the two's-complement word's bits (-1
         % answers 64); `bit_length` those of the unsigned magnitude (INT64_MIN
-        % answers 64).
-        ( if V = int(I) then
+        % answers 64). Each takes no arguments, so a `null` receiver is `null`
+        % [LNUL.5.6].
+        ( if V = null then
+            Outcome = ev_ok(null)
+        else if V = int(I) then
             W = uint64.cast_from_int64(I),
             ( if Fn = fn_bit_count then
                 Outcome = ev_ok(int(int64.from_int(u64_ones(W))))
@@ -2666,8 +2673,8 @@ lexp_3_7_3_member_args(fn_leading_zeros, [_]).
 lexp_3_7_3_member_args(fn_trailing_zeros, [_]).
 
     % [LEXP.3.7.3]: five `Int` members over the receiver's 64-bit pattern, as uint64.
-    % A `null` operand is `null`, before the kind test, unlike `bit_count`. An
-    % argument outside the member's domain is DOMAIN [LEXP.3.7.4].
+    % A `null` operand is `null`, before the kind test. An argument outside the
+    % member's domain is DOMAIN [LEXP.3.7.4].
     %
 :- func lexp_3_7_3_member(builtin_fn, list(ds_value)) = eval_outcome.
 

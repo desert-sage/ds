@@ -66,6 +66,7 @@ def test_facts_iterate_in_id_order():
     assert ids == sorted(ids) and len(set(ids)) == 3
 
 
+# @spec [NFCT.6.3]
 def test_of_returns_one_schemas_facts_in_id_order():
     eng = _engine()
     readings = eng.facts.of("Reading")
@@ -89,6 +90,7 @@ def test_of_takes_a_schema_name():
         eng.facts.of(1)
 
 
+# @spec [NFCT.6.4] [NFCT.6.2]
 def test_indexing_reads_one_live_fact():
     eng = pyds.from_source(_TWO_SCHEMAS)
     fid = eng.assert_("Reading", zone="attic", level=9)
@@ -98,6 +100,7 @@ def test_indexing_reads_one_live_fact():
     assert eng.facts[int(fid)] == fact
 
 
+# @spec [NFCT.6.4]
 def test_a_fact_that_is_not_live_is_a_key_error():
     eng = pyds.from_source(_TWO_SCHEMAS)
     fid = eng.assert_("Reading", zone="attic", level=1)
@@ -117,6 +120,7 @@ def test_a_key_no_fact_can_have_is_absent(key):
         eng.facts[key]
 
 
+# @spec [NFCT.6.4]
 def test_in_asks_whether_a_fact_is_live():
     eng = pyds.from_source(_TWO_SCHEMAS)
     fid = eng.assert_("Reading", zone="attic", level=1)
@@ -125,6 +129,7 @@ def test_in_asks_whether_a_fact_is_live():
     assert fid not in eng.facts
 
 
+# @spec [NFCT.6.2]
 def test_a_fact_carries_when_it_was_asserted():
     eng = pyds.from_source(_TWO_SCHEMAS)
     eng.clock.mode = pyds.ClockMode.MOCK
@@ -133,12 +138,14 @@ def test_a_fact_carries_when_it_was_asserted():
     assert eng.facts[fid].asserted_ns == 7_000
 
 
+# @spec [NFCT.6.2] [NFCT.4.1]
 def test_a_logical_fact_has_no_deadline():
     eng = pyds.from_source(_TWO_SCHEMAS)
     fid = eng.assert_("Reading", zone="attic", level=1)
     assert eng.facts[fid].ttl_deadline_ns is None
 
 
+# @spec [NFCT.6.2] [NFCT.4.1]
 def test_a_ttl_fact_carries_its_deadline():
     eng = pyds.from_source(_TTL)
     eng.clock.mode = pyds.ClockMode.MOCK
@@ -173,6 +180,7 @@ def test_facts_on_an_empty_engine_is_empty():
     assert eng.facts.of("High") == []
 
 
+# @spec [NFCT.4.1]
 def test_facts_follow_retraction():
     eng = pyds.from_source(_TWO_SCHEMAS)
     h = eng.assert_("Reading", zone="attic", level=9)
@@ -190,6 +198,7 @@ def test_the_view_reads_the_engine_each_time():
     assert len(view) == 1 and fid in view
 
 
+# @spec [NFCT.6.3] [NFCT.5.1]
 def test_the_two_read_outs_agree():
     """The stream's view and the walk's name the same facts, by id and by value.
 

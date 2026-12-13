@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2026 Dan Finster and the DS Contributors
+// SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 // SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 //
 // [RFCS.4.5]'s binding check (lib/core/binding.js) on tuples made here: each

@@ -82,6 +82,18 @@ protobuf-c's rows in `manifest.tsv`, which
 `/opt/ds-deps/vendor`, otherwise `DS_VENDOR_STORE`, or `/ds-cache/vendor` where
 `/ds-cache` exists.
 
+libds and `dsc`, with the root `Makefile`:
+
+```sh
+make -j "$(nproc)" \
+    PROTOC=<protobuf>/bin/protoc PROTOC_GEN_C=<protobuf-c>/bin/protoc-gen-c \
+    CFLAGS_EXTRA=-I<protobuf-c>/include
+```
+
+It runs `runtime/src/libds/Makefile`, as the libds command below does, and
+`mercury.mk`'s `all`. `make libds` and `make dsc` build one of the two. A
+variable given on the command line reaches both.
+
 libds, to `runtime/src/libds/libds.a`:
 
 ```sh
@@ -163,6 +175,7 @@ published at `github.com/desert-sage/build-unit`.
 
 | What | Build file |
 |---|---|
+| `libds.a` and `dsc` | the root `Makefile`, which runs `runtime/src/libds/Makefile` and `mercury.mk` |
 | `libds.a` | `libds.build`, or `runtime/src/libds/Makefile` |
 | the `pyds` Python binding | `bindings/python/meson.build` |
 | the formal models | `formal/formal.build` |

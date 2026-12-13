@@ -90,18 +90,21 @@ def fold_member_name(index: int, name: str) -> str:
     return f"{index:03d}-{name}"
 
 
-# THE ENGINE'S INVARIANT WALKS, which a release archive must not carry. libds
-# compiles them under DS_DEBUG alone ([IRET.28.15]), and the per-node walk runs
-# at every pump's quiescence at a cost more than linear in what each node
-# holds; no release row defines DS_DEBUG. The names are looked for as bytes,
-# not through `nm`: wasm32's objects are no ELF, and a name the compile never
-# saw (the declarations and the call are gated with the definitions) is in no
-# symbol table, section name, assert string or DWARF entry of any format.
-DEBUG_CHECK_NAMES = ("ds_rete_beta_check", "ds_oa_check", "rete_invariant_check")
+# THE ENGINE'S DS_DEBUG-ONLY CHECKS, which a release archive must not carry:
+# the invariant walks ([IRET.28.15]) and the step check (`rete/lawful.c`,
+# named by its judge). libds compiles them under DS_DEBUG alone, the per-node
+# walk runs at every pump's quiescence at a cost more than linear in what each
+# node holds, and no release row defines DS_DEBUG. The names are looked for as
+# bytes, not through `nm`: wasm32's objects are no ELF, and a name the compile
+# never saw (the declarations and the calls are gated with the definitions)
+# is in no symbol table, section name, assert string or DWARF entry of any
+# format.
+DEBUG_CHECK_NAMES = ("ds_rete_beta_check", "ds_oa_check", "rete_invariant_check",
+                     "ds_rete_lawful_firing")
 
 
 def debug_checks_in(archive: Path) -> list[str]:
-    """The invariant walks `archive` carries: empty for a release archive."""
+    """The DS_DEBUG-only checks `archive` carries: empty for a release archive."""
     data = archive.read_bytes()
     return [n for n in DEBUG_CHECK_NAMES if n.encode("ascii") in data]
 
@@ -491,7 +494,7 @@ def main(argv: list[str]) -> int:
     print(f"--- libds.a: the row's archive, {archive} ---", flush=True)
     carried = debug_checks_in(Path(archive))
     if carried:
-        print(f"error: {archive} carries the engine's invariant walks "
+        print(f"error: {archive} carries the engine's DS_DEBUG-only checks "
               f"({', '.join(carried)}), which run at every pump and cost more "
               f"than linear in the facts held. They compile under "
               f"DS_DEBUG alone: a release row passes no `-D debug_checks`.",

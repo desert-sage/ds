@@ -85,6 +85,7 @@ rule outer:
 """
 
 
+# @spec [NCBK.1.5] [NERR.6]
 def test_a_call_that_raised_is_reported_by_pump_as_its_cause(unraisable):
     eng = pyds.from_source(_CALL)
     eng.set_call_callback(_boom)
@@ -172,6 +173,7 @@ rule cache_value:
 """
 
 
+# @spec [NCBK.7.5]
 def test_a_persistence_write_that_raised_is_reported_and_the_cache_keeps_it(unraisable):
     eng = pyds.from_source(_CACHE)
     events = []
@@ -187,6 +189,7 @@ def test_a_persistence_write_that_raised_is_reported_and_the_cache_keeps_it(unra
     assert unraisable == []
 
 
+# @spec [NCBK.1.5]
 def test_the_stream_callback_is_an_observer(unraisable):
     """[NCBK.1.5]: a stream callback's failure changes nothing, pump included."""
     eng = pyds.from_source(_CALL)

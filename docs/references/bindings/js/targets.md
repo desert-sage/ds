@@ -43,7 +43,7 @@ The status codes alone. It loads no libds.
 
 Loads libds for a [`Target`](#target) and resolves to the [`Api`](#api) bound to it.
 
-With no `target` under Node, `open` loads the native target where it is installed, and otherwise the wasm target where both it and its compiler `ds_dsc` are installed. With neither, it rejects with `Error`, naming the native, wasm and `ds_dsc` paths. Outside Node, `target` defaults to `"wasm"`. The native target compiles with the `dsc` binary. The wasm target compiles with the wasm compiler, and loads emnapi's runtime from `@emnapi/runtime`.
+With no `target` under Node, `open` loads the native target where it is [installed](#where-each-target-is-found), and otherwise the wasm target where both it and its compiler `ds_dsc` are installed. With neither, it rejects with `Error`, naming the native paths it looked at, the platform package among them, and the wasm and `ds_dsc` paths. Outside Node, `target` defaults to `"wasm"`. The native target compiles with the `dsc` binary. The wasm target compiles with the wasm compiler, and loads emnapi's runtime as [Where each target is found](#where-each-target-is-found) states.
 
 A target that is not installed rejects with `Error`, and no other target is tried in its place. Another value of `target` rejects with `TypeError`.
 
@@ -90,6 +90,23 @@ An `open` for the same target through the same entry point resolves to the first
 Reports what is installed: the native target, the wasm target and the wasm compiler, each by its path, or `null` where it is not. Exported by `@ds-lang/ds` only.
 
 *(Source: bindings/js/types/index.d.ts, bindings/js/lib/index.js)*
+
+### Where each target is found
+
+**`DS_JS_NATIVE`, `DS_JS_WASM`, `DS_JS_DSC`, `DS_JS_EMNAPI_RUNTIME`**
+
+Under Node, the environment variables that name each target's files, and where each is found when its variable is not set.
+
+A variable set to the empty string counts as set.
+
+| What | Found at, the first that applies |
+|---|---|
+| the native target | `DS_JS_NATIVE`, if set; the package's own `build/ds.node`, if it exists; the [platform package](../index.md#ds-langds)'s `ds.node` |
+| the wasm target | `DS_JS_WASM`, if set; the package's `build/ds_wasm.mjs` |
+| the wasm compiler | `DS_JS_DSC`, if set; the package's `build/ds_dsc/ds_dsc.mjs`, with its `dsc_cli.wasm` beside it |
+| emnapi's runtime, for the wasm target | `DS_JS_EMNAPI_RUNTIME`, if set; the installed `@emnapi/runtime` |
+
+*(Source: bindings/js/lib/index.js, bindings/js/lib/compile.js)*
 
 ## Bound API
 

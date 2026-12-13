@@ -183,7 +183,7 @@ def test_upsert_dedup_lifecycle(op_list):
                 f"count diverged after {op}: engine={len(eng.facts)} "
                 f"ref={ref.live_count()}")
             # [RFCS.6.7]: a no-op reassertion is recorded, exactly once, for a
-            # replayer driving [LFST.9.2.1]'s pump-per-input cadence.
+            # replay driving [LFST.9.2.1]'s pump-per-input cadence.
             if noop:
                 assert events["n"] == before + 1, (
                     f"no-op {op} emitted {events['n'] - before} stream "

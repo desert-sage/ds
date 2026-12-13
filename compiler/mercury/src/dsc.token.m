@@ -41,6 +41,15 @@
                 id_pos  :: pos
             ).
 
+    % A unit's `label` ([LUNI.4.3]): the string as written, escapes undecoded,
+    % and where it is, for a bad escape's diagnostic ([LGRA.2.9.4]).
+    %
+:- type unit_label
+    --->    unit_label(
+                ul_text :: string,
+                ul_pos  :: pos
+            ).
+
     % What identifies a dimension, a scalar group, a unit symbol or an opaque
     % type ([LUNI.4.1.5], [LOPQ.2.3]): the library declaring it, `""` for the
     % program's own file, and its `NAME`.

@@ -240,7 +240,7 @@ static ds_result_t assert_bridge_body(struct ds_engine      *engine,
            assert. */
         if (replaced != NULL) {
             ds_fact_t *gone = NULL;
-            (void)ds_wm_fact_lookup(&engine->wm, (void *)replaced, &gone);
+            (void)ds_wm_fact_lookup(&engine->wm, replaced, &gone);
             if (gone != NULL) {
                 ds_wm_fact_detach(&engine->wm, gone);
                 emit_superseded(engine, gone);
@@ -253,7 +253,7 @@ static ds_result_t assert_bridge_body(struct ds_engine      *engine,
        the returned fact on a no-op reassertion. */
     ds_fact_t *old_wrap = NULL;
     (void)ds_wm_fact_lookup(&engine->wm,
-                            replaced ? (void *)replaced : (void *)rete_fact,
+                            replaced ? replaced : rete_fact,
                             &old_wrap);
 
     /* [RFCS.6.7], [LFAC.2.5.3]: a meaningful change mints a new wrapper, then FactAssert(new),
@@ -455,7 +455,7 @@ static ds_slot_value_t rete_val_to_slot(struct ds_engine     *engine,
                 ds_rete_wm_find_by_id(engine->rete_engine, v->fact_ref_id);
             ds_fact_t *tw = NULL;
             if (tf != NULL)
-                ds_wm_fact_lookup(&engine->wm, (void *)tf, &tw);
+                ds_wm_fact_lookup(&engine->wm, tf, &tw);
             if (tw != NULL)
                 target_id = tw->fact_id;
         }
@@ -498,7 +498,7 @@ ds_fact_t *ds_wm_fact_ref_resolve(const ds_fact_t *referrer, uint32_t index)
     if (tf == NULL)
         return NULL;
     ds_fact_t *tw = NULL;
-    ds_wm_fact_lookup(&engine->wm, (void *) tf, &tw);
+    ds_wm_fact_lookup(&engine->wm, tf, &tw);
     return (tw != NULL && tw->fact_id == want) ? tw : NULL;
 }
 
@@ -521,7 +521,7 @@ void ds_engine_finish_supersede(struct ds_rete_engine *re,
     struct ds_engine *engine = (struct ds_engine *)re->ds_engine_back;
     if (engine == NULL) return;
     ds_fact_t *old_wrap = NULL;
-    (void)ds_wm_fact_lookup(&engine->wm, (void *)old_key, &old_wrap);
+    (void)ds_wm_fact_lookup(&engine->wm, old_key, &old_wrap);
     if (old_wrap != NULL) ds_wm_fact_detach(&engine->wm, old_wrap);
     finish_supersede(engine, old_wrap, true, old_id);
 }
@@ -546,7 +546,7 @@ ds_result_t ds_rete_wm_wrap_emitted_fact(struct ds_engine    *engine,
             && engine->rete_engine->supersede_old != NULL) {
         ds_fact_t *old_wrap = NULL;
         (void)ds_wm_fact_lookup(&engine->wm,
-                                (void *)engine->rete_engine->supersede_old,
+                                engine->rete_engine->supersede_old,
                                 &old_wrap);
         superseding = true;
         old_id = engine->rete_engine->supersede_old_id;
@@ -671,7 +671,7 @@ ds_result_t ds_wm_publish_view(struct ds_engine       *engine,
                                                            slots[i].fact_ref_id);
                 ds_fact_t *tw = NULL;
                 if (tf != NULL)
-                    ds_wm_fact_lookup(&engine->wm, (void *)tf, &tw);
+                    ds_wm_fact_lookup(&engine->wm, tf, &tw);
                 if (tw != NULL)
                     target_id = tw->fact_id;
             }

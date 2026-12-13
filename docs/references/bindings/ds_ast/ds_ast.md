@@ -38,9 +38,8 @@ It reads syntax only: nothing is resolved or validated, and a program that does 
 | Raises | Condition |
 |---|---|
 | [`DSSyntaxError`](#dssyntaxerror) | `dsc` refuses the source, naming its location |
-| `NotImplementedError` | `dsc` refuses the source naming no location: a construct the tree does not represent, a `test` declaration among them |
-| [`DSTreeError`](#dstreeerror) | the tree `dsc` writes does not match `ds.asdl`, or its root is not a `Module` |
-| `RuntimeError` | `dsc` exits with a status other than `0` or `1` |
+| [`DSTreeError`](#dstreeerror) | `dsc` writes no JSON tree, a tree that does not match `ds.asdl`, or a root that is not a `Module` |
+| `RuntimeError` | `dsc` exits with a status other than `0` or `1`; `dsc` refuses the source naming no location |
 | `FileNotFoundError` | no `dsc` is found |
 
 *(Source: tools/ds_ast/ds_ast/_parse.py, Spec: [RCLI.1.10])*
@@ -102,7 +101,7 @@ A diagnostic whose `dsc` span names `filename` is reported at a node: the deepes
 | [`DSSyntaxError`](#dssyntaxerror) | `dsc` refuses the program: the first error, with every diagnostic on its `diagnostics` |
 | `ValueError` | a tree `unparse` cannot write |
 | `TypeError` | one path stands where a sequence of paths belongs |
-| `RuntimeError` | `dsc` exits with a status other than `0` or `1`, writes no diagnostics document, or refuses the program and reports no error |
+| `RuntimeError` | `dsc` exits with a status other than `0` or `1`, writes no diagnostics document or one not of [RCLI.3.2]'s shape, or refuses the program and reports no error |
 | `FileNotFoundError` | no `dsc` is found |
 
 *(Source: tools/ds_ast/ds_ast/_parse.py, Spec: [RCLI.1.9], [RCLI.3.2])*
@@ -133,7 +132,7 @@ It carries `msg`, `filename`, `lineno`, `offset`, `code`, `node` and `generated`
 
 **`class DSTreeError(ValueError)`**
 
-A tree `dsc` wrote that `ds.asdl` does not describe.
+Output `dsc` wrote that `ds_ast` refuses: no JSON tree at all, or a name or shape `ds.asdl` does not have.
 
 It reports a disagreement between `dsc` and `ds_ast`, and never a defect in the program.
 

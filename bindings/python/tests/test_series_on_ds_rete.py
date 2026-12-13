@@ -39,11 +39,8 @@ rule alert_three_samples:
 def _compile_with_rete(source: str) -> bytes:
     """Compile a series program under the DEFAULT dialect.
 
-    This used to bind a pyds-specific dialect, because validate() looked up
-    backend availability per dialect ([NDLC.2.3]) and `default` bundled none.
-    That gate is retired ([LSER.13.13]): [NSBK.2.3]
-    fixes the seven magics, every conforming runtime carries all of them, and
-    a dialect declaring which it bundles declared something that cannot vary.
+    No dialect gates backend availability ([LSER.13.13]): [NSBK.2.3] fixes the
+    seven magics, and every conforming runtime carries all of them.
 
     Passing no dialect is therefore the assertion, not a simplification — a
     bare program referencing an aggregation has to compile.

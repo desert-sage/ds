@@ -10,15 +10,16 @@
  *
  * Per input, through libds.h ([STYL.5.10.8]): a fresh engine holding
  * cache_roundtrip.ds (named by DS_FUZZ_CACHE_DSC); ds_engine_cache_seed of
- * the input's tree under the input's key; ds_engine_assert of a Probe naming
- * that key; ds_engine_pump, whose `copy` firing reads the key with `cached()`
+ * the input's tree under "in", the key the program reads, which is a literal
+ * as every cache key is ([LGRA.10.3.7]); ds_engine_assert of a Probe with the
+ * input's name; ds_engine_pump, whose `copy` firing reads "in" with `cached()`
  * (adapter_ds_cache_get) and writes it under "out" (adapter_ds_cache_set,
  * bridge_cache_set, the set callback).
  *
- * THE INPUT. Its first byte is the key's length L, at most 32; the next L
- * bytes, each folded into [a-z0-9_], are the key; the rest is JSON text,
- * parsed with ds_json_parse. Text the parser refuses ends the input
- * (fuzz_json_text owns that). The key is folded so the input's variety goes
+ * THE INPUT. Its first byte is the name's length L, at most 32; the next L
+ * bytes, each folded into [a-z0-9_], are the Probe's name; the rest is JSON
+ * text, parsed with ds_json_parse. Text the parser refuses ends the input
+ * (fuzz_json_text owns that). The name is folded so the input's variety goes
  * into the value.
  *
  * WHAT IT ASSERTS, each a trap:
@@ -53,7 +54,10 @@
         __builtin_trap();                                       \
     } while (0)
 
-#define MAX_KEY 32u
+#define MAX_NAME 32u
+
+/* The key cache_roundtrip.ds reads. */
+static const char in_key[] = "in";
 
 static uint8_t *program;
 static size_t   program_len;
@@ -128,7 +132,7 @@ static ds_result_t on_set(ds_engine_t *engine, const ds_cache_write_t *write, vo
     return DS_OK_R;
 }
 
-static void run(const char *key, const ds_json_t *tree)
+static void run(const char *name, const ds_json_t *tree)
 {
     ds_engine_config_t cfg;
     ds_engine_t       *e = NULL;
@@ -146,7 +150,7 @@ static void run(const char *key, const ds_json_t *tree)
         FAIL("ds_engine_cache_callbacks refused a callback of this header's ABI");
 
     /* 1. The seed. */
-    r = ds_engine_cache_seed(e, key, tree, DS_CACHE_TTL_NONE);
+    r = ds_engine_cache_seed(e, in_key, tree, DS_CACHE_TTL_NONE);
     if (r.status == DS_ERR_CONTRACT_BREACH) goto done;
     if (r.status != DS_OK) FAIL("ds_engine_cache_seed answered a status libds.h does not document");
     seeded++;
@@ -158,7 +162,7 @@ static void run(const char *key, const ds_json_t *tree)
     ds_slot_value_t slot;
     memset(&slot, 0, sizeof slot);
     slot.kind = DS_SLOT_STRING;
-    slot.v.s = key;
+    slot.v.s = name;
     if (ds_engine_assert(e, probe, &slot, 1u, NULL).status != DS_OK)
         FAIL("ds_engine_assert refused a Probe");
     if (ds_engine_pump(e).status != DS_OK) FAIL("ds_engine_pump did not answer DS_OK");
@@ -186,18 +190,18 @@ done:
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (size == 0) return 0;
-    size_t klen = data[0] % (MAX_KEY + 1u);
-    if (1u + klen > size) return 0;
+    size_t nlen = data[0] % (MAX_NAME + 1u);
+    if (1u + nlen > size) return 0;
     static const char fold[] = "abcdefghijklmnopqrstuvwxyz0123456789_";
-    char key[MAX_KEY + 1u];
-    for (size_t i = 0; i < klen; i++) key[i] = fold[data[1 + i] % (sizeof fold - 1u)];
-    key[klen] = '\0';
+    char name[MAX_NAME + 1u];
+    for (size_t i = 0; i < nlen; i++) name[i] = fold[data[1 + i] % (sizeof fold - 1u)];
+    name[nlen] = '\0';
 
     ds_json_t *tree = NULL;
-    const char *text = (const char *) data + 1 + klen;
-    if (ds_json_parse(text, size - 1u - klen, &tree).status != DS_OK) return 0;
+    const char *text = (const char *) data + 1 + nlen;
+    if (ds_json_parse(text, size - 1u - nlen, &tree).status != DS_OK) return 0;
     judged++;
-    run(key, tree);
+    run(name, tree);
     ds_json_free(tree);
     return 0;
 }

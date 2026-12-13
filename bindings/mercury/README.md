@@ -40,20 +40,15 @@ anyone runs that second, checked implementation over their own DS program.
 
 ## No callback can be left unregistered
 
-A libds integrator registers callbacks, and two conformance kinds test what
-libds does when one is missing: `adapter_essential_null_cb_error` (an
-essential callback unregistered, and the pump fails) and
-`adapter_cache_volatile_no_cb` (no cache persistence callback, and the
-`cache` verb still succeeds and emits its action). Neither applies here,
-because a session has no callbacks to register. Everything a libds callback
-receives comes back from the call as data: a pump's `pumped_reports`,
-`pumped_duties` and `pumped_calls`, and every other call's reports and duties,
-in its `step` or `assert_step`. A host that does not answer a call, or
-does not perform a cache write, has made that choice in its own code, and
-the session is the same either way. The `cache` verb's action is reported
-whether or not the host keeps the value. The fixtures that carry these
-kinds (`adapter/IDSP.1.4_call_recorded_with_no_callback`, `IDSP.6.4`,
-`IDSP.7a`, `IDSP.7b`) describe a state this binding cannot be in.
+A session has no callbacks to register. Everything a libds callback receives
+comes back from the call as data: a pump's `pumped_reports`, `pumped_duties`
+and `pumped_calls`, and every other call's reports and duties, in its `step` or
+`assert_step`. Neither libds case of a missing callback arises: an essential
+callback left unregistered, which fails the pump ([IDSP.6.4]), and no cache
+persistence callbacks, which leaves the cache volatile ([IDSP.7.10]). A host
+that does not answer a call, or does not perform a cache write, has made that
+choice in its own code, and the session is the same either way. The `cache`
+verb's action is reported whether or not the host keeps the value.
 
 ## The purity ledger
 

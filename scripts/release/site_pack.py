@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 # SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
-"""site_pack.py OUT NAME INDEX ARCHIVE:LABEL... — assemble a static-site tarball.
+"""site_pack.py [--icon=PATH]... OUT NAME INDEX ARCHIVE:LABEL... — assemble a static-site tarball.
 
 A DS build-driver helper (run as a build-unit Step by release.build's docs section), not a build-unit primitive:
 build-unit owns generic artifact packing/attestation (build.pack/build.manifest); assembling
@@ -21,6 +21,11 @@ only right when the site is served at `/`, not under a prefix such as
 `/docs/<version>/`. `href="/LABEL/` is rewritten to the relative
 path from that page to LABEL, for the LABELs this run packed and no others, so
 the packer still knows nothing about the tool that wrote the link.
+
+THE FILES THE LANDING PAGE LINKS GO AT THE SITE ROOT. Each `--icon=PATH` is
+copied there under its own name, as it is. A PATH that is not a file, or a name
+the site root already holds, is refused, naming it, so a landing page never
+ships linking an icon the site does not carry.
 """
 import os
 import re
@@ -99,7 +104,7 @@ def stamp_commit(tree: str) -> str:
 
 
 def main(argv):
-    usage = ("usage: site_pack.py [--version=V] [--theme-from=LABEL] "
+    usage = ("usage: site_pack.py [--version=V] [--theme-from=LABEL] [--icon=PATH]... "
              "OUT NAME INDEX ARCHIVE:LABEL...")
     if len(argv) < 3:
         sys.exit(usage)
@@ -117,12 +122,15 @@ def main(argv):
     # the landing page unthemed with nothing saying why.
     version = ""
     theme_from = ""
+    icons = []
     rest = []
     for arg in argv:
         if arg.startswith("--version="):
             version = arg.split("=", 1)[1]
         elif arg.startswith("--theme-from="):
             theme_from = arg.split("=", 1)[1]
+        elif arg.startswith("--icon="):
+            icons.append(arg.split("=", 1)[1])
         else:
             rest.append(arg)
     argv = rest
@@ -179,6 +187,15 @@ def main(argv):
             Path(dest).write_text(html, encoding="utf-8")
         else:
             shutil.copy(index, dest)
+        for icon in icons:
+            if not os.path.isfile(icon):
+                sys.exit(f"site_pack: --icon={icon} is not a file")
+            target = os.path.join(site, os.path.basename(icon))
+            if os.path.lexists(target):
+                sys.exit(f"site_pack: --icon={icon}: the site root already holds "
+                         f"{os.path.basename(icon)}")
+            shutil.copyfile(icon, target)
+            print(f"site_pack: {os.path.basename(icon)}, from {icon}")
         rewritten = relativize_links(site, labels)
         print(f"site_pack: {rewritten} root-absolute link(s) between packed "
               f"directories made relative")

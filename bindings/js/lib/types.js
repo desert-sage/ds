@@ -373,9 +373,11 @@
  * compiler's `.wasm`, rather than the module fetching it beside itself, or
  * `wasmModule` that `.wasm` compiled already. `program` is the compiler's own
  * path, its argv[0]: it finds the standard library it ships with at `<its
- * directory>/../share/ds/stdlib` ([LIMP.3.3.1]), among `files`.
+ * directory>/../share/ds/stdlib` ([LIMP.3.3.1]), among `files`. `heapSize` is
+ * the compiler's heap in bytes, as `runDsc` takes it; not given, it is sized
+ * from the source and `files`.
  * @typedef {CompileOptions & { files?: Record<string, string | Uint8Array>, wasmBinary?: Uint8Array | ArrayBuffer,
- *     wasmModule?: WebAssembly.Module, program?: string }} WasmCompileOptions
+ *     wasmModule?: WebAssembly.Module, program?: string, heapSize?: number }} WasmCompileOptions
  */
 
 /**

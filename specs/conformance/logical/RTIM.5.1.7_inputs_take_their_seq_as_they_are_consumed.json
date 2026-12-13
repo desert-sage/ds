@@ -1,0 +1,28 @@
+{
+    "id": "RTIM.5.1.7_inputs_take_their_seq_as_they_are_consumed",
+    "clauses": ["NTST.3.3"],
+    "category": "logical",
+    "scenario": "[RTIM.5.1.7]: an assert or retract takes its `seq` when the engine consumes it, and its event reaches the stream callback in that order; a clock move emits its tick the same way, at the next sample ([NTST.3.3]). The steps: assert A(1) as `one`; advance 1 s; assert A(2); retract `one`; advance 1 s twice; pump. Strict: the first input samples the clock (tick), then fact_assert; the second assert samples the moved clock (tick) before its own fact_assert; the retract's fact_retract follows it, with no tick since the clock has not moved; the two advances leave one tick, at the pump's sample, and then the pump. Exactly [tick, fact_assert, tick, fact_assert, fact_retract, tick, pump]. What it discriminates: a runtime that holds the inputs' events until the pump puts both ticks after them; one that emits a tick at each clock move gives two ticks before the pump; one that delivers the retract's event before the assert it follows breaks the order. PATH PINNED: each runtime's host assert and retract, which sample the clock and emit their event on arrival (libds's `ds_engine_assert` and `ds_engine_retract`, the Mercury runtime's `ds.engine` host inputs), and the mock clock's set, which emits nothing.",
+    "rules_ds": "schema A scope logical:\n    k: Int key\n",
+    "expect": {
+        "kind": "event_sequence_strict",
+        "steps": [
+            { "op": "assert", "schema": "A", "slots": { "k": 1 }, "as": "one" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "assert", "schema": "A", "slots": { "k": 2 } },
+            { "op": "retract", "label": "one" },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "advance", "delta_ns": 1000000000 },
+            { "op": "pump" }
+        ],
+        "expected_kinds": [
+            "tick",
+            "fact_assert",
+            "tick",
+            "fact_assert",
+            "fact_retract",
+            "tick",
+            "pump"
+        ]
+    }
+}

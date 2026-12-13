@@ -205,8 +205,7 @@ def take_row_archive(environ=os.environ) -> Path:
 
 # ── build-unit, the harness, installed from its own published release ────────
 #
-# It is not in this repository. It lives in ds-lang/build-unit and ships a signed
-# wheel; this pins which one, by version AND by digest.
+# It ships as a signed wheel; this pins which one, by version AND by digest.
 #
 # THE DIGEST IS THE POINT, not belt and braces. A version alone says which
 # release was asked for; the digest says which bytes arrived. Without it a gate
@@ -216,19 +215,16 @@ def take_row_archive(environ=os.environ) -> Path:
 # Pinned rather than latest for the same reason every other dependency here is:
 # a gate that silently changes what schedules it is not measuring the commit
 # under test. Moving to a new build-unit is an edit here, gated like any other.
-BUILD_UNIT_VERSION = "1.0.6"
-BUILD_UNIT_SHA256 = "4a8ebfce2e5f84d88a379e09f7dfafc585e6db0c083ecbc047e599210e206ea7"
-# The DS this build-unit release was built and tested against — build-unit's own
+BUILD_UNIT_VERSION = "1.1.1"
+BUILD_UNIT_SHA256 = "e5afa835017650fec6ec40eb721d12b3e1f37f9bff22740025c7b9a57c73ecd0"
+# The DS this build-unit release was built and tested against: build-unit's own
 # `ci/substrate.py` DS_VERSION at its release tag. Stated rather than derived from
-# BUILD_UNIT_VERSION: the two were different strings from build-unit 0.13.2 to
-# 0.13.9 (all on DS 0.13.1), and build-unit 0.18.0 is numbered for its DS by
-# choice, which a later release need not repeat.
-BUILD_UNIT_BUILT_AGAINST = "1.0.0"
-# Where build-unit's releases are served: its public repository's. Each wheel is
-# `<this>/v<version>/build_unit-<version>-py3-none-any.whl`, and
-# $DS_BUILD_UNIT_RELEASES names another place serving the same releases. The
-# digest above is what is checked, wherever the bytes come from.
-BUILD_UNIT_RELEASES = "https://github.com/desert-sage/build-unit/releases/download"
+# BUILD_UNIT_VERSION, because the two numbers are independent.
+BUILD_UNIT_BUILT_AGAINST = "1.1.1"
+# Where build-unit's releases are served is the deployment's to say, in
+# $DS_BUILD_UNIT_RELEASES: each wheel is
+# `<it>/v<version>/build_unit-<version>-py3-none-any.whl`. The digest above is
+# what is checked, wherever the bytes come from.
 BUILD_UNIT_RELEASES_ENV = "DS_BUILD_UNIT_RELEASES"
 
 # ── THE HARNESS SUBSTRATE: the DS that build-unit RUNS ON ────────────────────
@@ -248,67 +244,89 @@ BUILD_UNIT_RELEASES_ENV = "DS_BUILD_UNIT_RELEASES"
 # build-unit was built against (BUILD_UNIT_BUILT_AGAINST above), so the two move
 # together or not at all. build-unit's version is not that DS version, and
 # `test_harness_ref` asserts the substrate against the stated fact.
-HARNESS_DS_VERSION = "1.0.0"
+#
+# THE PINS ARE harness.lock's, beside this file: the DS version, its wheels and
+# their digests, and the store that serves its releases, which $DS_RELEASES
+# overrides. ONE WHEEL PER ARCHITECTURE, AND NO COMPILER WHEEL: the compiler is
+# the Mercury `dsc`, which ships inside `pyds` (`pyds/bin/dsc`). The
+# distribution is `ds_lang`, a native extension whose wheel carries a platform
+# tag; keyed here by `platform.machine()`, so an architecture with no pinned
+# wheel fails by name instead of 404ing halfway through a gate. A Linux wheel
+# is tagged manylinux_2_39: glibc 2.39 is the floor of the images the harness
+# runs in, and `_verify_substrate` refuses one below it by name. `ds_ast`, the
+# pure wheel of the same release, is what build-unit's loader and step-sugar
+# expander build DS with.
+HARNESS_LOCK = Path(__file__).resolve().with_name("harness.lock")
+DS_RELEASES_ENV = "DS_RELEASES"
+_HARNESS_ROW = "ds-harness"
+_PYDS_WHEEL = re.compile(r"ds_lang-(?P<v>[^-]+)-cp312-abi3-manylinux_2_39_(?P<m>[a-z0-9_]+)\.whl")
+_AST_WHEEL = re.compile(r"ds_lang_ast-(?P<v>[^-]+)-py3-none-any\.whl")
+
+
+def _harness_pins(path: Path = HARNESS_LOCK):
+    """(version, store, {machine: (wheel, sha256)}, (ast wheel, sha256)) from
+    `path`, refusing any file that is not a pinned wheel of the version."""
+    import configparser
+    cp = configparser.ConfigParser(interpolation=None)
+    if not cp.read(path, encoding="utf-8") or _HARNESS_ROW not in cp:
+        raise SystemExit(f"buildlib: {path.name} has no [{_HARNESS_ROW}]")
+    r = cp[_HARNESS_ROW]
+    version, store = r.get("version", "").strip(), r.get("store", "").strip()
+    if not version or not store:
+        raise SystemExit(f"buildlib: {path.name} [{_HARNESS_ROW}] needs `version` "
+                         f"and `store`")
+    pyds: dict[str, tuple[str, str]] = {}
+    ast = None
+    for line in r.get("files", "").splitlines():
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) != 2 or not re.fullmatch(r"[0-9a-f]{64}", parts[1]):
+            raise SystemExit(f"buildlib: {path.name} line {line.strip()!r} is not "
+                             f"`<file> <sha256>`")
+        name, digest = parts
+        m = _PYDS_WHEEL.fullmatch(name)
+        a = _AST_WHEEL.fullmatch(name)
+        if m and m["v"] == version and m["m"] not in pyds:
+            pyds[m["m"]] = (name, digest)
+        elif a and a["v"] == version and ast is None:
+            ast = (name, digest)
+        else:
+            raise SystemExit(f"buildlib: {path.name} pins {name}, which is no "
+                             f"ds_lang wheel of {version} or a second of its kind")
+    if not pyds or ast is None:
+        raise SystemExit(f"buildlib: {path.name} pins no ds_lang wheel or no "
+                         f"ds_lang_ast wheel")
+    return version, store, pyds, ast
+
+
+HARNESS_DS_VERSION, _HARNESS_STORE, HARNESS_PYDS_WHEELS, HARNESS_AST_WHEEL = _harness_pins()
 # THE HARNESS RUNS ON THE IMAGE'S `python3`: 3.12 in ds-test, 3.14 in
-# ds-check. HARNESS_PYDS_WHEELS below are cp312-abi3 from DS 1.0.0, which
-# install on both, and build-unit's floor is 3.12. A bare name, so each image
-# answers it with its own interpreter.
+# ds-check. The pinned wheels are cp312-abi3, which install on both, and
+# build-unit's floor is 3.12. A bare name, so each image answers it with its
+# own interpreter.
 HARNESS_PYTHON = "python3"
-# ONE WHEEL PER ARCHITECTURE, AND NO COMPILER WHEEL. The compiler is the
-# Mercury `dsc`, which ships inside the `pyds` package (`pyds/bin/dsc`), so the
-# substrate is `pyds` alone. The distribution is `ds_lang`, and the package it
-# installs is `pyds`, a native extension whose wheel carries a platform tag.
-# Keyed by `platform.machine()` and listed rather than formatted, so an
-# architecture with no published wheel fails here, by name, instead of 404ing
-# halfway through a gate. The digests are DS v1.0.0's SHA256SUMS rows, which
-# the pinned build-unit's `ci/substrate.py` pins too, and PyPI serves the same
-# bytes (HARNESS_WHEEL_URLS). A Linux wheel is tagged manylinux_2_39: glibc
-# 2.39 is the floor of the images the harness runs in, and
-# `_verify_substrate` refuses one below it by name.
-HARNESS_PYDS_WHEELS = {
-    "x86_64": (f"ds_lang-{HARNESS_DS_VERSION}-cp312-abi3-manylinux_2_39_x86_64.whl",
-               "eee80e5eeb6fe62d70b45a5bbfb7fb800fa03a0c0d3cbf82365a1911cc7007fe"),
-    "aarch64": (f"ds_lang-{HARNESS_DS_VERSION}-cp312-abi3-manylinux_2_39_aarch64.whl",
-                "cc452623dd470dc8f1c0f9f8cb5cbc11cf6845c67a4de4e52ccd4f97cc831d8d"),
-    # The conformance corpus runs on build-rv64gc-linux from this wheel. NetBSD
-    # has no row yet at all.
-    "riscv64": (f"ds_lang-{HARNESS_DS_VERSION}-cp312-abi3-manylinux_2_39_riscv64.whl",
-                "a77589c329de4823cb62fb5c2ed514625606b7a639b7db65768638cf315428f9"),
-}
-# build-unit's loader and step-sugar expander build DS as `ds_ast` nodes from
-# 1.0.0 (ds-lang/build-unit#67), so the substrate carries `ds_ast` beside pyds:
-# the pure wheel of the same DS release, and the same digest build-unit's
-# `ci/substrate.py` pins.
-HARNESS_AST_WHEEL = (f"ds_lang_ast-{HARNESS_DS_VERSION}-py3-none-any.whl",
-                     "b6ae9018797b4f6125d27a4d9713d8d16c14c403e43fddde5ef6c83a4cf0ade9")
-# Where each substrate wheel is served: PyPI, which published DS 1.0.0's wheels
-# byte for byte. A file's PyPI address is not derivable from its name, so each
-# is stated, and `test_harness_ref` holds this table to the wheels above.
-HARNESS_WHEEL_URLS = {
-    "ds_lang-1.0.0-cp312-abi3-manylinux_2_39_x86_64.whl":
-        "https://files.pythonhosted.org/packages/0c/bc/08653a89f3de163e474ef0ddd680a5e3ab90d6c611535898e74614353d01/ds_lang-1.0.0-cp312-abi3-manylinux_2_39_x86_64.whl",
-    "ds_lang-1.0.0-cp312-abi3-manylinux_2_39_aarch64.whl":
-        "https://files.pythonhosted.org/packages/ed/78/075786fd1f8e3d0840bb2bbda61b3e9472f3953b7dd8fd48eff25d666e99/ds_lang-1.0.0-cp312-abi3-manylinux_2_39_aarch64.whl",
-    "ds_lang-1.0.0-cp312-abi3-manylinux_2_39_riscv64.whl":
-        "https://files.pythonhosted.org/packages/89/17/b2e2527723e5b6235608a1cae353f0dca72d2b6fd34fcffaac3aded59a6a/ds_lang-1.0.0-cp312-abi3-manylinux_2_39_riscv64.whl",
-    "ds_lang_ast-1.0.0-py3-none-any.whl":
-        "https://files.pythonhosted.org/packages/af/c5/333b5b2b5a55d91ff4c2a51f4e687d47412c9cc2ac48226a3c9b0f391bd0/ds_lang_ast-1.0.0-py3-none-any.whl",
-}
 
 
 def _build_unit_url() -> str:
-    """The pinned wheel's address: BUILD_UNIT_RELEASES's, or
-    $DS_BUILD_UNIT_RELEASES's where it is set."""
-    store = os.environ.get(BUILD_UNIT_RELEASES_ENV, "").strip() or BUILD_UNIT_RELEASES
-    return (f"{store.rstrip('/')}/v{BUILD_UNIT_VERSION}/"
+    """The pinned wheel's address, in $DS_BUILD_UNIT_RELEASES, which the
+    deployment sets: no public store serves the pinned build-unit."""
+    store = os.environ.get(BUILD_UNIT_RELEASES_ENV, "").strip().rstrip("/")
+    if not store:
+        raise SystemExit(f"buildlib: ${BUILD_UNIT_RELEASES_ENV} is not set. It names "
+                         f"where build-unit's releases are served.")
+    return (f"{store}/v{BUILD_UNIT_VERSION}/"
             f"build_unit-{BUILD_UNIT_VERSION}-py3-none-any.whl")
 
 
 def _ds_asset_url(name: str) -> str:
-    """Where the substrate wheel `name` is served (HARNESS_WHEEL_URLS)."""
-    if name not in HARNESS_WHEEL_URLS:
-        raise SystemExit(f"buildlib: {name} has no address in HARNESS_WHEEL_URLS")
-    return HARNESS_WHEEL_URLS[name]
+    """Where the substrate wheel `name` is served: DS HARNESS_DS_VERSION's
+    release, in harness.lock's store, or $DS_RELEASES's where it is set."""
+    pinned = {n for n, _ in HARNESS_PYDS_WHEELS.values()} | {HARNESS_AST_WHEEL[0]}
+    if name not in pinned:
+        raise SystemExit(f"buildlib: {name} is not a pinned substrate wheel")
+    store = os.environ.get(DS_RELEASES_ENV, "").strip() or _HARNESS_STORE
+    return f"{store.rstrip('/')}/v{HARNESS_DS_VERSION}/{name}"
 
 
 def fetch_build_unit(dest: Path | None = None) -> Path:

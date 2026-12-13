@@ -69,10 +69,10 @@ table MercuryC
   core_math_pow.o           runtime/src/libds/core_math_pow.c           -Iruntime/src/libds
 
 table MercuryCxx
-  """One C++ unit the Mercury trees link: its object under .build/mercury/foreign/, its source, and the include flags beyond the compile step's own. A separate table from MercuryC because the two take different tools and a different -std, as libds.build's ObjCxx does."""
+  """One C++ unit the Mercury trees link: its object under .build/mercury/foreign/, its source, and the include flags and defines beyond the compile step's own. A separate table from MercuryC because the two take different tools and a different -std, as libds.build's ObjCxx does. fast_float's namespace is renamed into `ds` as libds.build's float_parse row renames it."""
   obj                src                                               iflags
   ds_re2.o           runtime/src/libds/ds_re2.cc                       ""
-  float_parse.o      runtime/src/libds/float_text/float_parse.cc       -Ivendor
+  float_parse.o      runtime/src/libds/float_text/float_parse.cc       "-Ivendor -Dfast_float=ds::fast_float"
   float_shortest.o   runtime/src/libds/float_text/float_shortest.cc    "-Ivendor/dragonbox/include -Ivendor"
 
 each MercuryC o
@@ -242,37 +242,48 @@ each glob compiler/mercury/src/*.m m
   extend mercury-compiler-stage-src
     reads {m.name}
     makes {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-link
+  extend mercury-compiler-dsc_cli
+    reads {mercury_compiler_out}/{m.stem}.m
+  extend mercury-compiler-test_dsc
     reads {mercury_compiler_out}/{m.stem}.m
 
 each glob compiler/mercury/test/*.m m
   extend mercury-compiler-stage-test
     reads {m.name}
     makes {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-link
+  extend mercury-compiler-test_dsc
     reads {mercury_compiler_out}/{m.stem}.m
 
 each glob runtime/mercury/src/*.m m
   extend mercury-compiler-stage-runtime
     reads {m.name}
     makes {mercury_compiler_out}/{m.stem}.m
-  extend mercury-compiler-link
+  extend mercury-compiler-dsc_cli
+    reads {mercury_compiler_out}/{m.stem}.m
+  extend mercury-compiler-test_dsc
     reads {mercury_compiler_out}/{m.stem}.m
 
-# One link, both programs: `dsc_cli` the command line and `test_dsc` the
-# suite, by one `mmc --make` in one tree, so the modules the two share (the
-# compiler's and the runtime's, most of either) compile once. Two links, each
-# in a slot of its own, compiled them twice on every cold build, side by side.
-# The suite's sources are in this step's key, so an edit to one relinks
-# `dsc_cli` too; a lane that reads `dsc_cli` is keyed on its bytes, so it does
-# not run again for that unless they moved.
-step mercury-compiler-link
+# Two links, one per program: `dsc_cli` the command line, over the compiler's
+# and the runtime's `src/` alone, and `test_dsc` the suite, over those and the
+# test drivers. So `dsc_cli`, which every lane that compiles DS reads, has no
+# test driver among its inputs, and a step that needs only `dsc_cli` links no
+# suite. Each runs in a slot of its own, so a build that needs both compiles
+# the modules they share twice.
+step mercury-compiler-dsc_cli
   cwd   {mercury_compiler_out}
-  run   {mmc} --make --jobs {{jobs}} --cflags -ffp-contract=off --c-include-directory ../mercury/include --link-object ../mercury/foreign/mercury_foreign.o --library re2 --library stdc++ dsc_cli test_dsc
+  run   {mmc} --make --jobs {{jobs}} --cflags -ffp-contract=off --c-include-directory ../mercury/include --link-object ../mercury/foreign/mercury_foreign.o --library re2 --library stdc++ dsc_cli
   reads {mercury_compiler_out}/ds.version.m .build/mercury/foreign/mercury_foreign.o
         .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
         .build/mercury/include/core_math.h
-  makes {mercury_compiler_out}/dsc_cli {mercury_compiler_out}/test_dsc
+  makes {mercury_compiler_out}/dsc_cli
+
+step mercury-compiler-test_dsc
+  cwd   {mercury_compiler_out}
+  run   {mmc} --make --jobs {{jobs}} --cflags -ffp-contract=off --c-include-directory ../mercury/include --link-object ../mercury/foreign/mercury_foreign.o --library re2 --library stdc++ test_dsc
+  reads {mercury_compiler_out}/ds.version.m .build/mercury/foreign/mercury_foreign.o
+        .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
+        .build/mercury/include/core_math.h
+  makes {mercury_compiler_out}/test_dsc
 
 # ── the bundled library beside the compiler ([LIMP.3.3.1], [RCLI.1.11]).
 #    `dsc` finds its standard library at `../share/ds/stdlib` from its own
@@ -425,7 +436,8 @@ each glob runtime/mercury/src/*.m m
 #   - the stack is raised because the `hlc` grade recurses on the C stack;
 #     `EXIT_RUNTIME` flushes Mercury's stdout at exit; `FS` and `callMain` are
 #     what @ds-lang/ds's runner drives (bindings/js/lib/dsc-wasm.js), with
-#     `INVOKE_RUN=0` so nothing runs at instantiation.
+#     `INVOKE_RUN=0` so nothing runs at instantiation, and `ENV` is where it
+#     sets `MERCURY_OPTIONS`, the heap a run is given.
 #   - `-Wl,@{wasm32_deps}/re2-link.rsp`: libre2.a and Abseil's archives, one
 #     group, as a wasm-ld response file. Never a bare `@file`: `mmc` reads an
 #     argument beginning `@` as a response file of its own, and splices the
@@ -435,7 +447,7 @@ step mercury-wasm32-dsc_cli
   require amd64 linux emscripten3.1.74 py3.12
   tool  sh
   cwd   .build/wasm32/mdsc
-  run   {mmc_wasm32} --make --jobs {{jobs}} --no-strip --cflags -ffp-contract=off --cflags -DMR_CHECK_FOR_OVERFLOW --c-include-directory ../../mercury/include --link-object ../foreign/mercury_foreign.o --ld-flag -lc++ --ld-flag -lc++abi --ld-flag -sALLOW_MEMORY_GROWTH=1 --ld-flag -sMAXIMUM_MEMORY=4GB --ld-flag -sSTACK_SIZE=67108864 --ld-flag -sINITIAL_MEMORY=134217728 --ld-flag -sEXIT_RUNTIME=1 --ld-flag -sMODULARIZE=1 --ld-flag -sEXPORT_ES6=1 --ld-flag -sEXPORT_NAME=createDsc --ld-flag -sINVOKE_RUN=0 --ld-flag -sENVIRONMENT=web,worker,node --ld-flag -sEXPORTED_RUNTIME_METHODS=callMain,FS --ld-flag --profiling-funcs --ld-flag -Wl,@{wasm32_deps}/re2-link.rsp dsc_cli
+  run   {mmc_wasm32} --make --jobs {{jobs}} --no-strip --cflags -ffp-contract=off --cflags -DMR_CHECK_FOR_OVERFLOW --c-include-directory ../../mercury/include --link-object ../foreign/mercury_foreign.o --ld-flag -lc++ --ld-flag -lc++abi --ld-flag -sALLOW_MEMORY_GROWTH=1 --ld-flag -sMAXIMUM_MEMORY=4GB --ld-flag -sSTACK_SIZE=67108864 --ld-flag -sINITIAL_MEMORY=134217728 --ld-flag -sEXIT_RUNTIME=1 --ld-flag -sMODULARIZE=1 --ld-flag -sEXPORT_ES6=1 --ld-flag -sEXPORT_NAME=createDsc --ld-flag -sINVOKE_RUN=0 --ld-flag -sENVIRONMENT=web,worker,node --ld-flag -sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV --ld-flag --profiling-funcs --ld-flag -Wl,@{wasm32_deps}/re2-link.rsp dsc_cli
   reads .build/wasm32/mdsc/ds.version.m .build/wasm32/foreign/mercury_foreign.o
         .build/mercury/include/ds_re2.h .build/mercury/include/float_fmt.h
         .build/mercury/include/core_math.h

@@ -271,6 +271,7 @@ run(Pass, Fail, !IO) :-
             cases_import(!T, !IO),
             cases_qualified_names(!T, !IO),
             cases_bundle(!T, !IO),
+            cases_entry_identity(!T, !IO),
             test_rdsc_14_2_3_bundled_name_is_install_independent(!T, !IO),
             test_rcli_1_11_no_bundled_library_refuses(!T, !IO),
             cases_dump_schemas(!T, !IO),
@@ -630,14 +631,21 @@ cases_import(!T, !IO) :-
         ++ "    Helper\n->\n    log info \"ok\"\n", !IO),
     invoke(["compile", "smoke_importer.ds", "-o", "smoke_imp.dsc",
         "-L", "smoke_lib"], "", With, !IO),
+    % @spec [LIMP.3.1.1]
     check("[LIMP.3.1.1] an import resolves under `-L`", status_is(0, With),
         !T, !IO),
     % `dsc.driver` trusts imports when it has no library environment, so a
     % command line that passed none would emit an artefact here.
     invoke(["compile", "smoke_importer.ds", "-o", "smoke_imp2.dsc"], "",
         Without, !IO),
-    check("[LIMP.3.1.2] without `-L` the same import is refused, exit 1",
-        status_is(1, Without), !T, !IO),
+    % @spec [LIMP.3.1.2]
+    check("[LIMP.3.1.2] without `-L` the same import is "
+            ++ "DS_VALIDATE_UNKNOWN_LIBRARY naming `util.shapes`, exit 1 -- "
+            ++ Without ^ o_err,
+        ( if
+            unknown_library(Without) = yes,
+            string.sub_string_search(Without ^ o_err, "`util.shapes`", _)
+        then yes else no ), !T, !IO),
     % [LIMP.2.1.5]: each segment is a NAME, so a file or directory name with a
     % dot in it is no library. `util.shapes` above, in the same `-L`, shows the
     % directory is read.
@@ -648,6 +656,7 @@ cases_import(!T, !IO) :-
         ++ "    Dotted\n->\n    log info \"ok\"\n", !IO),
     invoke(["compile", "smoke_dotted_file.ds", "-o", "smoke_dotted.dsc",
         "-L", "smoke_lib"], "", DottedFile, !IO),
+    % @spec [LIMP.2.1.5]
     check("[LIMP.2.1.5] `dotted.leaf.ds` is no library: `import dotted.leaf` "
             ++ "is DS_VALIDATE_UNKNOWN_LIBRARY, exit 1",
         unknown_library(DottedFile), !T, !IO),
@@ -659,6 +668,7 @@ cases_import(!T, !IO) :-
         ++ "    DirLeaf\n->\n    log info \"ok\"\n", !IO),
     invoke(["compile", "smoke_dotted_dir.ds", "-o", "smoke_dotted.dsc",
         "-L", "smoke_lib"], "", DottedDir, !IO),
+    % @spec [LIMP.2.1.5]
     check("[LIMP.2.1.5] `dotted.dir/leaf.ds` is no library: `import "
             ++ "dotted.dir.leaf` is DS_VALIDATE_UNKNOWN_LIBRARY, exit 1",
         unknown_library(DottedDir), !T, !IO),
@@ -723,6 +733,7 @@ cases_bundle(!T, !IO) :-
         "schema Helper scope logical:\n    id: String key\n", !IO),
     invoke_bundled(["compile", "smoke_importer.ds", "-o", "smoke_bundled.dsc"],
         bundle_at("smoke_bundle"), "", Bundled, !IO),
+    % @spec [LIMP.3.3.1]
     check("[LIMP.3.3.1] an import resolves through the bundle, with no `-L`",
         status_is(0, Bundled), !T, !IO),
     invoke_bundled(["compile", "smoke_importer.ds", "-o", "smoke_both.dsc",
@@ -734,8 +745,114 @@ cases_bundle(!T, !IO) :-
             "DS_VALIDATE_AMBIGUOUS_LIBRARY", _) then yes else no ), !T, !IO),
     invoke_bundled(["compile", "smoke_importer.ds", "-o", "smoke_same.dsc",
         "-L", "smoke_bundle"], bundle_at("smoke_bundle"), "", Same, !IO),
+    % @spec [LIMP.3.3.1]
     check("[LIMP.3.3.1] the bundle named again by `-L` is one entry",
         status_is(0, Same), !T, !IO).
+
+    % [LIMP.3.1.4]'s entry identity, through `read_libraries`, the path a
+    % `-L` takes. One library directory, `cli_entry_lib`, holds `a/b.ds`;
+    % `cli_entry_link` is a symbolic link to it; `cli_entry.ds` imports `a.b`.
+    % A conformance vector cannot name one directory twice: [RCTS.1.2.35]
+    % gives each source a directory of its own.
+    %
+:- pred cases_entry_identity(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_entry_identity(!T, !IO) :-
+    make_dir("cli_entry_lib/a", !IO),
+    write_file("cli_entry_lib/a/b.ds",
+        "schema Probe scope logical:\n    id: String key\n", !IO),
+    write_file("cli_entry.ds",
+        "use default\n\nfrom a.b import Probe\n\nrule r:\n"
+        ++ "    Probe\n->\n    log info \"ok\"\n", !IO),
+    io.call_system("ln -sfn cli_entry_lib cli_entry_link", LinkRes, !IO),
+    check("the symbolic link `cli_entry_link` to `cli_entry_lib` is made",
+        ( if LinkRes = ok(0) then yes else no ), !T, !IO),
+    test_limp_3_1_4_one_directory_named_twice(!T, !IO),
+    test_limp_3_1_4_one_directory_spelled_two_ways(!T, !IO),
+    test_limp_3_1_4_a_link_is_an_entry_of_its_own(!T, !IO),
+    test_limp_3_1_4_a_link_alone_resolves(!T, !IO).
+
+    % `cli_entry.ds` compiled under `Search`, as `-L` arguments in order.
+    %
+:- pred compile_entry(list(string)::in, outcome::out, io::di, io::uo) is det.
+
+compile_entry(Search, O, !IO) :-
+    invoke(["compile", "cli_entry.ds", "-o", "cli_entry.dsc"]
+        ++ list.condense(list.map((func(D) = ["-L", D]), Search)), "", O, !IO).
+
+    % Exit 0, and no ambiguity named.
+    %
+:- func resolves_once(outcome) = bool.
+
+resolves_once(O) =
+    ( if
+        O ^ o_status = 0,
+        not string.sub_string_search(O ^ o_err,
+            "DS_VALIDATE_AMBIGUOUS_LIBRARY", _)
+    then yes else no ).
+
+    % "A directory the search path names more than once is one entry."
+    %
+    % @spec [LIMP.3.1.4]
+:- pred test_limp_3_1_4_one_directory_named_twice(tally::in, tally::out,
+                                                   io::di, io::uo) is det.
+
+test_limp_3_1_4_one_directory_named_twice(!T, !IO) :-
+    compile_entry(["cli_entry_lib", "cli_entry_lib"], O, !IO),
+    check("[LIMP.3.1.4] `-L L -L L` is one entry: exit 0, no ambiguity -- "
+            ++ O ^ o_err,
+        resolves_once(O), !T, !IO).
+
+    % Entries compare "as absolute paths with their `.` and `..` segments
+    % resolved as text": `L/../L` and `./L` are `L`.
+    %
+    % @spec [LIMP.3.1.4]
+:- pred test_limp_3_1_4_one_directory_spelled_two_ways(tally::in, tally::out,
+                                                       io::di, io::uo) is det.
+
+test_limp_3_1_4_one_directory_spelled_two_ways(!T, !IO) :-
+    compile_entry(["cli_entry_lib", "cli_entry_lib/../cli_entry_lib"], Up,
+        !IO),
+    check("[LIMP.3.1.4] `-L L -L L/../L` is one entry: exit 0, no ambiguity -- "
+            ++ Up ^ o_err,
+        resolves_once(Up), !T, !IO),
+    compile_entry(["cli_entry_lib", "./cli_entry_lib"], Here, !IO),
+    check("[LIMP.3.1.4] `-L L -L ./L` is one entry: exit 0, no ambiguity -- "
+            ++ Here ^ o_err,
+        resolves_once(Here), !T, !IO).
+
+    % "A symbolic link to a directory is an entry of its own": the link and
+    % its target are two entries, each with a candidate for `a.b`, which is
+    % [LIMP.3.1.3]'s ambiguity, naming both.
+    %
+    % @spec [LIMP.3.1.4]
+:- pred test_limp_3_1_4_a_link_is_an_entry_of_its_own(tally::in, tally::out,
+                                                      io::di, io::uo) is det.
+
+test_limp_3_1_4_a_link_is_an_entry_of_its_own(!T, !IO) :-
+    compile_entry(["cli_entry_lib", "cli_entry_link"], O, !IO),
+    check("[LIMP.3.1.4] `-L L -L S`, S a link to L, is two entries: exit 1, "
+            ++ "AMBIGUOUS_LIBRARY naming both candidates -- " ++ O ^ o_err,
+        ( if
+            O ^ o_status = 1,
+            string.sub_string_search(O ^ o_err,
+                "DS_VALIDATE_AMBIGUOUS_LIBRARY", _),
+            string.sub_string_search(O ^ o_err, "cli_entry_lib/a/b.ds", _),
+            string.sub_string_search(O ^ o_err, "cli_entry_link/a/b.ds", _)
+        then yes else no ), !T, !IO).
+
+    % The control for the case above: the link alone is one entry, and
+    % resolves, so that case's refusal comes from two entries, not the link.
+    %
+    % @spec [LIMP.3.1.4]
+:- pred test_limp_3_1_4_a_link_alone_resolves(tally::in, tally::out,
+                                              io::di, io::uo) is det.
+
+test_limp_3_1_4_a_link_alone_resolves(!T, !IO) :-
+    compile_entry(["cli_entry_link"], O, !IO),
+    check("[LIMP.3.1.4] `-L S` alone, S a link to L: exit 0, no ambiguity -- "
+            ++ O ^ o_err,
+        resolves_once(O), !T, !IO).
 
     % [RDSC.14.2.3]: a library read from the bundled library is named
     % "`<stdlib>/` followed by its path relative to the bundle's directory
@@ -1237,32 +1354,14 @@ member_is(j_object(Members), Key, Value) :-
     % `-d` ([NDLC.2.1]): it admits a `call` and refuses a `publish`, since
     % either alone passes a command line that gates nothing. A dialect file
     % missing a capability ([NDLC.2.2]) and `--dialect` are configuration
-    % errors, exit 2.
+    % errors, exit 2, and a refused file is named before any source is read
+    % ([NDLC.6.1], [NDLC.6.2]).
     %
 :- pred cases_dialect(tally::in, tally::out, io::di, io::uo) is det.
 
 cases_dialect(!T, !IO) :-
-    write_file("smoke_bu.yaml", string.join_list("\n", [
-        "name: smoke_bu",
-        "settings:",
-        "  realtime: false",
-        "  constspace: false",
-        "  linear_scan: false",
-        "  logical: false",
-        "  dynamic_ttl: false",
-        "  regex: true",
-        "  float: false",
-        "  call: true",
-        "  publish: false",
-        "  cache: false",
-        "  cache_delete: false",
-        "  nocooldown: true",
-        "  series: false",
-        "  sampled_slots: false",
-        "  persist_on_series: false",
-        "  storage_hydrate_facts: false",
-        "  storage_hydrate_samples: false",
-        ""]), !IO),
+    write_file("smoke_bu.yaml", "name: smoke_bu\n" ++ smoke_settings("false"),
+        !IO),
     write_file("smoke_call.ds",
         "use smoke_bu\n\nservice svc.method:\n    \"\"\"stub\"\"\"\n"
         ++ "    no response\n\nschema Trig:\n    v: Int\n\nrule r:\n    Trig\n"
@@ -1274,20 +1373,212 @@ cases_dialect(!T, !IO) :-
         ++ "  call: true\n", !IO),
     invoke(["compile", "smoke_call.ds", "-o", "smoke_call.dsc",
         "-d", "smoke_bu.yaml"], "", Call, !IO),
+    % @spec [NDLC.2.1] [NDLC.4.3]
     check("[NDLC.2.1] `-d`: an enabled capability compiles",
         status_is(0, Call), !T, !IO),
     invoke(["compile", "smoke_publish.ds", "-o", "smoke_publish.dsc",
         "-d", "smoke_bu.yaml"], "", Publish, !IO),
+    % @spec [NDLC.2.1] [NDLC.4.3]
     check("[NDLC.2.1] `-d`: a disabled capability exits 1",
         status_is(1, Publish), !T, !IO),
     invoke(["compile", "smoke_call.ds", "-o", "smoke_x.dsc",
         "-d", "smoke_bad_dialect.yaml"], "", Bad, !IO),
-    check("[NDLC.2.2] `-d`: a dialect missing a capability exits 2",
-        status_is(2, Bad), !T, !IO),
+    % @spec [NDLC.2.2] [NDLC.6.2]
+    check("[NDLC.6.2] `-d`: a dialect missing a capability exits 2, naming "
+            ++ "the file",
+        ( if
+            Bad ^ o_status = 2,
+            string.sub_string_search(Bad ^ o_err, "smoke_bad_dialect.yaml", _),
+            string.sub_string_search(Bad ^ o_err,
+                "DS_VALIDATE_DIALECT_INCOMPLETE", _)
+        then yes else no ), !T, !IO),
     invoke(["compile", "smoke_call.ds", "-o", "smoke_x.dsc",
         "-d", "smoke_bu.yaml", "--dialect", "smoke_bu"], "", Retired, !IO),
     check("`--dialect`: the retired fallback exits 2",
-        status_is(2, Retired), !T, !IO).
+        status_is(2, Retired), !T, !IO),
+    cases_dialect_repeated(!T, !IO),
+    cases_dialect_shape(!T, !IO),
+    cases_dialect_diagnostics(!T, !IO),
+    cases_dialect_library(!T, !IO).
+
+    % `settings` for every capability, as `smoke_bu` sets them: `call`,
+    % `nocooldown` and `regex` on, `publish` as given, the rest off.
+    %
+:- func smoke_settings(string) = string.
+
+smoke_settings(Publish) = string.join_list("\n", [
+    "settings:",
+    "  realtime: false",
+    "  constspace: false",
+    "  linear_scan: false",
+    "  logical: false",
+    "  dynamic_ttl: false",
+    "  regex: true",
+    "  float: false",
+    "  call: true",
+    "  publish: " ++ Publish,
+    "  cache: false",
+    "  cache_delete: false",
+    "  nocooldown: true",
+    "  series: false",
+    "  sampled_slots: false",
+    "  persist_on_series: false",
+    "  storage_hydrate_facts: false",
+    "  storage_hydrate_samples: false",
+    ""]).
+
+    % `-d` twice registers both dialects in one pass ([NDLC.4.2]): each
+    % program compiles under its own. `smoke_pub` differs from `smoke_bu` in
+    % `publish` alone, so the publishing program compiles only because the
+    % second file was registered.
+    %
+:- pred cases_dialect_repeated(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_dialect_repeated(!T, !IO) :-
+    write_file("smoke_pub.yaml", "name: smoke_pub\n" ++ smoke_settings("true"),
+        !IO),
+    write_file("smoke_pub.ds",
+        "use smoke_pub\n\nschema Trig:\n    v: Int\n\nschema Local:\n"
+        ++ "    a: Int\n\nrule r:\n    Trig\n->\n    publish Local a: 1\n", !IO),
+    Both = ["-d", "smoke_bu.yaml", "-d", "smoke_pub.yaml"],
+    invoke(["compile", "smoke_call.ds", "-o", "smoke_call2.dsc"] ++ Both, "",
+        First, !IO),
+    invoke(["compile", "smoke_pub.ds", "-o", "smoke_pub.dsc"] ++ Both, "",
+        Second, !IO),
+    % @spec [NDLC.4.2]
+    check("[NDLC.4.2] `-d` twice: a program under each dialect compiles",
+        ( if
+            First ^ o_status = 0,
+            Second ^ o_status = 0
+        then yes else no ), !T, !IO),
+    invoke(["compile", "smoke_pub.ds", "-o", "smoke_pub.dsc",
+        "-d", "smoke_bu.yaml"], "", Alone, !IO),
+    % @spec [NDLC.4.2]
+    check("[NDLC.4.2] without the second `-d`, `smoke_pub` is unknown",
+        ( if
+            Alone ^ o_status = 1,
+            string.sub_string_search(Alone ^ o_err,
+                "DS_VALIDATE_UNKNOWN_DIALECT", _)
+        then yes else no ), !T, !IO).
+
+    % [NDLC.6.1]'s three refusals of a file's shape: each names the file and
+    % says what is wrong, exits 2 ([NDLC.6.2]), and comes before the source
+    % is read, so a source that does not exist is never reported.
+    %
+:- pred cases_dialect_shape(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_dialect_shape(!T, !IO) :-
+    write_file("smoke_yaml_bad.yaml", "name: smoke_yb\n\t- call\n", !IO),
+    write_file("smoke_field.yaml",
+        "name: smoke_field\ndescription: a tier\n" ++ smoke_settings("false"),
+        !IO),
+    write_file("smoke_no_settings.yaml", "name: smoke_ns\n", !IO),
+    remove("smoke_absent.ds", !IO),
+    list.foldl2(
+        ( pred(Case::in, T0::in, T1::out, IO0::di, IO2::uo) is det :-
+            Case = {File, Says},
+            invoke(["compile", "smoke_absent.ds", "-o", "smoke_x.dsc",
+                "-d", File], "", O, IO0, IO1),
+            % @spec [NDLC.6.1] [NDLC.6.2]
+            check("[NDLC.6.1] " ++ File ++ ": exit 2, the file and "
+                    ++ Says ++ ", before any source",
+                ( if
+                    O ^ o_status = 2,
+                    string.sub_string_search(O ^ o_err, File ++ ": " ++ Says,
+                        _),
+                    not string.sub_string_search(O ^ o_err, "smoke_absent",
+                        _)
+                then yes else no ), T0, T1, IO1, IO2)
+        ),
+        [   {"smoke_yaml_bad.yaml", "YAML parse error: line 2"},
+            {"smoke_field.yaml", "line 2: `description`"},
+            {"smoke_no_settings.yaml", "settings must be a mapping"}
+        ], !T, !IO).
+
+    % What a refusal under a registered dialect reports, in the `json` form
+    % ([RCLI.3.2]): a capability the dialect sets false is the construct, the
+    % capability and the dialect, at the construct, with a remedy
+    % ([NDLC.5.3]); a dialect nobody registered lists the registered ones
+    % ([NDLC.4.3]).
+    %
+:- pred cases_dialect_diagnostics(tally::in, tally::out, io::di, io::uo)
+    is det.
+
+cases_dialect_diagnostics(!T, !IO) :-
+    invoke(["compile", "smoke_publish.ds", "-o", "smoke_publish.dsc",
+        "-d", "smoke_bu.yaml", "--diagnostics", "json"], "", Disabled, !IO),
+    % @spec [NDLC.5.3]
+    check("[NDLC.5.3] `publish` under `smoke_bu`: the code, the construct, "
+            ++ "the capability, its dialect, the span and a hint",
+        ( if
+            Disabled ^ o_status = 1,
+            document_diagnostics(Disabled ^ o_err, DisabledDs),
+            list.find_first_match(
+                ( pred(M::in) is semidet :-
+                    lookup_member(M, "code",
+                        j_string("DS_VALIDATE_CAPABILITY_DISABLED")) ),
+                DisabledDs, DisabledD),
+            lookup_member(DisabledD, "message", j_string(Message)),
+            string.sub_string_search(Message, "`publish` is not permitted", _),
+            string.sub_string_search(Message, "capability `publish`", _),
+            string.sub_string_search(Message, "dialect `smoke_bu`", _),
+            lookup_member(DisabledD, "hint", j_string(DisabledHint)),
+            DisabledHint \= "",
+            lookup_member(DisabledD, "span", j_object(Span)),
+            lookup_member(Span, "file", j_string("smoke_publish.ds")),
+            span_start(Span, 12, _)
+        then yes else no ), !T, !IO),
+    write_file("smoke_nowhere.ds", "use smoke_nowhere\n\nschema S:\n"
+        ++ "    a: Int\n", !IO),
+    invoke(["compile", "smoke_nowhere.ds", "-o", "smoke_nowhere.dsc",
+        "-d", "smoke_bu.yaml", "--diagnostics", "json"], "", Unknown, !IO),
+    % @spec [NDLC.4.3]
+    check("[NDLC.4.3] an unregistered dialect is refused, listing the "
+            ++ "registered ones, `-d`'s among them",
+        ( if
+            Unknown ^ o_status = 1,
+            document_diagnostics(Unknown ^ o_err, UnknownDs),
+            list.find_first_match(
+                ( pred(M::in) is semidet :-
+                    lookup_member(M, "code",
+                        j_string("DS_VALIDATE_UNKNOWN_DIALECT")) ),
+                UnknownDs, UnknownD),
+            lookup_member(UnknownD, "hint", j_string(UnknownHint)),
+            string.sub_string_search(UnknownHint, "default", _),
+            string.sub_string_search(UnknownHint, "smoke_bu", _)
+        then yes else no ), !T, !IO).
+
+    % A library's constructs are validated against the importing program's
+    % settings ([NDLC.1.2]): a library that publishes is refused under
+    % `smoke_bu` and admitted under `smoke_pub`, which differ in `publish`
+    % alone. The library has no `use` line of its own.
+    %
+:- pred cases_dialect_library(tally::in, tally::out, io::di, io::uo) is det.
+
+cases_dialect_library(!T, !IO) :-
+    make_dir("smoke_dl_lib", !IO),
+    write_file("smoke_dl_lib/pubs.ds",
+        "schema Trig:\n    v: Int\n\nschema Local:\n    a: Int\n\n"
+        ++ "rule r:\n    Trig\n->\n    publish Local a: 1\n", !IO),
+    Main = ( func(Dialect) =
+        "use " ++ Dialect ++ "\n\nimport pubs\n\nschema S:\n    a: Int\n" ),
+    write_file("smoke_dl_bu.ds", Main("smoke_bu"), !IO),
+    write_file("smoke_dl_pub.ds", Main("smoke_pub"), !IO),
+    Both = ["-d", "smoke_bu.yaml", "-d", "smoke_pub.yaml", "-L",
+        "smoke_dl_lib"],
+    invoke(["compile", "smoke_dl_bu.ds", "-o", "smoke_dl_bu.dsc"] ++ Both, "",
+        Refused, !IO),
+    invoke(["compile", "smoke_dl_pub.ds", "-o", "smoke_dl_pub.dsc"] ++ Both,
+        "", Admitted, !IO),
+    % @spec [NDLC.1.2]
+    check("[NDLC.1.2] a library's `publish` is judged by the program's "
+            ++ "dialect: refused under `smoke_bu`, admitted under `smoke_pub`",
+        ( if
+            Refused ^ o_status = 1,
+            string.sub_string_search(Refused ^ o_err,
+                "DS_VALIDATE_CAPABILITY_DISABLED", _),
+            Admitted ^ o_status = 0
+        then yes else no ), !T, !IO).
 
     % dump-ast: every staged fixture dumps JSON naming its root, counted so an
     % empty index fails. A fixture test_lower declares a parse refusal must not

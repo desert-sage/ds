@@ -19,6 +19,7 @@
 
 struct ds_rete_beta_node;
 struct ds_rete_eval_ctx;
+struct ds_re2;
 
 /* ---- Alpha test (IRET.6.2) ---------------------------------------- */
 
@@ -42,7 +43,7 @@ typedef struct {
     uint8_t                   slot_index;  /* 0..254, no marker ([RDSC.4a.9.1]) */
     ds_rete_cmp_op_t          op;          /* for EQ and CMP */
     ds_rete_val_t             literal;     /* for EQ and CMP */
-    void                     *compiled_re; /* for REGEX; engine-owned */
+    struct ds_re2            *compiled_re; /* for REGEX; engine-owned */
     /* The REGEX source pattern, interned: a clone recompiles from it, since the
        node destructor frees `compiled_re`. */
     const char               *pattern;
@@ -112,6 +113,12 @@ ds_result_t ds_rete_alpha_add_beta_output(ds_rete_alpha_node_t *alpha,
 bool ds_rete_alpha_test_fact(const ds_rete_alpha_node_t *node,
                               const ds_rete_fact_t       *fact,
                               struct ds_rete_eval_ctx    *ctx);
+
+/* Whether an EQ test against `literal` passes `value`: the equality the test
+   evaluates, Int and Float across kinds through double, Time with Int by its
+   instant, a String by its interned pointer ([LCYC.6.1.2]). */
+bool ds_rete_alpha_literal_eq(const ds_rete_val_t *value,
+                              const ds_rete_val_t *literal);
 
 /*
  * (IRET.6.5). insert is DS_ERR_STATE if the fact is present, which dispatch.c tests

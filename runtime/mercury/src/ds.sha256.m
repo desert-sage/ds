@@ -36,20 +36,73 @@
 
 %-----------------------------------------------------------------------------%
 
+    % Read in place, a block at a time: no list of the bitmap's bytes is made, and
+    % a whole block allocates nothing, its sixteen words and the eight state words
+    % passed as arguments. The compiler hashes a whole artefact so. Only
+    % the padded tail, at most two blocks, goes through `sha256`'s list path.
+    %
 sha256_bitmap(BM, Digest) :-
     N = bitmap.num_bytes(BM),
-    to_bytes(BM, 0, N, [], Rev),
-    Digest = sha256(list.reverse(Rev)).
-
-:- pred to_bytes(bitmap::in, int::in, int::in,
-                 list(uint8)::in, list(uint8)::out) is det.
-
-to_bytes(BM, I, N, !Acc) :-
-    ( if I < N then
-        !:Acc = [uint8.cast_from_int(bitmap.byte(I, BM)) | !.Acc],
-        to_bytes(BM, I + 1, N, !Acc)
+    ( if initial_h = [IA, IB, IC, ID, IE, IF, IG, IH] then
+        hash_bitmap_blocks(BM, 0, N, Off, IA, IB, IC, ID, IE, IF, IG, IH,
+            A, B, C, D, E, F, G, H),
+        hash_tail(pad_tail(bitmap_tail(BM, Off, N), N), [A, B, C, D, E, F, G, H],
+            Final),
+        Digest = list.condense(list.map(be32, Final))
     else
-        true
+        unexpected($pred, "the initial state is not eight words")
+    ).
+
+    % Every whole block from `Off`; `End` is where the tail begins.
+    %
+:- pred hash_bitmap_blocks(bitmap::in, int::in, int::in, int::out,
+                           uint32::in, uint32::in, uint32::in, uint32::in,
+                           uint32::in, uint32::in, uint32::in, uint32::in,
+                           uint32::out, uint32::out, uint32::out, uint32::out,
+                           uint32::out, uint32::out, uint32::out, uint32::out)
+    is det.
+
+hash_bitmap_blocks(BM, Off, N, End, A0, B0, C0, D0, E0, F0, G0, H0,
+        A, B, C, D, E, F, G, H) :-
+    ( if Off + 64 =< N then
+        rounds(k_constants,
+            bitmap_word(BM, Off), bitmap_word(BM, Off + 4),
+            bitmap_word(BM, Off + 8), bitmap_word(BM, Off + 12),
+            bitmap_word(BM, Off + 16), bitmap_word(BM, Off + 20),
+            bitmap_word(BM, Off + 24), bitmap_word(BM, Off + 28),
+            bitmap_word(BM, Off + 32), bitmap_word(BM, Off + 36),
+            bitmap_word(BM, Off + 40), bitmap_word(BM, Off + 44),
+            bitmap_word(BM, Off + 48), bitmap_word(BM, Off + 52),
+            bitmap_word(BM, Off + 56), bitmap_word(BM, Off + 60),
+            A0, B0, C0, D0, E0, F0, G0, H0, A1, B1, C1, D1, E1, F1, G1, H1),
+        hash_bitmap_blocks(BM, Off + 64, N, End,
+            A0 + A1, B0 + B1, C0 + C1, D0 + D1,
+            E0 + E1, F0 + F1, G0 + G1, H0 + H1,
+            A, B, C, D, E, F, G, H)
+    else
+        End = Off,
+        A = A0, B = B0, C = C0, D = D0, E = E0, F = F0, G = G0, H = H0
+    ).
+
+:- func bitmap_word(bitmap, int) = uint32.
+
+bitmap_word(BM, I) =
+    (bitmap_u32(BM, I) << 24) \/ (bitmap_u32(BM, I + 1) << 16) \/
+    (bitmap_u32(BM, I + 2) << 8) \/ bitmap_u32(BM, I + 3).
+
+:- func bitmap_u32(bitmap, int) = uint32.
+
+bitmap_u32(BM, I) = uint8_to_u32(bitmap.get_uint8(BM, I)).
+
+    % The bytes after the last whole block: fewer than 64.
+    %
+:- func bitmap_tail(bitmap, int, int) = list(uint8).
+
+bitmap_tail(BM, I, N) =
+    ( if I >= N then
+        []
+    else
+        [bitmap.get_uint8(BM, I) | bitmap_tail(BM, I + 1, N)]
     ).
 
     % The message is read in place, a block at a time; only the tail is padded.

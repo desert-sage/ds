@@ -80,7 +80,8 @@ DRIVER = "trace_mercury_ds"
 # fuzz-dsc's driver of fuzz_host_values's scripts, linked with `link_hosts`,
 # as binding-diff links DRIVER.
 FUZZ_DRIVER = "host_values_mercury"
-SUMMARY = re.compile(r"^(\d+) passed, (\d+) failed, (\d+) skipped$")
+# The suite's last line. It has no skipped count: a check runs or is not there.
+SUMMARY = re.compile(r"^(\d+) passed, (\d+) failed$")
 HARNESS_OK = "harness: OK"
 EXPORTED = re.compile(r"^:- (?:pred|func) ([a-z][a-z0-9_]*)")
 INCLUDED = re.compile(r"^:- include_module ([a-z][a-z0-9_]*)\.")

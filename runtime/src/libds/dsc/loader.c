@@ -251,6 +251,27 @@ static void dsc_rule_acc_dispose(dsc_rule_acc_t *r)
     r->rule_name = r->src_file = r->debug_name_template = NULL;
 }
 
+/* [RDSC.11.1], [RFCS.17.3]: an atom of the fact stream's alone in a `.dsc` is
+   refused on its number, before its body is decoded; the detail names it and
+   its frame's offset. */
+static ds_result_t rdsc_11_1_stream_only(struct ds_engine *engine,
+                                         uint32_t field, size_t pos)
+{
+    ds_text_t d = ds_rete_engine_detail(engine->rete_engine);
+    ds_text_str(&d, "dsc: atom ");
+    ds_text_u64(&d, field);
+    ds_text_str(&d, " (");
+    ds_text_str(&d, ds_pbf_lookup(field)->message);
+    ds_text_str(&d, ") at offset ");
+    ds_text_u64(&d, (uint64_t)pos);
+    ds_text_str(&d, " is an atom of the fact stream's alone, which no .dsc "
+                    "holds (RDSC.11.1, RFCS.17.3)");
+    return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                    ds_rete_engine_detail_text(&d,
+                        "dsc: an atom of the fact stream's alone is in the "
+                        ".dsc (RDSC.11.1, RFCS.17.3)"));
+}
+
 /* [RDSC.9.4]: an atom the loader steps over, logged at info by name and offset. */
 static void log_skipped_atom(struct ds_engine *engine, uint32_t field,
                              const char *name, size_t pos, const char *why)
@@ -1621,6 +1642,23 @@ static ds_result_t dsc_state_alloc_series(dsc_load_state_t *st,
     return DS_OK_R;
 }
 
+/* [RDSC.5a.5.3]: the shape of a body that carries `element_type`, judged as the
+   body is decoded and so before [RDSC.8.7]'s names: SERIES_ELEMENT_UNSPECIFIED,
+   and a number no member of SeriesElementType holds, are refused whatever slot
+   the backing names. */
+static ds_result_t rdsc_5a_5_3_element_shape(uint32_t element_type)
+{
+    if (element_type == (uint32_t) DS_SERIES_ELEMENT_UNSPECIFIED)
+        return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                        "dsc: a series backing's element_type is "
+                        "SERIES_ELEMENT_UNSPECIFIED (RDSC.5a.5.3)");
+    if (element_type > (uint32_t) DS_SERIES_ELEMENT_BOOL)
+        return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                        "dsc: a series backing's element_type is a number no "
+                        "member of SeriesElementType holds (RDSC.5a.5.3)");
+    return DS_OK_R;
+}
+
 static ds_result_t handle_sbwe(dsc_load_state_t *st,
                                 const uint8_t *body, size_t body_len)
 {
@@ -1674,8 +1712,13 @@ static ds_result_t handle_sbrb(dsc_load_state_t *st,
             "(LGRA.13.5: ring_buffer requires `window:` or "
             "`sample N`)");
     }
+    ds_result_t r = rdsc_5a_5_3_element_shape((uint32_t) m->element_type);
+    if (r.status != DS_OK) {
+        ds__v1__series_backend_ring_buffer__free_unpacked(m, &ds_pb_allocator);
+        return r;
+    }
     size_t idx;
-    ds_result_t r = dsc_state_alloc_series(st, &idx);
+    r = dsc_state_alloc_series(st, &idx);
     if (r.status != DS_OK) {
         ds__v1__series_backend_ring_buffer__free_unpacked(m, &ds_pb_allocator);
         return r;
@@ -1743,6 +1786,32 @@ static ds_result_t handle_sbip(dsc_load_state_t *st,
     return DS_OK_R;
 }
 
+/* @spec [RDSC.5a.10.3]: a numeric integral's (time_model, window_ns) is one of
+   [RDSC.5a.10.2]'s two pairs, SLIDING with a window or ALL_TIME without one. It
+   is the body's shape, judged as the body is decoded and so before
+   [RDSC.8.7]'s names. UNSPECIFIED, TUMBLING and a number no member of
+   SeriesTimeModel holds are refused whatever window_ns is. */
+static ds_result_t rdsc_5a_10_3_time_model_shape(uint32_t time_model,
+                                                 uint64_t window_ns)
+{
+    if (time_model == (uint32_t) DS_SERIES_TIME_MODEL_SLIDING) {
+        if (window_ns > 0) return DS_OK_R;
+        return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                        "dsc: a numeric integral is SERIES_TIME_MODEL_SLIDING "
+                        "with window_ns 0 (RDSC.5a.10.3)");
+    }
+    if (time_model == (uint32_t) DS_SERIES_TIME_MODEL_ALL_TIME) {
+        if (window_ns == 0) return DS_OK_R;
+        return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                        "dsc: a numeric integral is SERIES_TIME_MODEL_ALL_TIME "
+                        "with a window_ns (RDSC.5a.10.3)");
+    }
+    return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
+                    "dsc: a numeric integral's time_model is neither "
+                    "SERIES_TIME_MODEL_SLIDING nor SERIES_TIME_MODEL_ALL_TIME "
+                    "(RDSC.5a.10.3)");
+}
+
 /* [LSIG.2.3]: window_ns is 0 for all_time. */
 static ds_result_t handle_sbni(dsc_load_state_t *st,
                                 const uint8_t *body, size_t body_len)
@@ -1754,8 +1823,16 @@ static ds_result_t handle_sbni(dsc_load_state_t *st,
         return DS_ERR_R(DS_ERR_DSC_DECODE,
                         "dsc: SeriesBackendNumericIntegral body protobuf decode failed");
     }
+    ds_result_t r = rdsc_5a_5_3_element_shape((uint32_t) m->element_type);
+    if (r.status == DS_OK)
+        r = rdsc_5a_10_3_time_model_shape((uint32_t) m->time_model,
+                                          m->window_ns);
+    if (r.status != DS_OK) {
+        ds__v1__series_backend_numeric_integral__free_unpacked(m, &ds_pb_allocator);
+        return r;
+    }
     size_t idx;
-    ds_result_t r = dsc_state_alloc_series(st, &idx);
+    r = dsc_state_alloc_series(st, &idx);
     if (r.status != DS_OK) {
         ds__v1__series_backend_numeric_integral__free_unpacked(m, &ds_pb_allocator);
         return r;
@@ -1826,8 +1903,13 @@ static ds_result_t handle_sbfd(dsc_load_state_t *st,
     if (m == NULL)
         return DS_ERR_R(DS_ERR_DSC_DECODE,
                         "dsc: SeriesBackendFifoDeque body protobuf decode failed");
+    ds_result_t r = rdsc_5a_5_3_element_shape((uint32_t) m->element_type);
+    if (r.status != DS_OK) {
+        ds__v1__series_backend_fifo_deque__free_unpacked(m, &ds_pb_allocator);
+        return r;
+    }
     size_t idx;
-    ds_result_t r = dsc_state_alloc_series(st, &idx);
+    r = dsc_state_alloc_series(st, &idx);
     if (r.status != DS_OK) {
         ds__v1__series_backend_fifo_deque__free_unpacked(m, &ds_pb_allocator);
         return r;
@@ -2448,9 +2530,10 @@ static ds_series_element_type_t dsc_series_slot_element(const dsc_load_state_t *
 }
 
 /* [RDSC.5a.5.3]: a backing that carries `element_type` (the ring buffer, the FIFO
- * deque and the numeric integral) names its slot's element type, never
- * SERIES_ELEMENT_UNSPECIFIED and never another, so no backing reads its samples as a
- * type they are not. A slot no schema of this artefact declares is not judged here. */
+ * deque and the numeric integral) names its slot's element type and never another,
+ * so no backing reads its samples as a type they are not. The body's shape is
+ * rdsc_5a_5_3_element_shape's, and a slot no Slot atom declares is
+ * rdsc_8_7_series_backings's, which runs first. */
 static ds_result_t rdsc_5a_5_3_element_types(const dsc_load_state_t *st)
 {
     for (size_t i = 0; i < st->n_series_decls; i++) {
@@ -2460,11 +2543,6 @@ static ds_result_t rdsc_5a_5_3_element_types(const dsc_load_state_t *st)
             && field != DS_ATOM_SERIES_BACKEND_NUMERIC_INTEGRAL)
             continue;
         const uint32_t declared = st->series_decls[i].element_type;
-        if (declared == (uint32_t) DS_SERIES_ELEMENT_UNSPECIFIED) {
-            return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
-                            "dsc: a series backing's element_type is "
-                            "SERIES_ELEMENT_UNSPECIFIED (RDSC.5a.5.3)");
-        }
         bool found = false;
         const ds_series_element_type_t want = dsc_series_slot_element(
             st, st->series_decls[i].schema_name, st->series_decls[i].slot_name,
@@ -2474,6 +2552,38 @@ static ds_result_t rdsc_5a_5_3_element_types(const dsc_load_state_t *st)
                             "dsc: a series backing's element_type is not the "
                             "element type of the slot it names (RDSC.5a.5.3)");
         }
+    }
+    return DS_OK_R;
+}
+
+/* [RDSC.8.7]: every series backing, of all seven kinds, names in schema_name a
+   schema that a schema_group registers, and in slot_name a slot of it that a Slot
+   atom declares. The schema that names it is the active one, as
+   dsc_series_slot_element reads it. */
+static ds_result_t rdsc_8_7_series_backings(const dsc_load_state_t *st)
+{
+    for (size_t i = 0; i < st->n_series_decls; i++) {
+        const char *schema = st->series_decls[i].schema_name;
+        const char *slot   = st->series_decls[i].slot_name;
+        const dsc_schema_acc_t *a = NULL;
+        for (size_t k = 0; k < st->n_schemas && a == NULL; k++) {
+            const dsc_schema_acc_t *c = &st->schemas[k];
+            if ((c->has_slog || c->has_sttl)
+                && strcmp(c->name, schema) == 0
+                && dsc_schema_acc_is_active(st, k))
+                a = c;
+        }
+        if (a == NULL)
+            return DS_ERR_R(DS_ERR_DSC_DANGLING,
+                            "dsc: a series backing names a schema no schema "
+                            "group in the artefact registers (RDSC.8.7)");
+        bool declared = false;
+        for (size_t s = 0; s < a->n_slots && !declared; s++)
+            declared = strcmp(a->slots[s].slot_name, slot) == 0;
+        if (!declared)
+            return DS_ERR_R(DS_ERR_DSC_DANGLING,
+                            "dsc: a series backing names a slot no Slot atom of "
+                            "its schema declares (RDSC.8.7)");
     }
     return DS_OK_R;
 }
@@ -2581,6 +2691,8 @@ static ds_result_t dsc_apply(struct ds_engine *engine,
         ds_result_t dr = rdsc_8_7_alpha_schemas(engine, st);
         if (dr.status != DS_OK) return dr;
         dr = rdsc_8_7_rule_groups(engine, st);
+        if (dr.status != DS_OK) return dr;
+        dr = rdsc_8_7_series_backings(st);
         if (dr.status != DS_OK) return dr;
         dr = rdsc_5a_5_3_element_types(st);
         if (dr.status != DS_OK) return dr;
@@ -3231,6 +3343,9 @@ ds_result_t ds_dsc_load(struct ds_engine *engine,
             dsc_load_state_dispose(&st);
             return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
                             "dsc: atom precedes DscHeader (RDSC.9.2)");
+        } else if (!ds_pbf_legal_in(atom.field, DS_PBF_CONTAINER_DSC)) {
+            /* Ahead of every body check: judged on the number alone. */
+            r = rdsc_11_1_stream_only(engine, atom.field, pos);
         } else if (rdsc_9_5_pre_unpack(atom.field, body, blen, &r)) {
             /* r is the refusal. */
         } else if (atom.field == DS_ATOM_SCHEMA_TTL) {
@@ -3312,7 +3427,8 @@ ds_result_t ds_dsc_load(struct ds_engine *engine,
         } else {
             /* [RDSC.9.4]: a registry atom this loader does not read, the test and
                oracle atoms among them ([RDSC.7.6]). Every number reaching here
-               has an entry: one with none was refused above. */
+               has an entry and is legal in a `.dsc`: the rest were refused
+               above. */
             log_skipped_atom(engine, atom.field,
                              ds_pbf_lookup(atom.field)->message, pos,
                              ": this loader does not read it (RDSC.9.4)");

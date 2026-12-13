@@ -802,39 +802,44 @@ export class Timelines {
         }
         if (parts.length !== 1) return [error("save trace [%N] PATH")];
         const path = parts[0];
-        const v = s.at(n);
-        /** @type {Uint8Array} */
-        let data;
-        /** @type {string} */
-        let text;
-        /** @type {Result[]} */
-        let described = [];
-        if (v.hyp === null) {
-            if (this.#live !== null) {
-                data = this.#live.dataUpto(v.tl.length);
-                text = `wrote ${path}: the engine's own recording, ${data.length} bytes`
-                    + (this.rules0.length ? `, under ${this.rules0.length} rule changes` : "");
-            } else {
-                const stream = this.streamUpto(0, v.tl.length);
-                if (stream === null) return [error("%0 is the trace on disk")];
-                data = stream;
-                text = `wrote ${path}: the trace, ${data.length} bytes`;
-            }
-        } else {
-            const h = v.hyp;
-            data = h.run.dataUpto(v.tl.length);
-            const sid = s.real.header?.session_id ?? "";
-            text = `wrote ${path}: %${n}, ${data.length} bytes`;
-            described = [`hypothesis %${h.number}, forked at @${h.forkSeq} of session ${sid}`,
-                ...h.changes.map((c) => `${c[0]}: ${c[1]}`),
-                ...h.rules.map((c) => `rule ${c.kind}: ${c.name}`)].map(note);
-        }
+        const got = this.trace(n);
+        if ("refused" in got) return [error(got.refused)];
         if (this.#write === null) return [error("nowhere to save to")];
         try {
-            this.#write(path, data);
+            this.#write(path, got.data);
         } catch (err) {
             return [error(`${path}: ${fileProblem(err)}`)];
         }
-        return [note(text), ...described];
+        return [note(`wrote ${path}: ${got.what}`), ...got.described.map(note)];
+    }
+
+    /**
+     * Timeline `n`'s whole recording as a trace: its stream from the first
+     * atom to the last it holds, wherever in it the session stands. A
+     * hypothesis's is its own run from its start, and the stream carries no
+     * mark of the fork, so `described` says it. What `save trace` writes and
+     * `ds dap`'s `ds/saveTrace` ([NDBG.14.21.1]).
+     * @param {number} n  a timeline the session holds
+     * @returns {{ data: Uint8Array, what: string, described: string[] } | { refused: string }}
+     */
+    trace(n) {
+        const s = this.#s, v = s.at(n);
+        if (v.hyp === null) {
+            if (this.#live !== null) {
+                const data = this.#live.dataUpto(v.tl.length);
+                return { data, described: [], what: `the engine's own recording, ${data.length} bytes`
+                    + (this.rules0.length ? `, under ${this.rules0.length} rule changes` : "") };
+            }
+            const data = this.streamUpto(0, v.tl.length);
+            if (data === null) return { refused: "%0 is the trace on disk" };
+            return { data, described: [], what: `the trace, ${data.length} bytes` };
+        }
+        const h = v.hyp;
+        const data = h.run.dataUpto(v.tl.length);
+        const sid = s.real.header?.session_id ?? "";
+        return { data, what: `%${n}, ${data.length} bytes`,
+                 described: [`hypothesis %${h.number}, forked at @${h.forkSeq} of session ${sid}`,
+                             ...h.changes.map((c) => `${c[0]}: ${c[1]}`),
+                             ...h.rules.map((c) => `rule ${c.kind}: ${c.name}`)] };
     }
 }

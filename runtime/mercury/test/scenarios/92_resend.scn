@@ -6,19 +6,19 @@
 # `call` lines have already compared. What this compares is what each does
 # with them -- every fact the record adds is an ordinary assert on the trace,
 # and a refused record prints `external_refused` with its status.
+# `resend_deeper K` sends the same record back with every fact it inlines one
+# level deeper: each inlined fact replaced by the whole record.
 #
-# Handles: 0 the Ref, 1 the Seed, 2 N0, 3-6 the triggers, 7 the Ref replaced.
-# @spec [RFCS.24.1]
+# Handles: 0 the Ref, 1 the Seed, 2 N0, 3-5 the triggers, 6 the Ref replaced.
+# @spec [RFCS.24.1] [NCBK.10.4]
 assert Ref id="a" note="x"
 assert Seed k=1
 assert N0 n=0
 pump
-# The four calls, in rule order: sent fact 0 is the Main, 1 the Pair, 2 N16,
-# 3 N17.
+# The three calls, in rule order: sent fact 0 is the Main, 1 the Pair, 2 N16.
 assert SendMain n=1
 assert SendPair n=1
 assert SendN16 n=1
-assert SendN17 n=1
 pump
 #
 # 1. SENT BACK WHILE LIVE. Every nested copy is equal to the live fact it was
@@ -29,9 +29,11 @@ resend 0
 resend 1
 resend 2
 #
-# 2. TOO DEEP. N17's record inlines N0 at depth 17; RFCS.23.4 admits 16, so
-# it is DS_ERR_PARSE (-100) whatever is live.
-resend 3
+# 2. TOO DEEP. N16's record nested one level deeper inlines N0 at depth 17;
+# RFCS.23.4 admits 16, so it is DS_ERR_PARSE (-100) whatever is live. Its
+# first inlined fact is an N16 where N16's slot names N15, so a runtime that
+# judged the schemas before the depth would refuse it otherwise.
+resend_deeper 2
 #
 # 3. THE KEY TAKEN. The Ref is replaced with another note, and Main and Pair
 # re-derived from the new one. The sent Main still carries the old Ref: equal
@@ -45,14 +47,14 @@ resend 0
 # Pair go with it. The sent Pair carries the old Ref in both slots: the first
 # copy is asserted (step 2), the second is equal to it and is the same fact,
 # so one Ref and one Pair arrive.
-retract 7
+retract 6
 pump
 resend 1
 pump
 #
 # 5. A CHAIN OF SEVENTEEN, ASSERTED. With N0 retracted the chain goes. The
 # sent N16 inlines N15 .. N0, none live: all seventeen arrive, the deepest
-# first, and the pump after re-derives N17 from the N16 that came back.
+# first, and the pump after runs the chain's rules over them.
 retract 2
 pump
 resend 2

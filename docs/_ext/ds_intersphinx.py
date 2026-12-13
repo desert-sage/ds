@@ -24,8 +24,8 @@ Two things here are load-bearing and were measured, not assumed:
   document-relative, so a relative base is wrong at every page depth but one.
   Root-absolute is correct at all depths of a site served at ``/``. It is wrong
   for a site served under a prefix, so the site packer rewrites each
-  ``href="/<book>/`` to a page-relative path when it packs the books
-  (gitea #713). A render outside the pack — ``_build/html`` on its own — still
+  ``href="/<book>/`` to a page-relative path when it packs the books. A render
+  outside the pack — ``_build/html`` on its own — still
   carries the root-absolute form.
 
 * **Inventories come from the pass-1 render** (``<book>/_inv/…``), because the
@@ -91,7 +91,7 @@ def _locate(srcdir: Path):
 def book_name(srcdir):
     """The book's URL segment for a Sphinx srcdir, or None.
 
-    PUBLIC BECAUSE `ds_banner` NEEDS IT (gitea #355). The banner bakes a deep
+    PUBLIC BECAUSE `ds_banner` NEEDS IT. The banner bakes a deep
     link into every page's href, and `pagename` is relative to *this book's*
     project root — the five books are five separate Sphinx projects, so it carries
     nothing identifying which one. The site's URL space is

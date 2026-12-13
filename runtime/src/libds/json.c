@@ -17,6 +17,7 @@
 #include "internal/json.h"
 #include "ds_alloc.h"
 #include "ds_text.h"
+#include "float_bits.h"
 #include "float_fmt.h"
 
 typedef struct {
@@ -1436,8 +1437,9 @@ ds_result_t ds_json_new_float(double v, ds_json_t **out)
     if (out == NULL)
         return DS_ERR_R(DS_ERR_INVAL, "ds_json_new_float: out must not be null");
     *out = NULL;
-    /* [LGRA.5.8.10], [IDAT.3.3.9]. */
-    if (!isfinite(v))
+    /* [LGRA.5.8.10], [IDAT.3.3.9]. On the bits: this runs outside any engine's
+       environment, so a signalling NaN is the operand of nothing ([NDET.1.4]). */
+    if (ds_float_nonfinite(v))
         return DS_ERR_R(DS_ERR_JSON_NONFINITE,
                         "ds_json_new_float: a non-finite float, which a Json "
                         "value does not hold (LGRA.5.8.10)");

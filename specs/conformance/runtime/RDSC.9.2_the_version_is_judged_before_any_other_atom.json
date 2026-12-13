@@ -1,0 +1,15 @@
+{
+    "id": "RDSC.9.2_the_version_is_judged_before_any_other_atom",
+    "clauses": ["LDET.1.10"],
+    "category": "runtime",
+    "scenario": "[RDSC.9.2]: the loader processes the `DscHeader` first and verifies its `compiler_version` against its own `<major>.<minor>.` series ([LDET.1.10]) before it processes any further atom. One artefact carries two defects, in the order [RCTS.1.2.21]'s list makes them: `set_field: {atom: [263, 0], path: [3], value: \"999.0.0\"}` writes a `compiler_version` (the header's field 3) outside every series a runtime of this tree has, and `bad_wire_type: 256` gives the first `SchemaDef` body's first key wire type 7, which fails protobuf decode wherever it stands ([RDSC.9.5]). The harness re-seals `dsc_sha256` once, over the result ([RDSC.3.6]). The header is the artefact's first atom and the `SchemaDef` comes after it, so a loader that judges the header before it decodes another atom refuses with DS_ERR_DSC_VERSION (-502), [RDSC.11.1]'s row. What it discriminates: a loader that decodes every body first and judges the header after gives DS_ERR_DSC_DECODE (-503); one that never checks the version reaches the bad body and gives -503 too; one that checks the version against something other than the series loads past it the same way. PATHS: libds's header step in `dsc/loader.c` (its `version_ok` test, ahead of every later atom), through pyds `load_dsc`; the Mercury runtime's `header_rejection` in `ds.dsc` (`version_series_mismatch`, `lek_version`), through test_behave.m's `field_set`, its `bad_wire_type` edit at `atom_body_offset`, and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nrule touch:\n    Reading\n->\n    log info \"r\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": [
+            {"set_field": {"atom": [263, 0], "path": [3], "value": "999.0.0"}},
+            {"bad_wire_type": 256}
+        ],
+        "code": "-502"
+    }
+}

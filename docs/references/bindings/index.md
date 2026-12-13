@@ -65,9 +65,17 @@ On CPython older than 3.12, pip refuses the wheel as `is not a supported wheel o
 
 [The JavaScript binding to libds](js/targets.md), through Node-API or wasm.
 
-It is an ES module package. It installs with `npm install @ds-lang/ds`, and needs Node 20 or later. The package npm and a release's `ds-lang-ds-<version>.tgz` carry is the wasm build, with `ds_dsc` and the standard library, and no native target.
+It is an ES module package. It installs with `npm install @ds-lang/ds`, and needs Node 20 or later. The package carries the wasm build, with `ds_dsc` and the standard library. It lists the platform packages in `optionalDependencies`, and npm installs beside it the one that fits the machine, where one does. A machine no platform package fits runs wasm.
 
-*(Source: bindings/js/package.json, bindings/js/lib/index.js)*
+A platform package is `@ds-lang/ds-<platform>-<arch>`, by Node's `process.platform` and `process.arch`. Its `package.json` names the `os`, `cpu` and `libc` it is for. It holds `ds.node`, the native build, and `bin/dsc`, with the standard library beside it at `share/ds/stdlib/`.
+
+| Package | `os` | `cpu` | `libc` | Release asset |
+|---|---|---|---|---|
+| `@ds-lang/ds` | any | any | any | `ds-lang-ds-<version>.tgz` |
+| `@ds-lang/ds-linux-x64` | `linux` | `x64` | `glibc` | `ds-lang-ds-linux-x64-<version>.tgz` |
+| `@ds-lang/ds-linux-arm64` | `linux` | `arm64` | `glibc` | `ds-lang-ds-linux-arm64-<version>.tgz` |
+
+*(Source: bindings/js/package.json, bindings/js/lib/index.js, bindings/js/lib/compile.js, scripts/dsdb/pack.mjs, runtime/docker/release.build, Release: ds-lang-ds-<version>.tgz, ds-lang-ds-linux-x64-<version>.tgz, ds-lang-ds-linux-arm64-<version>.tgz)*
 
 ## `mercury_ds`
 

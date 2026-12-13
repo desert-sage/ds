@@ -1,0 +1,19 @@
+{
+    "id": "LERR.9.5_one_assertion_per_site_per_pump_events",
+    "category": "logical",
+    "scenario": "The stream of LERR.9.5_one_assertion_per_site_per_pump's program: each pump records two ComputationError occurrences at one site and asserts one fault fact for them (LERR.9.5), the second occurrence recorded as every fault is (LERR.9.1) and emitting nothing (LERR.9.8). Projected on pump, computation_error, action_emit and fact_retract, each pump is: the pump boundary; `divide`'s fault on the host's `T`; the drain's FactEmit of the fault fact; `handler`'s withdraw of it; `handler`'s emit of a new `T`; `divide`'s fault on that `T`; and then no further FactEmit, which a second fault fact would be. PATH PINNED (STYL.5.10.8): libds rete/fault_fact.c assert_one's per-pump check, which returns before the emit callbacks, and Mercury ds.engine latched_assert's, which yields no effects. Pin: assert T(1, 0); pump; assert T(2, 0); pump.",
+    "rules_ds": "schema T:\n    a: Int\n    b: Int\n\nrule divide:\n    T t\n->\n    let q = t.a / t.b\n    log critical \"q {q}\"\n\nrule handler:\n    ComputationError e\n->\n    log critical \"handled {e.rule}\"\n    withdraw e\n    emit T a: 1 b: 0\n",
+    "expect": {
+        "kind": "event_sequence",
+        "steps": [
+            { "op": "assert", "schema": "T", "slots": { "a": 1, "b": 0 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "T", "slots": { "a": 2, "b": 0 } },
+            { "op": "pump" }
+        ],
+        "expected_kinds": [
+            "pump", "computation_error", "action_emit", "fact_retract", "action_emit", "computation_error",
+            "pump", "computation_error", "action_emit", "fact_retract", "action_emit", "computation_error"
+        ]
+    }
+}

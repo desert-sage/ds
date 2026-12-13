@@ -26,8 +26,10 @@
 module ds/dispatch_table
 
 //@spec [IDSP.14]
-// An action verb (wm_assert, publish, call, cache_set, cache_delete, log, alert;
-// `record_event` is retired with its slot).
+// An entry of the table: one of the six action verbs (wm_assert, publish, call,
+// cache_set, cache_delete, log) or the formatting service of slot 7, which is
+// no verb ([IDSP.14.2]). Slot 5 is reserved and out of use. The model does not
+// tell these apart: every slot has an entry here, the reserved one included.
 sig idsp_14__verb {}
 
 //@spec [IDSP.14]

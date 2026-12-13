@@ -1,0 +1,17 @@
+{
+    "id": "RFCS.6.3_an_infinite_float_in_a_recorded_body_is_read",
+    "clauses": ["RFCS.6.3"],
+    "category": "runtime",
+    "scenario": "[RFCS.6.3]: \"An infinity is not refused.\" The control for runtime/RFCS.6.3_a_nan_float_in_a_recorded_body_is_refused and its signalling twin: the same program and session, with `float_nan` writing 7ff0000000000000, +Inf, over In's x in the first FactAssert. A `replay_refused` fixture passes only on a refusal, so this one is refused by the replay's check rather than the reader: the reader reads +Inf, the replay asserts it, rule `r` re-derives an Out with x +Inf, and the recorded FactEmit carries the Out with x 1.5, so the replay ends with DS_ERR_FS_DIVERGENCE (-725) ([LFST.9.3.1]). That code shows the reader accepted the infinity. What it discriminates: a reader whose NaN test also takes an infinity (the exponent field alone, or a fraction test that is not there) refuses with DS_ERR_PARSE (-100) here. PATHS: libds's `decode_body` (rfcs/codec.c), whose `rfcs_6_3_nan_bits` is false for a zero fraction, then `Engine.replay`'s verify mode, whose capture sink byte-compares the re-derived FactEmit with the recorded one (`verify_match`); the Mercury runtime's `ds.rfcs.slot_value` `k_float` clause, where `ds.wire.nan_bits` fails on a zero fraction and `float_from_bits` reads +Inf, then `ds.replay`, which compares a FactEmit as `lfst_9_3_1_compared` admits (`replay_refusal_code` -725).",
+    "rules_ds": "schema In scope logical:\n    k: Int key\n    x: Float mutable\n\nschema Out scope logical:\n    k: Int key\n    x: Float mutable\n\nrule r:\n    In i\n->\n    emit Out logical k: i.k x: i.x\n",
+    "expect": {
+        "kind": "replay_refused",
+        "steps": [
+            { "op": "set", "now_ns": 0 },
+            { "op": "assert", "schema": "In", "slots": { "k": 1, "x": 1.5 } },
+            { "op": "pump" }
+        ],
+        "mutation": { "op": "float_nan", "index": 0, "bits": "7ff0000000000000" },
+        "code": "-725"
+    }
+}

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 # SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 #
-# deps.lock — the vendored dependency set, pinned once (VENDOR1 / PROPOSAL §3.1).
+# deps.lock — the vendored dependency set, pinned once.
 #
 # THIS IS VENDORING, and it is one of two mechanisms the word covers. Here the
 # source is FETCHED AT A PINNED DIGEST, verified, built and installed into the
@@ -11,32 +11,29 @@
 # What differs is whether the repository carries the source or a pin to it, not
 # whether the dependency is vendored.
 #
-# Worth stating because reading "vendored" as meaning only `vendor/`
-# produced the claim that RE2 and Abseil are NOT vendored, and that claim was
-# then cited as standing precedent for a third dependency's vendoring decision.
-# A wasm projection that excludes RE2 excludes it by CHOICE (a capability
+# Worth stating because reading "vendored" as meaning only `vendor/` would
+# say RE2 and Abseil are NOT vendored. A wasm projection that excludes RE2 excludes it by CHOICE (a capability
 # decision, per the noregex projection) — not because it was never vendored.
 #
 # WHAT BELONGS HERE: exactly the transitive closure of what `libds.a` links or
 # needs to build. Abseil -> RE2, protobuf -> protobuf-c. Everything else an image
 # installs is either a build tool that leaves no trace in the artifact (meson,
 # ninja, hatchling) or a test/formal tool — those stay on the package manager
-# deliberately (PROPOSAL §5).
+# deliberately.
 #
-# WHY ONE FILE. Scattering the same pins across ds-base, ds-check and ds-musl is
-# how ds-wheelbuild/ds-docsbuild rotted: three copies, two updated. One file, one
-# diff, one thing for a test to read.
+# WHY ONE FILE. The same pins scattered across ds-base, ds-check and ds-musl
+# would be three copies, two updated. One file, one diff, one thing for a test
+# to read.
 #
-# `kind` — WHAT A ROW IS, as against what it is signed with (BUCSIG1 P2). `dep`
-# is a vendored dependency: fetched, built, installed into the store. `trust` is
-# a pinned anchor that verification READS and nothing compiles — the owner ruled
-# the keyring a fetched-and-pinned artifact rather than something baked into an
-# image, precisely so rotating it is an edit here instead of an image rebuild.
+# `kind` — WHAT A ROW IS, as against what it is signed with. `dep` is a vendored
+# dependency: fetched, built, installed into the store. `trust` is a pinned
+# anchor that verification READS and nothing compiles — the keyring is a
+# fetched-and-pinned artifact rather than something baked into an image,
+# precisely so rotating it is an edit here instead of an image rebuild.
 #
-# It is REQUIRED on every row and has no default, because three readers used to
-# assume every section was buildable — `ci/vendor.py`'s ORDER, and the section-set
-# assertions in test_deps_lock.py and test_vendor.py — and the two ways to get it
-# wrong are opposite and both quiet: a dep read as trust is never built at all, a
+# It is REQUIRED on every row and has no default, because a reader that assumed
+# every section buildable — scripts/vendor/vendor.py's ORDER, a test's
+# section-set assertion — would get it wrong in two opposite and quiet ways: a dep read as trust is never built at all, a
 # trust row read as a dep is handed to cmake. `vendor.deps()` is the one filter,
 # and it refuses a row that declares nothing.
 #
@@ -50,17 +47,16 @@
 # CHANGES WHICH SHA IS CORRECT: abseil's and protobuf-c's tags are lightweight
 # (ref == commit), protobuf's and re2's are annotated (the ref is a tag object,
 # and the commit underneath is what belongs here). Recording the tag object's
-# sha would look entirely right and be wrong — RELSUM1 hit exactly this.
+# sha would look entirely right and be wrong.
 #
 # ATTESTATION, stated per row rather than assumed. Only RE2 publishes anything:
 # a sigstore bundle beside the tarball. The other three publish a tarball and
 # nothing else. So for THIS set the digest is the primary control and signatures
 # are a bonus — which is the reverse of the toolchain downloads (LLVM ships .sig
 # and .jsonl, Node ships a signed SHASUMS256.txt), and it is worth knowing before
-# deciding where signature verification earns its keep first (BUCSIG1 §6).
+# deciding where signature verification earns its keep first.
 #
-# Digests recorded 2026-08-04. Verified before use; see BUCSIG1 for the
-# verification path and PROPOSAL_vendored_dependencies.md §3 for the rationale.
+# Every digest is verified before use (scripts/vendor/vendor.py).
 
 # ── THE CHAIN, and why every version below is upstream's choice ──────────────
 #
@@ -70,20 +66,19 @@
 #   * protobuf-c 1.5.2's release notes are titled "protobuf 30.0-rc1" and
 #     "protobuf 30.x" — that is the C++ API it was updated for.
 #   * protobuf-30.2/MODULE.bazel declares `abseil-cpp 20250127.0`.
-#   * ds-check has paired that Abseil with re2 2024-07-02 in production since
-#     REGEXRE2, which is the evidence for the last link.
+#   * ds-check pairs that Abseil with re2 2024-07-02, which is the evidence
+#     for the last link.
 #
-# GETTING HERE COST FOUR FAILED RUNS AND TWO WRONG FIXES, both in the same
-# direction: reading a version mismatch as a reason to separate the builds.
-# First protobuf 35.1 would not compile against Abseil 20250127.0
-# (ABSL_ATTRIBUTE_VIEW), so the abseil edge was cut — which cannot work, because
-# protobuf bundles no Abseil and cutting the edge merely sent find_package to
-# the SYSTEM copy in /usr/include, older still. Then Abseil was bumped to
-# 20250512.1 to satisfy 35.1 — which built, and then protobuf-c 1.5.2 failed on
-# `FieldDescriptor::label()`, removed from protobuf's C++ API after 30.x.
+# A version mismatch is not a reason to separate the builds. protobuf 35.1
+# does not compile against Abseil 20250127.0 (ABSL_ATTRIBUTE_VIEW), and cutting
+# the abseil edge cannot work, because protobuf bundles no Abseil and cutting
+# the edge merely sends find_package to the SYSTEM copy in /usr/include, older
+# still. Bumping Abseil to 20250512.1 to satisfy 35.1 builds, and then
+# protobuf-c 1.5.2 fails on `FieldDescriptor::label()`, removed from protobuf's
+# C++ API after 30.x.
 #
-# THE WRONG END WAS BEING ADJUSTED. protobuf 35.1 was never a requirement:
-# PROTOCVER1 pins protoc 35.1 in ds-check to match the *pip protobuf runtime*
+# protobuf 35.1 is not a requirement of this file: ds-check's protoc 35.1 is
+# pinned to match the *pip protobuf runtime*
 # for the PYTHON path, and this row builds the C path's protoc-gen-c. Two tools,
 # two jobs. Pinning 30.2 here narrows a divergence that already exists and is
 # far wider — ds-base's apt protoc is 3.21.12 today.
@@ -102,8 +97,8 @@ build     = cmake
 # Arch fetches `/archive/20250127.0/...` where we fetch `/releases/download/...`
 # — a DIFFERENT URL, and normally a different artifact, since GitHub's
 # auto-generated tag archive and an uploaded release asset are not the same
-# object. Both were downloaded and hashed on 2026-08-10 before this line was
-# written: byte-identical, so the corroboration is real rather than assumed.
+# object. Both were downloaded and hashed: byte-identical, so the
+# corroboration is real rather than assumed.
 # Comparing digests across two URLs without checking that is how a legitimate
 # difference gets reported as a compromise.
 # What protobuf 30.2 declares, and what ds-check already pairs with RE2. One
@@ -131,7 +126,7 @@ sig_url   = https://github.com/google/re2/releases/download/2024-07-02/re2-2024-
 # triggered by `on: push: tags: ['2[0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]']` — a
 # tag push, which is why the SAN ends `@refs/tags/<version>`.
 #
-# CONFIRMED against the real bundle on 2026-08-09, not inferred: cosign
+# CONFIRMED against the real bundle, not inferred: cosign
 # verify-blob with this identity returns "Verified OK", and with a wrong one it
 # prints the SAN it actually found, which is this string exactly.
 #
@@ -143,9 +138,9 @@ kind      = dep
 needed_by = libds.a
 build     = cmake
 # RE2 IS DS's regex ([LREG.7.1]/[LREG.8.1]), not a backend choice, so this row
-# decides language semantics and not merely a link. It is also the row that
-# MUSLDIV1 is about: Alpine 3.20 packaged 2024.05.01 while Debian packaged
-# 20240702, so the musl and glibc tarballs shipped different regex engines.
+# decides language semantics and not merely a link. Pinned here, the musl and
+# glibc tarballs carry one regex engine, where the distributions' packages
+# (Alpine 3.20's 2024.05.01, Debian's 20240702) would give them two.
 
 [protobuf]
 version   = 30.2
@@ -159,7 +154,7 @@ kind      = dep
 needed_by = protobuf-c
 build     = cmake
 # THE ONE ROW NOBODY ELSE RECORDS, and it is alone for the same reason the
-# version is what it is. Searched 2026-08-10: Arch builds protobuf from the git
+# version is what it is. Arch builds protobuf from the git
 # tag and so records no tarball digest at all; Gentoo carries no 30.x; Homebrew
 # is on 35.1. We pin 30.2 because protobuf-c 1.5.2 needs 30.x (below), and no
 # distribution shares that constraint — so this row is a genuine
@@ -175,11 +170,11 @@ build     = cmake
 # that API removed. Debian never pairs those two either — it ships protobuf-c
 # 1.5.1 against protoc 3.21.12.
 #
-# PROTOCVER1's protoc 35.1 is a DIFFERENT tool for a DIFFERENT job: it lives in
-# ds-check and is pinned to the pip protobuf runtime (python protobuf 7.35.1 and
-# protoc v35.1 are one release train) for the PYTHON path. This row builds
-# protoc-gen-c for the C path. Conflating them is what sent four runs chasing
-# an Abseil version to satisfy a protobuf nothing here needed.
+# ds-check's protoc 35.1 is a DIFFERENT tool for a DIFFERENT job: it is pinned
+# to the pip protobuf runtime (python protobuf 7.35.1 and protoc v35.1 are one
+# release train) for the PYTHON path. This row builds protoc-gen-c for the C
+# path. Conflating them chases an Abseil version to satisfy a protobuf nothing
+# here needs.
 #
 # Annotated tag: `ls-remote` prints tag object 934a01c2 first; 43e16268 is the
 # commit under it and the one recorded here.
@@ -195,26 +190,25 @@ corroborated = arch 1.5.2-1 sha256; gentoo Manifest sha512+size (2026-08-10)
 kind      = dep
 needed_by = libds.a
 build     = autotools
-# 1.5.2 RESOLVES A SPLIT rather than matching what ships today: Debian trixie
-# packages 1.5.1 and Alpine 3.22 packages 1.5.2, and libprotobuf-c.a is copied
-# bodily into every tarball, so the two shipped artifacts have been carrying
-# different protobuf-c versions (MUSLDIV1). Picking one is the point of
-# vendoring; 1.5.2 is the newer and the one with a release tarball. This CHANGES
-# the protobuf-c in the glibc artifacts from 1.5.1.
+# 1.5.2 RESOLVES A SPLIT: Debian trixie packages 1.5.1 and Alpine 3.22
+# packages 1.5.2, and libprotobuf-c.a is copied bodily into every tarball, so
+# taking the distributions' would ship two protobuf-c versions. Picking one is
+# the point of vendoring; 1.5.2 is the newer and the one with a release
+# tarball.
 
-# ── THE C LIBRARY THE BUILD IMAGES LINK AGAINST (#4590) ──────────────────────
+# ── THE C LIBRARY THE BUILD IMAGES LINK AGAINST ──────────────────────────────
 #
 # `kind = image`: built from this pin by ds-base, not into the store, and so
-# read by no `vendor.deps()` consumer. Owner, 2026-10-29: DS patches no single
-# glibc file; if it needs glibc built a particular way, it builds the whole of
-# glibc, from one pin, with the right options. ds-base builds it with
-# ci/buildlib.py's CFI switch for its machine (#4411: Debian 13's x86_64 start
-# files carry no CET note, so no shared object linked against them did) and
+# read by no `vendor.deps()` consumer. DS patches no single glibc file; if it
+# needs glibc built a particular way, it builds the whole of glibc, from one
+# pin, with the right options. ds-base builds it with scripts/release/
+# buildlib.py's CFI switch for its machine (Debian 13's x86_64 start files
+# carry no CET note, so no shared object linked against them would) and
 # installs its link-time half in place of Debian's libc6-dev
 # (runtime/docker/glibc_link_install.py). Debian's runtime libc6 stays.
 #
 # 2.41 because every image and every shipped glibc artifact is built against
-# 2.41 today, so no symbol version moves. The release tarball, not a
+# 2.41, so no symbol version moves. The release tarball, not a
 # release/2.41/master state: this file pins release tarballs. The bytes the
 # build contributes to what ships are the start files and libc_nonshared.a.
 #
@@ -232,11 +226,11 @@ sig       = gpg
 sig_url   = https://ftp.gnu.org/gnu/glibc/glibc-2.41.tar.xz.sig
 sig_identity = 35B17DF5752577CA0C541CEB94BFDF4484AD142F
 sig_key   = vendor/glibc/glibc-release-key.asc
-corroborated = n/a — signed (see sig_identity; verified 2026-10-29, dsdev-1367)
+corroborated = n/a — signed (see sig_identity; verified 2026-10-29)
 kind      = image
 needed_by = ds-base
 
-# ── THE TRUST ANCHOR (BUCSIG1 P2) ────────────────────────────────────────────
+# ── THE TRUST ANCHOR ─────────────────────────────────────────────────────────
 #
 # `kind = trust`: read by verification, built by nothing. Sigstore's public-good
 # trusted root — the Fulcio CA and Rekor keys that decide whether a bundle's
@@ -248,7 +242,7 @@ needed_by = ds-base
 # whatever the network served this morning, which is the property the rest of
 # this file exists to remove. Pinned, a rotation upstream becomes a deliberate
 # edit here — visible in a diff, with a digest — instead of a silent change of
-# who can convince us (owner ruling 2026-08-08).
+# who can convince us.
 #
 # THE URL CONTAINS THE DIGEST, and that is not decoration: TUF serves targets
 # content-addressed as `<sha256>.<name>`, so the pin and the location cannot

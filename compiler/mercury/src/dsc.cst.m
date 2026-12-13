@@ -186,14 +186,14 @@
     ;       ud_scalar(
                 uds_name    :: ident,
                 uds_storage :: ident,
-                uds_label   :: maybe(string),
+                uds_label   :: maybe(unit_label),
                 uds_pos     :: pos
             )
     ;       ud_symbol(
                 udy_symbol    :: ident,
                 udy_dimension :: ident,
                 udy_body      :: luni_4_3_unit_body,
-                udy_label     :: maybe(string),
+                udy_label     :: maybe(unit_label),
                 udy_aliases   :: list(ident),
                 udy_pos       :: pos
             )

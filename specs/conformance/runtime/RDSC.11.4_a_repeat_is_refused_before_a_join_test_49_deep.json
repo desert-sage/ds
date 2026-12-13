@@ -1,0 +1,14 @@
+{
+    "id": "RDSC.11.4_a_repeat_is_refused_before_a_join_test_49_deep",
+    "category": "runtime",
+    "scenario": "[RDSC.11.4]: a body that holds a field more than once as [RDSC.9.5] refuses is DS_ERR_DSC_DECODE (-503) whatever other defect it carries, here an `Expr` nested past [RDSC.11.3]'s 48. The harness compiles the two-pattern rule `pair`, then `runtime_error`'s `tamper` list ([RCTS.1.2.21]) edits the first `BetaNode` (atom 269) and re-seals `dsc_sha256` once ([RDSC.3.6]). `set_field` with `raw` writes its join test (field 4) as `binop { op: EQ, left: lit_bool true, right: lit_int 1, right: lit_int 1 }`: the octets are field 4's key 22 and length 10, `Expr.binop`'s key 32 and length 0e, `op` 08 06, `left` 12 02 20 01, and `right` 1a 02 08 01 twice, so `right` is written twice. `nest_expr` then wraps `left` (path 4, 0, 6, 0, 2) in 48 `not`s, so with the binop at depth 0 its literal sits at 49. Fails on: a loader that judges the depth before the body has decoded, or that reads a repeated field as its last occurrence, refuses with -504. Its controls: `RDSC.11.4_a_join_test_48_deep_loads` and `RDSC.11.4_a_join_test_100000_deep_is_semantic`. PATHS: libds's `rdsc_11_4_gate` (`ds_pb_rdsc_11_4_judge`) in `dsc/rete_loader.c`, asked by `decode_beta` before protobuf-c unpacks the body; the Mercury runtime's `ds.dsc_judge.rdsc_11_4_judge`, asked by `ds.dsc_network`'s `decode_beta`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nschema Sensor scope logical:\n    id: String key\n\nrule pair:\n    Reading r\n    Sensor s where s.id == r.id\n->\n    log info \"p\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": [
+            {"set_field": {"atom": [269, 0], "path": [4], "value": {"raw": "2210320e0806120220011a0208011a020801"}}},
+            {"nest_expr": {"atom": [269, 0], "path": [4, 0, 6, 0, 2], "levels": 48}}
+        ],
+        "code": "-503"
+    }
+}

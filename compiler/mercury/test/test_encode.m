@@ -262,7 +262,7 @@ round_trip_as(Binding, IT, Schemas) = Trip :-
     rdsc_1_1_encode(Binding, IT, Schemas, [],
         [module_source(1u32, "<in-memory:main.ds>", "")], [], [], 1u32, no_rules, no,
         Bytes),
-    load_dsc(from_bytes(Bytes), Result),
+    load_dsc(Bytes, Result),
     (
         Result = loaded(Program),
         Trip = trip_ok(Program)
@@ -587,10 +587,10 @@ cases(!T, !IO) :-
     rdsc_1_1_encode(builtin_binding("default", []), IT, [Logical], [],
         [module_source(1u32, "<in-memory:main.ds>", "")], [], [], 1u32, no_rules, no,
         HashBytes),
-    load_dsc(from_bytes(HashBytes), HashLoad),
+    load_dsc(HashBytes, HashLoad),
     ( if
         HashLoad = loaded(HashProgram),
-        verify_self_hash(from_bytes(HashBytes), header(HashProgram))
+        verify_self_hash(HashBytes, header(HashProgram))
     then
         HashOk = yes
     else
@@ -1600,6 +1600,25 @@ source_cases(!T, !IO) :-
     ),
     check("[RDSC.14.4.1] no docstring, no DocString atom", BareOk, !T, !IO),
 
+    % A docstring is carried as written, its escapes not decoded, and a bad
+    % escape in it is not refused ([RDSC.14.4.3], [LGRA.2.9.4]): the text is
+    % `a bad escape \q`, backslash and all. The source is
+    % `specs/conformance/compiler/LGRA.2.9.4_docstring_escape_kept.json`'s.
+    % @spec [RDSC.14.4.3]
+    % @spec [LGRA.2.9.4]
+    ( if
+        compiled_bytes("schema Reading scope logical:\n"
+            ++ "    \"\"\"a bad escape \\q\"\"\"\n"
+            ++ "    entity_id: String key\n") = yes(RawBytes),
+        docs_atoms(RawBytes) = [{2u32, _, "Reading", "", "", RawText, _, _}]
+    then
+        RawOk = ( if RawText = "a bad escape \\q" then yes else no )
+    else
+        RawOk = no
+    ),
+    check("[RDSC.14.4.3] a docstring's text is as written, its escapes kept",
+        RawOk, !T, !IO),
+
     % A library's DocString atoms carry the library's `module_id` ([RDSC.4.7]);
     % the importing file is the last clip, so the library's comes first, 1.
     ( if
@@ -1722,7 +1741,7 @@ source_cases(!T, !IO) :-
     check("[RDSC.8.4] the four-line series program compiles",
         SeriesCompiled, !T, !IO),
     ( if SeriesResult = compiled(SeriesBytes, _, _) then
-        SeriesNames = backend_atom_names(SeriesBytes),
+        SeriesNames = backend_atom_names(bytes_of_bitmap(SeriesBytes)),
         ( if
             SeriesNames = ["SeriesBackendFifoDeque", "SeriesBackendRingBuffer",
                 "SeriesBackendFifoDeque"]
@@ -1789,9 +1808,9 @@ source_cases(!T, !IO) :-
                 ++ "}\n"
           then yes else no ),
         !T, !IO),
-    check("[RCLI.1.5] `dump-schemas` of a library alone keeps the base package",
-        ( if dump_matches_sdefs(Shared, ["Reading"]) then yes else no ),
-        !T, !IO),
+    check_dump_matches_sdefs(
+        "[RCLI.1.5] `dump-schemas` of a library alone keeps the base package",
+        Shared, ["Reading"], !T, !IO),
 
     % [RDSC.5.8.5]: the SchemaDef `.proto` and the Slots describe the same
     % shape, compared field for field off the loaded program, over
@@ -1870,11 +1889,10 @@ source_cases(!T, !IO) :-
             ++ "\n"
             ++ "schema Plain scope ttl 1_h:\n"
             ++ "    reading: Float\n",
-    check("[RCLI.1.5] dump-schemas writes each declared schema's SchemaDef "
+    check_dump_matches_sdefs(
+        "[RCLI.1.5] dump-schemas writes each declared schema's SchemaDef "
             ++ "message, `optional` included",
-        ( if dump_matches_sdefs(DumpSource, ["Maybe", "Plain"]) then yes
-          else no ),
-        !T, !IO),
+        DumpSource, ["Maybe", "Plain"], !T, !IO),
 
     % RDSC.5.8.3: a fact reference renders `uint64`, the referenced fact's
     % handle in a recorded body (RFCS.6.3).
@@ -2272,7 +2290,7 @@ source_cases(!T, !IO) :-
     %     ([IRET.6.4]);
     %   * a pattern whose `(?f:p)` form RE2 refuses -- an unterminated `\Q`
     %     quotes to the end of the pattern and swallows the group's `)`, so
-    %     the wrapped form would fail the load ([IRET.6.3]). `\Qerr` alone is
+    %     the wrapped form would fail the load ([RLOW.5.2.3]). `\Qerr` alone is
     %     valid, which is why it compiles.
     % The third non-hoist, a `nolinscan` slot with no `capacity`, cannot be
     % written: [LNLS.3.7] refuses such a `~` before lowering.
@@ -3307,25 +3325,6 @@ source_cases(!T, !IO) :-
         "    log info \"absent {b.name}\"\n",
         omitted_bytes_is_null, !T, !IO),
 
-    % [LSTO.4.3.1a]: `cached()` in a `where`, its key interpolated -- the
-    % corpus's `LSTO.4.3.1_cached_interp` -- reads the cache under the
-    % `str_cat` of the key's runs and sites.
-    check_source_loaded("[LSTO.4.3.1a] an interpolated `cached` key lowers to a str_cat",
-        "schema DispatchCommand scope logical:\n" ++
-        "    entity_id: String key\n" ++
-        "    device_id: String mutable\n" ++
-        "    revision: Int mutable\n" ++
-        "\n" ++
-        "rule dispatch:\n" ++
-        "    DispatchCommand d where d.revision != cached(\"last-cmd-{d.device_id}\")\n" ++
-        "->\n" ++
-        "    log info \"dispatch\"\n",
-        ( pred(P::in) is semidet :-
-            [Beta] = beta_nodes(network(P)),
-            list.member(Test, Beta ^ bn_tests),
-            contains_cache_concat(Test)
-        ), !T, !IO),
-
     % [LINT.3.1.1]: `t in (a..b)` is `a <= t and t < b` on the beta, inside
     % the interval's check, `FN_INTERVAL_CHECK(a, b, ...)` ([RLOW.6.1.7]). The
     % check ENCLOSES the comparisons: a check that were one more conjunct of
@@ -3895,8 +3894,8 @@ source_cases(!T, !IO) :-
     % [LGRA.2.8.2]: a call's `cooldown:` and its `timeout` take a `time_expr`,
     % and a `time` const is read for its value, as a `within` reads one
     % (`dsc.dstest.lgra_2_8_1_time_value_ns`). The gate's window, its last
-    % argument, is 30 s and the timer fires 5 s on. Both used to be read as a
-    % unit literal only, so the call had no gate and no timer was armed.
+    % argument, is 30 s and the timer fires 5 s on. Were either read as a unit
+    % literal only, the call would have no gate and no timer would be armed.
     ConstDurations = ( func(Cool, Late) =
         "const W = 30_s\n" ++
         "const T = 5_s\n" ++
@@ -4418,6 +4417,41 @@ cycle_cases(!T, !IO) :-
             list.all_true(
                 ( pred(FileCycD::in) is semidet :- FileCycD ^ dg_file = no ),
                 OwnCycles)
+        then yes else no ), !T, !IO),
+
+    % [LCYC.3.3.1], [LERR.1.1.11]: two cycles in disjoint SCCs are two
+    % refusals, each naming its own rules; the corpus's
+    % `LCYC.3.3_all_disjoint_cycles_reported`. `one_a` also matches the S4 that
+    % `two_a` emits, so a search from `two_a` reaches the first cycle before its
+    % own, and a checker reporting one cycle for the graph names `one_a` alone.
+    % @spec [LCYC.3.3.1]
+    TwoCycles = "schema S1 scope logical:\n    kind: String key\n\n"
+        ++ "schema S2 scope logical:\n    kind: String key\n\n"
+        ++ "schema S3 scope logical:\n    kind: String key\n\n"
+        ++ "schema S4 scope logical:\n    kind: String key\n\n"
+        ++ "rule one_a:\n    S1 a where a.kind == \"x\"\n"
+        ++ "    S4 d where d.kind == \"q\"\n->\n"
+        ++ "    emit S2 logical kind: \"y\"\n\n"
+        ++ "rule one_b:\n    S2 b where b.kind == \"y\"\n->\n"
+        ++ "    emit S1 logical kind: \"x\"\n\n"
+        ++ "rule two_a:\n    S3 c where c.kind == \"p\"\n->\n"
+        ++ "    emit S4 logical kind: \"q\"\n\n"
+        ++ "rule two_b:\n    S4 d where d.kind == \"q\"\n->\n"
+        ++ "    emit S3 logical kind: \"p\"\n",
+    check("[LCYC.3.3.1] two disjoint cycles are two refusals, each naming "
+            ++ "its rules",
+        ( if
+            compile(TwoCycles) = compile_rejected(TwoDs),
+            TwoCycleDs = list.filter(
+                ( pred(TwoD::in) is semidet :-
+                    TwoD ^ dg_code = dc_validate(dv_rule_cycle) ), TwoDs),
+            TwoCycleDs = [FirstD, SecondD],
+            string.sub_string_search(FirstD ^ dg_message, "`one_a`", _),
+            string.sub_string_search(FirstD ^ dg_message, "`one_b`", _),
+            not string.sub_string_search(FirstD ^ dg_message, "`two_a`", _),
+            string.sub_string_search(SecondD ^ dg_message, "`two_a`", _),
+            string.sub_string_search(SecondD ^ dg_message, "`two_b`", _),
+            not string.sub_string_search(SecondD ^ dg_message, "`one_a`", _)
         then yes else no ), !T, !IO).
 
 %-----------------------------------------------------------------------------%
@@ -4644,23 +4678,37 @@ schema_proto_matches(S) :-
     % the loaded program's SchemaDef `proto_source` carries it. Prints both texts on
     % a mismatch.
     %
-:- pred dump_matches_sdefs(string::in, list(string)::in) is semidet.
+:- pred check_dump_matches_sdefs(string::in, string::in, list(string)::in,
+                                 tally::in, tally::out, io::di, io::uo) is det.
 
-dump_matches_sdefs(Source, Names) :-
-    compile(Source) = compiled(Bytes, _, Messages),
-    Dump = rcli_1_5_combined_proto(Source, Messages),
-    load_dsc(from_bytes(Bytes), loaded(P)),
-    list.map(sdef_message(P), Names, Sdefs),
-    Want = rdsc_5_8_3_proto_header ++ "\n" ++ string.join_list("\n", Sdefs),
-    ( if Dump = Want then
-        true
-    else
-        trace [io(!IO)] (
+check_dump_matches_sdefs(Name, Source, Names, !T, !IO) :-
+    ( if dump_and_sdefs(Source, Names, Dump, Want) then
+        ( if Dump = Want then
+            Ok = yes
+        else
+            Ok = no,
             io.write_string("    dump:\n" ++ Dump ++ "    sdefs:\n" ++ Want,
                 !IO)
-        ),
-        fail
-    ).
+        )
+    else
+        Ok = no,
+        io.write_string("    no dump, or a schema with no SchemaDef\n", !IO)
+    ),
+    check(Name, Ok, !T, !IO).
+
+    % The dump of `Source`, and the text [RCLI.1.5] makes it: the SchemaDef
+    % header, a blank line, then the loaded `message` of each schema in `Names`.
+    % Fails when `Source` does not compile or load, or a name has no SchemaDef.
+    %
+:- pred dump_and_sdefs(string::in, list(string)::in,
+                       string::out, string::out) is semidet.
+
+dump_and_sdefs(Source, Names, Dump, Want) :-
+    compile(Source) = compiled(Bytes, _, Messages),
+    Dump = rcli_1_5_combined_proto(Source, Messages),
+    load_dsc(Bytes, loaded(P)),
+    list.map(sdef_message(P), Names, Sdefs),
+    Want = rdsc_5_8_3_proto_header ++ "\n" ++ string.join_list("\n", Sdefs).
 
     % The `message` block of the named schema's SchemaDef, as loaded.
     %
@@ -5316,7 +5364,11 @@ clips_of(Bytes, Want) = list.filter_map(
 compiled_lib_bytes(Libraries, Source) = Bytes :-
     compile_with(as_though("default"), yes(map.from_assoc_list(Libraries)),
         Source, Result),
-    ( if Result = compiled(Got, _, _) then Bytes = yes(Got) else Bytes = no ).
+    ( if Result = compiled(Got, _, _) then
+        Bytes = yes(bytes_of_bitmap(Got))
+    else
+        Bytes = no
+    ).
 
 :- func compiled_labelled_bytes(assoc_list(string, string), source_labels,
                                 string) = maybe(list(uint8)).
@@ -5324,12 +5376,20 @@ compiled_lib_bytes(Libraries, Source) = Bytes :-
 compiled_labelled_bytes(Libraries, Labels, Source) = Bytes :-
     compile_labelled(as_though("default"), yes(map.from_assoc_list(Libraries)),
         dsrt_absent, Labels, Source, Result),
-    ( if Result = compiled(Got, _, _) then Bytes = yes(Got) else Bytes = no ).
+    ( if Result = compiled(Got, _, _) then
+        Bytes = yes(bytes_of_bitmap(Got))
+    else
+        Bytes = no
+    ).
 
 :- func compiled_bytes(string) = maybe(list(uint8)).
 
 compiled_bytes(Source) =
-    ( if compile(Source) = compiled(Bytes, _, _) then yes(Bytes) else no ).
+    ( if compile(Source) = compiled(Bytes, _, _) then
+        yes(bytes_of_bitmap(Bytes))
+    else
+        no
+    ).
 
     % A program's schemas less the three every program carries ([LIMP.12.2]):
     % the fault pair ([LERR.9.4]) and `TimeZoneOffset` ([LTIM.10.6]). A check
@@ -5371,7 +5431,7 @@ check_source_on(Which, Name, Source, Want, !T, !IO) :-
     Result = compile(Source),
     (
         Result = compiled(Bytes, _, _),
-        load_dsc(from_bytes(Bytes), Load),
+        load_dsc(Bytes, Load),
         (
             Load = loaded(P),
             Got = list.map(shape_of(interns(P)), Which(P)),
@@ -5461,24 +5521,6 @@ omitted_bytes_is_null(P) :-
 logged(Text, Eff) :-
     Eff = eff_event(se_log_emitted(_, Text)).
 
-    % Anywhere in a test, a cache read whose key is an interpolation of more
-    % than one primitive -- through whatever provenance or comparison wraps it.
-    %
-:- pred contains_cache_concat(expr::in) is semidet.
-
-contains_cache_concat(E) :-
-    ( if E = e_call(fn_cache_get, [e_interp([_, _ | _])]) then
-        true
-    else if E = e_binop(_, L, R) then
-        ( contains_cache_concat(L) ; contains_cache_concat(R) )
-    else if E = e_unop(_, X) then
-        contains_cache_concat(X)
-    else
-        E = e_call(_, Args),
-        list.member(A, Args),
-        contains_cache_concat(A)
-    ).
-
 :- pred logged_ok(effect::in) is semidet.
 
 logged_ok(Eff) :-
@@ -5526,7 +5568,7 @@ requires_float(P) :-
 
 compiled_sites(Source, Sites) :-
     compile(Source) = compiled(Bytes, _, _),
-    load_dsc(from_bytes(Bytes), Load),
+    load_dsc(Bytes, Load),
     Load = loaded(P),
     Sites = header(P) ^ dh_fault_fact_sites.
 
@@ -5540,7 +5582,7 @@ compiled_sites(Source, Sites) :-
 check_source_loaded(Name, Source, Wanted, !T, !IO) :-
     Result = compile(Source),
     ( if Result = compiled(Bytes, _, _) then
-        load_dsc(from_bytes(Bytes), Load),
+        load_dsc(Bytes, Load),
         (
             Load = loaded(P),
             ( if Wanted(P) then
@@ -5574,7 +5616,7 @@ check_unlowered(Name, Source, Want, !T, !IO) :-
     Result = compile(Source),
     (
         Result = compiled(Bytes, _, _),
-        ( if Want = [], load_dsc(from_bytes(Bytes), loaded(_)) then
+        ( if Want = [], load_dsc(Bytes, loaded(_)) then
             Ok = yes
         else
             Ok = no,

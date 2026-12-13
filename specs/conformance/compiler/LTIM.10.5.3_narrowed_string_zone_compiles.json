@@ -1,0 +1,10 @@
+{
+    "id": "LTIM.10.5.3_narrowed_string_zone_compiles",
+    "clauses": ["LNUL.5.1", "LNUL.5.3", "LNUL.5.4"],
+    "category": "compiler",
+    "scenario": "[LTIM.10.5.3]: the control for the three refusals of an un-narrowed `String?` zone. The same `String?` slot `e.tz`, narrowed, compiles: after the arrow by a default, `e.tz ?? \"UTC\"` ([LNUL.5.3]), in `.local(tz)` and `.date(tz)`; inside a `where` by a guard to its left, `e.tz is not null and` ([LNUL.5.4]), under a zoned component read. A `Time?` receiver narrowed by a default compiles too. What it discriminates: a check that refuses every `String?` zone, or every `Time?` receiver, whether narrowed or not, refuses this program. PATH PINNED: `dsc.typecheck.lnul_5_1_member_call`, reading each receiver and argument through `type_of_expr`, which applies the narrowing.",
+    "rules_ds": "schema Event scope logical:\n    id: Int key\n    seen: Time mutable\n    tz: String? mutable\n    prior: Time? mutable\n\nrule zoned:\n    Event e\n->\n    let d = e.seen.local(e.tz ?? \"UTC\") - e.seen\n    let day = e.seen.date(e.tz ?? \"UTC\")\n    let s = (e.prior ?? e.seen).to_string(\"iso8601\")\n    log info \"zoned d=[{d}] day=[{day}] s=[{s}]\"\n\nrule morning:\n    Event e where e.tz is not null and e.seen.local(e.tz).hour < 12\n->\n    log info \"morning {e.id}\"\n",
+    "expect": {
+        "kind": "compile_ok"
+    }
+}

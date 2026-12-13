@@ -56,6 +56,7 @@ def test_fact_id_is_an_int_that_says_what_it_is():
     assert type(g) is FactId and g == 42
 
 
+# @spec [NFCT.6.2]
 def test_assert_returns_increasing_fact_ids():
     eng = pyds.from_source(SOURCE)
     a = eng.assert_("Motion", entity_id="a", state=0)
@@ -66,6 +67,7 @@ def test_assert_returns_increasing_fact_ids():
     assert all(type(fid) is FactId for fid in eng.facts)
 
 
+# @spec [NFCT.6.4]
 @pytest.mark.parametrize(
     "case", ["retract_twice", "retract_invented", "inspect_retracted", "ref_to_retracted"]
 )
@@ -78,6 +80,7 @@ def test_a_fact_that_is_not_live_is_a_key_error(case):
     )
 
 
+# @spec [NFCT.5.1]
 def test_the_stream_names_facts_by_id_and_they_inspect_inside_the_callback():
     eng = pyds.from_source(SOURCE)
     seen: list[tuple[str, FactId, str]] = []
@@ -95,6 +98,7 @@ def test_the_stream_names_facts_by_id_and_they_inspect_inside_the_callback():
     assert all(type(fid) is FactId for _, fid, _ in seen)
 
 
+# @spec [NFCT.2.3]
 def test_a_fact_ref_slot_is_its_targets_id_live_or_not():
     eng = pyds.from_source(SOURCE)
     m = eng.assert_("Motion", entity_id="a", state=0)
@@ -110,6 +114,7 @@ def test_the_handle_methods_are_gone():
         assert not hasattr(pyds.Engine, name), name
 
 
+# @spec [NLFC.8.1]
 def test_a_clone_knows_the_facts_it_was_cloned_with():
     eng = pyds.from_source(SOURCE)
     m = eng.assert_("Motion", entity_id="a", state=0)

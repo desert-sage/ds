@@ -27,6 +27,7 @@ rule touch:
 """
 
 
+# @spec [NERR.6]
 def test_nan_float_rejected_at_assert():
     """Asserting a NaN Float raises (DS_ERR_NAN_REJECTED) and nothing lands."""
     eng = pyds.from_source(_SRC)
@@ -35,6 +36,7 @@ def test_nan_float_rejected_at_assert():
     assert len(eng.facts) == 0
 
 
+# @spec [NERR.6]
 def test_inf_float_allowed_at_assert():
     """Inf is a valid value: it asserts and lives in working memory."""
     eng = pyds.from_source(_SRC)

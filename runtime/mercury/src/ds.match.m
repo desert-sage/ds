@@ -700,8 +700,9 @@ alpha_test_passes(Ctx, Fact, Test) :-
 
     % `FN_REGEX_MATCH` over the slot with the test's pattern and no flags, through
     % the evaluator ([RDSC.4a.6], [RTIM.14.8]): flags are folded into the pattern as
-    % `(?f:p)`. Compiled per match; `ds.dsc.invalid_alpha_regex` has refused an
-    % invalid pattern at load.
+    % `(?f:p)`. Compiled per match ([RLOW.5.2.3]);
+    % `ds.dsc.rlow_5_2_3_refused_in_network` has refused an invalid pattern at
+    % load.
     %
 :- pred test_regex(match_ctx::in, fact::in, slot_index::in, string::in)
     is semidet.

@@ -11,6 +11,7 @@ import pyds
 from pyds._pyds import build_capabilities
 
 
+# @spec [NLFC.10.1]
 def test_build_capabilities_is_a_frozenset_of_capability_members():
     assert type(pyds.BUILD_CAPABILITIES) is frozenset
     assert all(type(c) is pyds.Capability for c in pyds.BUILD_CAPABILITIES)

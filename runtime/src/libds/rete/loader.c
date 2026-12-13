@@ -19,6 +19,7 @@
 #include "rete/engine.h"
 #include "rete/fault_fact.h"
 #include "rete/intern.h"
+#include "rete/lawful.h"
 #include "rete/loader.h"
 #include "rete/schema.h"
 #include "rete/schema_reg.h"
@@ -251,7 +252,7 @@ static ds_result_t convert_alpha_test(ds_rete_engine_t           *engine,
             if (strcmp(re_err, DS_RE2_ERR_OOM) == 0)
                 return DS_ERR_R(DS_ERR_OOM,
                                 "loader: out of memory compiling an alpha REGEX test");
-            /* [RDSC.4a.6.1]; Mercury: `ds.dsc.invalid_alpha_regex`. */
+            /* [RDSC.4a.6.1]; Mercury: `ds.dsc.rlow_5_2_3_refused_in_network`. */
             return DS_ERR_R(DS_ERR_DSC_SEMANTIC,
                             "loader: alpha REGEX test pattern does not compile "
                             "(RDSC.4a.6.1)");
@@ -514,6 +515,11 @@ ds_result_t ds_rete_load_network(ds_rete_engine_t        *engine,
         /* [RDSC.9.8]'s exception: the table also grows on demand, so a failure
            here is absorbed and leaves it whole. */
         (void)ds_rete_intern_presz(engine->intern, hint);
+    }
+
+    /* The step check's program data is the network as it now stands. */
+    if (r.status == DS_OK) {
+        DS_RETE_LAWFUL(ds_rete_lawful_network_loaded(engine));
     }
 
 cleanup:

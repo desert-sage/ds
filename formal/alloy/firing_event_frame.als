@@ -337,7 +337,7 @@ assert ncbk_2_6__lhs_iff_matched {
 check ncbk_2_6__lhs_iff_matched for 7
 
 // A BEGIN HAS AN END, AND AN END A BEGIN: whatever the guard did, the stream never carries
-// half a bracket -- the pairing a replayer reads ([NCBK.2.12] joins the two by timetag).
+// half a bracket -- the pairing [NCBK.2.12] joins by timetag.
 // NO counterexample.
 assert ncbk_2_6__begin_iff_end {
   lone kind.FireBegin

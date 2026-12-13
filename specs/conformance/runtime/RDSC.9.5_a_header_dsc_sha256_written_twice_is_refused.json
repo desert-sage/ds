@@ -1,0 +1,11 @@
+{
+    "id": "RDSC.9.5_a_header_dsc_sha256_written_twice_is_refused",
+    "category": "runtime",
+    "scenario": "[RDSC.9.5]: a `DscHeader` holding `dsc_sha256` (field 7) more than once is refused at load with DS_ERR_DSC_DECODE (-503). `runtime_error`'s `tamper: {repeat_field: {atom: [263, 0], path: [7]}}` ([RCTS.1.2.21]) writes the header's `dsc_sha256` a second time right after the first, and then re-seals: the harness recomputes the first occurrence over the edited artefact ([RDSC.3.6]), so the first is the right hash and the second the bytes it was copied from. What it discriminates: a loader that checks the first hash and ignores the second, or checks the last and answers the hash mismatch, does not give -503; [RDSC.9.5] refuses the repeat as a decode defect. PATHS: libds's `DscHeader` decode, whose message names `dsc_sha256`; the Mercury runtime's `.dsc` header decode, through test_behave.m's `field_set` with `fv_repeat`, `reseal` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema T scope logical:\n    v: Int key\n\nrule on_t:\n    T t where t.v > 5\n->\n    log info \"t\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": {"repeat_field": {"atom": [263, 0], "path": [7]}},
+        "code": "-503"
+    }
+}

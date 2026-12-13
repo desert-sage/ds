@@ -1,0 +1,14 @@
+{
+    "id": "RTIM.3.2.4_one_pump_fires_the_cascade_to_quiescence",
+    "category": "logical",
+    "scenario": "[RTIM.3.2.4]: a pump fires the agenda to quiescence; each firing cascades through the network as usual, and the activations it produces fire before the pump returns. One host assert of `A` and one pump. `ab` fires on the A and emits a B, which activates `bc`; `bc` emits a C, which activates `cl`. All three fire in that one pump: exactly [\"ab\", \"bc\", \"cl\"]. What it discriminates: a pump that fires only the activations present when it began fires `ab` alone; one that fires the activations a firing produces on a later pump leaves `bc` and `cl` for it. PATH PINNED: each runtime's agenda loop within a pump (libds's `ds_engine_pump` draining the agenda after each firing's actions propagate, the Mercury runtime's `ds.engine` pump).",
+    "rules_ds": "schema A scope logical:\n    k: Int key\n\nschema B scope logical:\n    k: Int key\n\nschema C scope logical:\n    k: Int key\n\nrule ab:\n    A a\n->\n    emit B logical k: a.k\n\nrule bc:\n    B b\n->\n    emit C logical k: b.k\n\nrule cl:\n    C c\n->\n    log info \"c {c.k}\"\n",
+    "expect": {
+        "kind": "rule_fire_order",
+        "steps": [
+            { "op": "assert", "schema": "A", "slots": { "k": 1 } },
+            { "op": "pump" }
+        ],
+        "expected_rule_names": ["ab", "bc", "cl"]
+    }
+}

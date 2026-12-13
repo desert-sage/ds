@@ -1,0 +1,14 @@
+{
+    "id": "RDSC.11.4_a_repeated_fire_guard_is_refused_before_an_empty_action",
+    "category": "runtime",
+    "scenario": "[RDSC.11.4]: a body that holds a field more than once as [RDSC.9.5] refuses is DS_ERR_DSC_DECODE (-503) whatever other defect it carries, here [RDSC.11.3]'s `ACTION_CALL` with no `expr`. The harness compiles the two-pattern rule `pair`, then `runtime_error`'s `tamper` list ([RCTS.1.2.21]) edits its `TerminalNode` (atom 270) and re-seals `dsc_sha256` once ([RDSC.3.6]): `set_field` writes its actions (field 6) as one `\"\"`, an `Action` with nothing set, so a call (the kind's zero) with no `expr`; then `set_field` with `raw` writes `fire_guard` (field 7) as the octets 3a 02 20 01 twice, a `lit_bool true` guard written two times. Fails on: a loader that judges the action before the body has decoded refuses with -504. PATHS: libds's `rdsc_11_4_gate` (`ds_pb_rdsc_11_4_judge`) in `dsc/rete_loader.c`, asked by `decode_term` before protobuf-c unpacks the body; the Mercury runtime's `ds.dsc_judge.rdsc_11_4_judge`, asked by `ds.dsc_network`'s `decode_term`, through test_behave.m's `field_set` and `libds_load_status`.",
+    "rules_ds": "use default\n\nschema Reading scope logical:\n    id: String key\n    x: Int mutable\n\nschema Sensor scope logical:\n    id: String key\n\nrule pair:\n    Reading r\n    Sensor s where s.id == r.id\n->\n    log info \"p\"\n",
+    "expect": {
+        "kind": "runtime_error",
+        "tamper": [
+            {"set_field": {"atom": [270, 0], "path": [6], "value": ""}},
+            {"set_field": {"atom": [270, 0], "path": [7], "value": {"raw": "3a0220013a022001"}}}
+        ],
+        "code": "-503"
+    }
+}

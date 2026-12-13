@@ -267,7 +267,8 @@ def record(version: str, triple: str) -> int:
 
 
 def run(version: str, triple: str) -> int:
-    device, device_dir, plat = row.DEVICE_ROWS[triple]
+    _, device_dir, plat = row.DEVICE_ROWS[triple]
+    device = row.device_alias(triple)
     wheel = row.one_wheel(version, plat)
     work = REPO / ".build" / "device-pyds" / triple
     run_dir = work / "run"

@@ -2,7 +2,18 @@
 # `zeta: i.txt + i.txt` in the crafted artefact (47_emit_softfail.ds): `+` on
 # two Strings, an EngineError on a clean node. Every verb checks its arguments
 # before acting ([LERR.1]), so no `emit` reaches working memory, and the fault
-# reaches the halt latch ([NCBK.2.9]). The firing bracket opens and closes
-# around no verb.
+# reaches the halt latch ([NCBK.2.9]). The firing opens and the EngineError is
+# the last event the stream carries: no `fire_end` follows it ([LERR.1.4.7]).
+#
+# Of [NCBK.2.9] this pins that the call raising the EngineError stops at it,
+# that the latch is set (`final halted`), and that an assert and a pump after
+# the halt are refused and act on nothing: each prints the refused-call marker
+# `engine_error` and nothing else. It does not pin which status either
+# refusal returns, nor the halting call's, which no trace line carries beside
+# a fault on the stream. A replay stops at the halt, since a refused call
+# records nothing.
+# @spec [NCBK.2.9]
 assert In id=1 txt=ab
+pump
+assert In id=2 txt=cd
 pump

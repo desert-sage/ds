@@ -74,6 +74,7 @@ def test_assigning_on_a_closed_engine_raises(engine, name):
     assert getattr(engine, name) is None
 
 
+# @spec [NLFC.8.3]
 @pytest.mark.parametrize("name", _CALLBACKS)
 def test_a_clone_starts_with_none(engine, name):
     setattr(engine, name, _callback)
@@ -81,6 +82,7 @@ def test_a_clone_starts_with_none(engine, name):
         assert getattr(clone, name) is None
 
 
+# @spec [NLFC.8.3]
 def test_a_clone_does_not_deliver_to_its_sources_callback(engine):
     seen = []
     engine.on_event = seen.append

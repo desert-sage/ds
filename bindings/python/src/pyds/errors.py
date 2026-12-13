@@ -30,7 +30,9 @@ Class                       Statuses      What it means
 
 `status` is a `Status` when the number is in the dictionary, else the plain
 `int` (an integrator-defined status is ``-10000`` or below).
-`CompileRefusedError` is the compiler refusing source, and has no status.
+`CompileRefusedError` is the compiler refusing source, and
+`InternalCompilerError` the compiler stopping before it finished; neither has
+a status.
 
 Misuse at the Python level raises the builtin exception for it -- `TypeError`
 for an argument of the wrong type, `ValueError` for an operation on a closed
@@ -49,6 +51,7 @@ __all__ = [
     "Error",
     "ExecutionError",
     "InputError",
+    "InternalCompilerError",
     "LoadError",
     "ReteError",
     "StorageError",
@@ -133,6 +136,28 @@ class CompileRefusedError(Error):
     def __reduce__(self) -> tuple[type[CompileRefusedError], tuple[str, str]]:
         """Pickle by the two arguments, which ``__init__`` takes in place of ``Error``'s."""
         return (type(self), (self.file, self.diagnostics))
+
+
+class InternalCompilerError(Error):
+    """The compiler stopped before it finished: its exit status 3 ([RCLI.3.1]).
+
+    The fault is the compiler's, not the source's or the call's: a defect in
+    the compiler, or its memory exhausted. `reason` is what the compiler wrote
+    to standard error. It reached no verdict on the source, so there are no
+    diagnostics, and it wrote no artefact. `status` is None, because no libds
+    call failed.
+    """
+
+    def __init__(self, file: str, reason: str) -> None:
+        """Hold the ``file`` being compiled and the compiler's ``reason``."""
+        stopped = f"{file}: dsc stopped before it finished (exit 3)"
+        super().__init__(None, f"{stopped}\n{reason}" if reason else stopped)
+        self.file = file
+        self.reason = reason
+
+    def __reduce__(self) -> tuple[type[InternalCompilerError], tuple[str, str]]:
+        """Pickle by the two arguments, which ``__init__`` takes in place of ``Error``'s."""
+        return (type(self), (self.file, self.reason))
 
 
 # [NERR.3.1]: (lowest, highest, class), each range inclusive. The fact-stream

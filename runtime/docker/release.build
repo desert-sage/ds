@@ -25,11 +25,12 @@
 # wheels; the TextMate
 # grammar; the tree-sitter grammar, its parser generated;
 # the DS tools package (@ds-lang/tools: dsdb on wasm @ds-lang/ds);
-# the JavaScript binding's package (@ds-lang/ds on its wasm build); the docs
+# the JavaScript binding's package (@ds-lang/ds on its wasm build) and its
+# platform packages (its native build, linux glibc amd64+arm64); the docs
 # tarball; the source bundle (the public tree); the release's notes, its
 # RELEASE_NOTES.md section; a debug pack beside every libds row (the unstripped
 # archive; see the `manifest` step); and SHA256SUMS and manifest.json over the
-# lot. THIRTY-FOUR manifest rows.
+# lot. THIRTY-SIX manifest rows.
 # SHA256SUMS, manifest.json and SHA256SUMS.asc are published beside them and
 # are not rows: SHA256SUMS cannot list itself, manifest.json carries the same
 # digests, and a signature over SHA256SUMS cannot be listed inside it.
@@ -115,10 +116,10 @@ table MercuryC
   core_math_pow.o           runtime/src/libds/core_math_pow.c           -Iruntime/src/libds
 
 table MercuryCxx
-  """One C++ unit the Mercury trees link: its object, its source, and the include flags beyond the compile step's own (mercury.build's table)."""
+  """One C++ unit the Mercury trees link: its object, its source, and the include flags and defines beyond the compile step's own (mercury.build's table)."""
   obj                src                                               iflags
   ds_re2.o           runtime/src/libds/ds_re2.cc                       ""
-  float_parse.o      runtime/src/libds/float_text/float_parse.cc       -Ivendor
+  float_parse.o      runtime/src/libds/float_text/float_parse.cc       "-Ivendor -Dfast_float=ds::fast_float"
   float_shortest.o   runtime/src/libds/float_text/float_shortest.cc    "-Ivendor/dragonbox/include -Ivendor"
 
 table MercuryHeader
@@ -338,6 +339,10 @@ each glob stdlib/*.ds s
     reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
   extend pyds-wheel-musl-arm64
     reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend ds-lang-ds-linux-x64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
+  extend ds-lang-ds-linux-arm64
+    reads .build/mdsc-release/share/ds/stdlib/{s.stem}.ds
 
 each glob stdlib/units/*.ds s
   extend mercury-release-stdlib-units when version
@@ -372,6 +377,10 @@ each glob stdlib/units/*.ds s
   extend pyds-wheel-musl-amd64
     reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
   extend pyds-wheel-musl-arm64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend ds-lang-ds-linux-x64
+    reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
+  extend ds-lang-ds-linux-arm64
     reads .build/mdsc-release/share/ds/stdlib/units/{s.stem}.ds
 
 # Sections, after this file's own steps, each opened by a `# ══ section: NAME`
@@ -871,7 +880,7 @@ fileset libds_build
 
 each LibdsTarball w
   extend {w.step}
-    reads scripts/release/buildlib.py @libds_build
+    reads scripts/release/buildlib.py scripts/release/harness.lock @libds_build
           scripts/release/provenance.py scripts/vendor/vendor.py scripts/release/hardening_check.py THIRD_PARTY_NOTICES.md
           stdlib/**/*.ds
     env   DS_ROW_HARDEN={w.harden}
@@ -882,13 +891,13 @@ each LibdsTarball w
 # tarball, so a notices fix re-keys every row. It reads no `stdlib/`: it ships
 # no `dsc` (ROWS_WITHOUT_DSC), so no library beside one.
 extend libds-wasm32-regex
-  reads scripts/release/buildlib.py @libds_build
+  reads scripts/release/buildlib.py scripts/release/harness.lock @libds_build
         scripts/release/provenance.py scripts/vendor/vendor.py scripts/release/hardening_check.py THIRD_PARTY_NOTICES.md
 
 # The armv6hf row, also outside the table (its section above), reads the same,
 # and no `stdlib/` for wasm32's reason.
 extend libds-linux-glibc-armv6hf
-  reads scripts/release/buildlib.py @libds_build
+  reads scripts/release/buildlib.py scripts/release/harness.lock @libds_build
         scripts/release/provenance.py scripts/vendor/vendor.py scripts/release/hardening_check.py THIRD_PARTY_NOTICES.md
 
 # ── the row is not done until its artifact passes the corpus ─────────────────
@@ -916,7 +925,7 @@ each LibdsTarball w
     tool    sh
     require {w.teston}
     run     python3 scripts/release/test_libds_tarball.py {version} {w.triple}
-    reads   scripts/release/test_libds_tarball.py scripts/release/buildlib.py scripts/vendor/vendor.py
+    reads   scripts/release/test_libds_tarball.py scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py
             scripts/release/release_dsc.py
             builds/ds-libds-{version}-{w.triple}.tar.gz
     env     DS_VENDORED=1
@@ -956,7 +965,7 @@ extend libds-netbsd-amd64-test
 fileset evidence
   scripts/release/backend_evidence.py scripts/release/double_backend_evidence.json
   scripts/release/helper_check.py scripts/release/testfloat_check.py
-  scripts/release/build_libds_tarball.py scripts/release/buildlib.py scripts/release/provenance.py
+  scripts/release/build_libds_tarball.py scripts/release/buildlib.py scripts/release/harness.lock scripts/release/provenance.py
   scripts/release/hardening_check.py scripts/vendor/vendor.py scripts/release/release_dsc.py
   scripts/release/vendor_private.py scripts/release/vendor_source.py vendor/source.lock
   vendor/core-math-u128/cr_u128.hpp vendor/core-math-u128/cr_u128_prelude.h
@@ -966,7 +975,8 @@ fileset double_backend
   scripts/release/double_backend_row.py scripts/release/js_dsc_build.py
   scripts/release/testfloat_check.py scripts/release/helper_check.py
   scripts/release/f2u_census.py scripts/release/gen_libds_makefile.py libds.build
-  scripts/release/build_libds_tarball.py scripts/release/buildlib.py scripts/release/provenance.py
+  scripts/release/b2d_census.py scripts/release/b2d_clang.py
+  scripts/release/build_libds_tarball.py scripts/release/buildlib.py scripts/release/harness.lock scripts/release/provenance.py
   scripts/release/hardening_check.py scripts/vendor/vendor.py scripts/release/release_dsc.py scripts/release/vendor_private.py
   scripts/release/vendor_source.py vendor/source.lock runtime/src/libds/core_math.h
   runtime/tests/testfloat/*.c runtime/tests/testfloat/*.h
@@ -1062,7 +1072,7 @@ step libds-linux-glibc-armv6hf-backend-build
   run     python3 scripts/release/double_backend_row.py {version} linux-glibc-armv6hf --build
   reads   @double_backend builds/ds-libds-{version}-linux-glibc-armv6hf.tar.gz
           .build/f2u/linux-glibc-armv6hf.plan.json .build/release/libds_version.h
-          scripts/release/test_device_row.py
+          scripts/release/test_device_row.py scripts/release/device_wheels.lock
   makes   .build/backend/linux-glibc-armv6hf.device.tar
           .build/backend/linux-glibc-armv6hf.decision.json
 
@@ -1072,7 +1082,7 @@ step libds-linux-glibc-armv6hf-backend
   run     python3 scripts/release/double_backend_row.py {version} linux-glibc-armv6hf --device
   reads   .build/backend/linux-glibc-armv6hf.device.tar
           scripts/release/double_backend_row.py scripts/release/device_run.py
-          scripts/release/test_device_row.py scripts/release/buildlib.py
+          scripts/release/test_device_row.py scripts/release/device_wheels.lock scripts/release/buildlib.py scripts/release/harness.lock
           scripts/release/_release_paths.py scripts/release/backend_evidence.py
           scripts/release/vendor_source.py scripts/release/js_dsc_build.py
   makes   .build/backend/linux-glibc-armv6hf.stamp
@@ -1222,7 +1232,7 @@ step libds-linux-glibc-armv6hf-cmprobe
   run     python3 scripts/release/core_math_probe.py row-device linux-glibc-armv6hf
   reads   .build/cmprobe/linux-glibc-armv6hf.device.tar
           scripts/release/core_math_probe.py scripts/release/device_run.py
-          scripts/release/test_device_row.py scripts/release/buildlib.py
+          scripts/release/test_device_row.py scripts/release/device_wheels.lock scripts/release/buildlib.py scripts/release/harness.lock
           scripts/release/_release_paths.py scripts/release/backend_evidence.py
           scripts/release/vendor_source.py
   makes   .build/cmprobe/linux-glibc-armv6hf.json
@@ -1323,7 +1333,7 @@ step textmate-pack
   tool    sh
   require amd64 py3.12 wheel
   run     python3 scripts/release/textmate_pack.py {version}
-  reads   scripts/release/textmate_pack.py scripts/release/buildlib.py
+  reads   scripts/release/textmate_pack.py scripts/release/buildlib.py scripts/release/harness.lock
           scripts/release/textmate/gen.mjs tools/textmate-ds/ds.tmLanguage.json
           specs/language/LEXER/LLEX.9.6.json
           specs/language/EXPRESSIONS/LEXP.17.2.json
@@ -1344,8 +1354,8 @@ step tree-sitter-pack
   tool    sh
   require amd64 linux gcc14.2 py3.12 wheel
   run     python3 scripts/release/tree_sitter_pack.py {version}
-  reads   scripts/release/tree_sitter_pack.py scripts/release/buildlib.py
-          scripts/release/js_build.py scripts/js/check.py
+  reads   scripts/release/tree_sitter_pack.py scripts/release/buildlib.py scripts/release/harness.lock
+          scripts/release/js_build.py scripts/js/check.py scripts/js/fetch.lock
           scripts/release/tree-sitter/gen.mjs scripts/release/textmate/gen.mjs
           tools/tree-sitter-ds/grammar.js tools/tree-sitter-ds/tree-sitter.json
           tools/tree-sitter-ds/src/scanner.c tools/tree-sitter-ds/queries/highlights.scm
@@ -1358,12 +1368,12 @@ step tree-sitter-pack
   makes   builds/ds-tree-sitter-{version}.tar.gz
 
 # ── source bundle: the public tree ───────────────────────────────────────────
-# The release commit's tree minus PUBLICATION.toml's excludes, packed. No git:
-# `release_coord.py` copies the tree to `.build/public-tree` (`public_tree.py`)
-# before the graph runs, when `_check_tree_untouched` has just held every file to
-# the commit, so no build output is in it, and refuses the copy if it holds a
-# path the list leaves out or a `refuse` pattern matches in it. `src_bundle.py`
-# packs it. Runs on the coordinator (no require, so local), once; arch-neutral.
+# The release commit's tree, packed: a release is cut from the public
+# repository, so it is the public tree. No git: `release_coord.py` copies the
+# tree to `.build/public-tree` (`public_tree.py`) before the graph runs, when
+# `_check_tree_untouched` has just held every file to the commit, so no build
+# output is in it. `src_bundle.py` packs it. Runs on the coordinator (no
+# require, so local), once; arch-neutral.
 #
 # The row tests', the double backends' and the CORE-MATH probe's verdicts, and
 # the pyds wheels' import stamps (in the wheels section), gate here, not on
@@ -1374,14 +1384,9 @@ step tree-sitter-pack
 # not pass cannot produce SHA256SUMS. A source bundle has no relationship to
 # those checks; the edge buys ordering and nothing else, and `src-bundle` has
 # one Output and no other coupling.
-#
-# The step reads no PUBLICATION.toml, which the public tree does not carry:
-# the driver copies the tree by it and refuses the copy before the graph runs
-# (public_tree.problems), and a release rebuilt from the public tree copies
-# that tree whole.
 fileset src_bundle
   scripts/release/src_bundle.py scripts/release/public_tree.py
-  scripts/release/publication.py scripts/release/buildlib.py
+  scripts/release/buildlib.py scripts/release/harness.lock
 
 each LibdsTarball w
   extend src-bundle
@@ -1412,7 +1417,7 @@ extend src-bundle
 # staged out.
 #
 # In the build images the bundle ships: ds-build, and ds-emsdk for the wasm
-# tools, whose Dockerfiles PUBLICATION.toml keeps. No image is built for this
+# tools, both in the public tree. No image is built for this
 # alone. Each step is placed as the rows that run in those images are, on
 # amd64.
 #
@@ -1449,6 +1454,13 @@ step make-only-libds-u128
   run     python3 scripts/release/make_only.py libds-u128 {version} .build/make-only/ds-src-{version}.tar.gz
   reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
   makes   .build/make-only/libds-u128.result
+
+step make-only-root
+  tool    sh
+  require amd64 linux gcc14.2
+  run     python3 scripts/release/make_only.py root {version} .build/make-only/ds-src-{version}.tar.gz
+  reads   scripts/release/make_only.py .build/make-only/ds-src-{version}.tar.gz
+  makes   .build/make-only/root.result
 
 step make-only-dsc
   tool    sh
@@ -1591,6 +1603,8 @@ step manifest
           builds/ds-tree-sitter-{version}.tar.gz
           builds/ds-tools-{version}.tgz
           builds/ds-lang-ds-{version}.tgz
+          builds/ds-lang-ds-linux-x64-{version}.tgz
+          builds/ds-lang-ds-linux-arm64-{version}.tgz
           builds/ds-docs-{version}.tar.gz
           builds/ds-src-{version}.tar.gz
           builds/RELEASE_NOTES_{version}.md
@@ -1953,7 +1967,7 @@ step pyds-wheel
   env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-glibc-arm64/libds.a
   reads   scripts/release/build_pyds_wheel.py @pyds_src
           .build/libds-release/linux-glibc-arm64/libds.a
-          scripts/release/buildlib.py scripts/release/hardening_check.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/release/hardening_check.py
           scripts/release/pypi_tags.py
           THIRD_PARTY_NOTICES.md vendor-glibc-arm64.stamp
           scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/arm64/dsc
@@ -1991,7 +2005,7 @@ step pyds-wheel-amd64
   reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
           vendor-glibc-amd64.stamp @libds_build @pyds_src
           .build/libds-release/linux-glibc-amd64/libds.a
-          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py scripts/release/hardening_check.py
           scripts/release/pypi_tags.py
           scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/amd64/dsc
           stdlib/**/*.ds
@@ -2019,7 +2033,7 @@ step pyds-wheel-rv64gc
   reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
           vendor-glibc-rv64gc.stamp @libds_build @pyds_src
           .build/libds-release/linux-glibc-rv64gc/libds.a
-          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py scripts/release/hardening_check.py
           scripts/release/pypi_tags.py
           scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/rv64gc/dsc
           stdlib/**/*.ds
@@ -2052,7 +2066,7 @@ step pyds-wheel-netbsd-amd64
   reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
           vendor-netbsd-amd64.stamp @libds_build @pyds_src
           .build/libds-release/netbsd-amd64/libds.a
-          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py scripts/release/hardening_check.py
           scripts/release/pypi_tags.py
           scripts/release/netbsd_preflight.py .build/netbsd/preflight.stamp
           scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/netbsd-amd64/dsc
@@ -2087,7 +2101,7 @@ step pyds-wheel-musl-amd64
   reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
           vendor-musl-amd64.stamp @libds_build @pyds_src
           .build/libds-release/linux-musl-amd64/libds.a
-          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py scripts/release/hardening_check.py
           scripts/release/pypi_tags.py
           scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/amd64/dsc
           stdlib/**/*.ds
@@ -2109,7 +2123,7 @@ step pyds-wheel-musl-arm64
   reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
           vendor-musl-arm64.stamp @libds_build @pyds_src
           .build/libds-release/linux-musl-arm64/libds.a
-          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py scripts/release/hardening_check.py
           scripts/release/pypi_tags.py
           scripts/release/release_dsc.py scripts/release/notices_check.py .build/mdsc-release/arm64/dsc
           stdlib/**/*.ds
@@ -2157,7 +2171,7 @@ step pyds-wheel-armv6hf
   reads   scripts/release/build_pyds_wheel_native.py THIRD_PARTY_NOTICES.md
           vendor-armv6hf.stamp @libds_build @pyds_src
           .build/libds-release/linux-glibc-armv6hf/libds.a
-          scripts/release/buildlib.py scripts/vendor/vendor.py scripts/release/hardening_check.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py scripts/release/hardening_check.py
           scripts/release/pypi_tags.py
           scripts/release/release_dsc.py scripts/release/notices_check.py
   makes   pyds-linux-armv6hf = dist/ds_lang-{version}-*-linux_armv6l.whl
@@ -2177,9 +2191,9 @@ step libds-linux-glibc-armv6hf-test
   tool    sh
   require arm1176
   run     python3 scripts/release/test_device_row.py {version} linux-glibc-armv6hf
-  reads   scripts/release/test_device_row.py scripts/release/dsc_replay.py
+  reads   scripts/release/test_device_row.py scripts/release/device_wheels.lock scripts/release/dsc_replay.py
           scripts/release/device_corpus.py scripts/release/device_run.py
-          scripts/release/buildlib.py
+          scripts/release/buildlib.py scripts/release/harness.lock
           pyds-linux-armv6hf pyds-linux-amd64
           proto/*.proto stdlib/**/*.ds
           specs/conformance/**/*.json specs/conformance/**/*.py
@@ -2214,10 +2228,10 @@ step pyds-linux-armv6hf-import-record
   tool    sh
   require amd64 gcc14.2 py3.12 wheel
   run     python3 scripts/release/test_device_pyds.py record {version} linux-glibc-armv6hf
-  reads   scripts/release/test_device_pyds.py scripts/release/test_device_row.py
+  reads   scripts/release/test_device_pyds.py scripts/release/test_device_row.py scripts/release/device_wheels.lock
           scripts/release/device_pyds.py scripts/release/dsc_replay.py
           scripts/release/check_pyds_import.py scripts/release/wheel_import_gate.py
-          scripts/release/buildlib.py scripts/release/_release_paths.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/release/_release_paths.py
           pyds-linux-armv6hf pyds-linux-amd64
           bindings/python/pyproject.toml bindings/python/conftest.py
           bindings/python/LICENSE LICENSE
@@ -2237,9 +2251,9 @@ step pyds-linux-armv6hf-import
   require arm1176
   run     python3 scripts/release/test_device_pyds.py run {version} linux-glibc-armv6hf
   reads   .build/device-pyds/linux-glibc-armv6hf/bundle.tar
-          scripts/release/test_device_pyds.py scripts/release/test_device_row.py
+          scripts/release/test_device_pyds.py scripts/release/test_device_row.py scripts/release/device_wheels.lock
           scripts/release/check_pyds_import.py scripts/release/device_run.py
-          scripts/release/buildlib.py scripts/release/_release_paths.py
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/release/_release_paths.py
           pyds-linux-armv6hf
   makes   pyds-linux-armv6hf-import.stamp = .build/pyds-import/linux_armv6l/PASSED
 
@@ -2437,7 +2451,11 @@ step docs-pack
   require docs
   # --theme-from=author: the landing page links the stylesheets the author
   # book's index.html links, so it wears the books' theme (site_pack.theme_links).
+  # --icon: the files the landing page links, put at the site's root: the two
+  # favicons, and the mark it shows (assets/icons/README.md says which is which).
   run     python3 scripts/release/site_pack.py --version={version} --theme-from=author
+          --icon=assets/icons/favicon.svg --icon=assets/icons/favicon.ico
+          --icon=assets/icons/brand/icon.svg
           builds/ds-docs-{version}.tar.gz ds-docs-{version} runtime/docker/docs-index.html
           docs/references/author/_build/html.tar.gz:author
           docs/references/integrator/_build/html.tar.gz:integrator
@@ -2449,6 +2467,7 @@ step docs-pack
   # ignores.
   reads   scripts/release/site_pack.py scripts/release/book_archive.py
           runtime/docker/docs-index.html
+          assets/icons/favicon.svg assets/icons/favicon.ico assets/icons/brand/icon.svg
   makes   builds/ds-docs-{version}.tar.gz
 
 
@@ -2470,7 +2489,7 @@ step js-native-inputs
   tool    sh
   require amd64 linux gcc14.2 py3.12 wheel
   run     python3 scripts/release/js_build.py native-inputs builds/js-native-inputs.tar
-  reads   scripts/release/js_build.py scripts/js/check.py scripts/dsdb/check.py scripts/vendor/vendor.py
+  reads   scripts/release/js_build.py scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py scripts/vendor/vendor.py
           .build/mdsc-release/amd64/dsc
           bindings/js/test/fixtures/*.ds
           tools/dsdb/test/fixtures/*.ds
@@ -2489,7 +2508,7 @@ step js-wasm
   run     python3 scripts/release/js_build.py wasm builds/js-native-inputs.tar builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz builds/js-wasm.junit.xml builds/ds_dsc-{version}.tgz
   reads   builds/js-native-inputs.tar vendor-wasm.stamp builds/ds_dsc-{version}.tgz
           builds/ds-libds-{version}-emscripten-wasm32-regex.tar.gz
-          scripts/release/js_build.py scripts/js/check.py scripts/dsdb/check.py
+          scripts/release/js_build.py scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py
           scripts/release/js_dsc_build.py scripts/vendor/vendor.py
           bindings/js/src/*.c bindings/js/lib/*.js bindings/js/test/*.mjs
           tools/dsdb/lib/*.js tools/dsdb/lib/core/*.js tools/dsdb/lib/text/*.js
@@ -2554,7 +2573,7 @@ step ds_dsc
   reads   builds/js-dsc-native-inputs.tar
           .build/wasm32/mdsc/dsc_cli .build/wasm32/mdsc/dsc_cli.wasm
           scripts/release/js_dsc_build.py scripts/release/js_dsc_gate.mjs
-          scripts/js/check.py bindings/js/lib/*.js
+          scripts/js/check.py scripts/js/fetch.lock bindings/js/lib/*.js
           runtime/mercury/test/fixtures/*.ds runtime/mercury/test/fixtures/*.dsrt
           specs/conformance/harness/dialects/*.yaml
           stdlib/**/*.ds
@@ -2582,7 +2601,7 @@ step ds-tools
   require amd64 linux emscripten3.1.74 py3.12
   run     python3 scripts/release/ds_tools_build.py pack {version} builds/ds_dsc-{version}.tgz builds
   reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
-          scripts/js/check.py scripts/dsdb/check.py runtime/docker/node-release-keys.asc
+          scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py runtime/docker/node-release-keys.asc
           runtime/docker/ds-check.Dockerfile
           scripts/dsdb/pack.mjs tools/dsdb/package.json tools/dsdb/npm/README.md
           tools/dsdb/lib/*.js tools/dsdb/lib/*/*.js tools/dsdb/skills/*/*.md
@@ -2609,7 +2628,7 @@ step ds-tools-install
   require amd64 linux emscripten3.1.74 py3.12
   run     python3 scripts/release/ds_tools_build.py install {version} builds/ds-tools-{version}.tgz .build/ds-tools/install.stamp
   reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
-          scripts/js/check.py scripts/dsdb/check.py scripts/release/notices_check.py builds/ds-tools-{version}.tgz
+          scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py scripts/release/notices_check.py builds/ds-tools-{version}.tgz
           tools/dsdb/npm/README.md bindings/js/npm/README.md scripts/release/package_metadata.py
   makes   .build/ds-tools/install.stamp
 
@@ -2627,7 +2646,7 @@ step ds-lang-ds
   require amd64 linux emscripten3.1.74 py3.12
   run     python3 scripts/release/ds_tools_build.py pack-binding {version} builds/ds_dsc-{version}.tgz builds
   reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
-          scripts/js/check.py scripts/dsdb/check.py runtime/docker/node-release-keys.asc
+          scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py runtime/docker/node-release-keys.asc
           runtime/docker/ds-check.Dockerfile
           scripts/dsdb/pack.mjs
           bindings/js/package.json bindings/js/npm/README.md bindings/js/lib/*.js bindings/js/src/*.c
@@ -2649,9 +2668,71 @@ step ds-lang-ds-install
   require amd64 linux emscripten3.1.74 py3.12
   run     python3 scripts/release/ds_tools_build.py install-binding {version} builds/ds-lang-ds-{version}.tgz .build/ds-lang-ds/install.stamp
   reads   scripts/release/ds_tools_build.py scripts/release/js_build.py scripts/release/js_dsc_build.py
-          scripts/js/check.py scripts/dsdb/check.py scripts/release/notices_check.py builds/ds-lang-ds-{version}.tgz
+          scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py scripts/release/notices_check.py builds/ds-lang-ds-{version}.tgz
           tools/dsdb/npm/README.md bindings/js/npm/README.md scripts/release/package_metadata.py
   makes   .build/ds-lang-ds/install.stamp
 
 extend src-bundle
   reads .build/ds-lang-ds/install.stamp
+
+# ── @ds-lang/ds's platform packages: one native build each ──────────────────
+#
+# One step per entry of scripts/dsdb/pack.mjs's PLATFORMS, which @ds-lang/ds
+# lists in `optionalDependencies` so npm installs the one that fits: `ds.node`
+# linked with its libds row's archive and the vendored set, hardened as the row
+# is and held to it by hardening_check, the row's `dsc` beside it with the
+# standard library, packed, and tested as packed
+# (scripts/release/js_native_build.py). Each is built on its row's host and in
+# the image its row's wheel is, and runs @ds-lang/ds's suite on the Node that
+# image carries.
+step ds-lang-ds-linux-x64
+  tool    sh
+  require amd64 gcc14.2 py3.12 wheel
+  run     python3 scripts/release/js_native_build.py {version} linux-x64 builds builds/ds-lang-ds-linux-x64.junit.xml
+  env     DS_VENDORED=1
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=-fcf-protection=full
+  env     DS_WHEEL_ROW=linux-glibc-amd64
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-glibc-amd64/libds.a
+  reads   scripts/release/js_native_build.py scripts/release/js_build.py scripts/release/_release_paths.py
+          scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py scripts/dsdb/pack.mjs
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py
+          scripts/release/hardening_check.py scripts/release/release_dsc.py
+          scripts/build/ds-version.py VERSION
+          vendor-glibc-amd64.stamp @libds_build
+          .build/libds-release/linux-glibc-amd64/libds.a
+          bindings/js/package.json bindings/js/npm/README.md bindings/js/src/*.c
+          bindings/js/lib/*.js bindings/js/test/*.mjs bindings/js/test/fixtures/*.ds
+          runtime/src/bindings/*.h
+          LICENSE THIRD_PARTY_NOTICES.md stdlib/**/*.ds
+          .build/mdsc-release/amd64/dsc
+  env     DS_RELEASE_DSC=.build/mdsc-release/amd64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-lang-ds-linux-x64-{version}.tgz builds/ds-lang-ds-linux-x64.junit.xml
+  report  junit builds/ds-lang-ds-linux-x64.junit.xml
+
+step ds-lang-ds-linux-arm64
+  tool    sh
+  require arm64 gcc14.2 py3.12 wheel
+  run     python3 scripts/release/js_native_build.py {version} linux-arm64 builds builds/ds-lang-ds-linux-arm64.junit.xml
+  env     DS_VENDORED=1
+  env     DS_ROW_HARDEN=portable
+  env     DS_ROW_CFI=-mbranch-protection=standard
+  env     DS_WHEEL_ROW=linux-glibc-arm64
+  env     DS_LIBDS_ARCHIVE=.build/libds-release/linux-glibc-arm64/libds.a
+  reads   scripts/release/js_native_build.py scripts/release/js_build.py scripts/release/_release_paths.py
+          scripts/js/check.py scripts/js/fetch.lock scripts/dsdb/check.py scripts/dsdb/pack.mjs
+          scripts/release/buildlib.py scripts/release/harness.lock scripts/vendor/vendor.py
+          scripts/release/hardening_check.py scripts/release/release_dsc.py
+          scripts/build/ds-version.py VERSION
+          vendor-glibc-arm64.stamp @libds_build
+          .build/libds-release/linux-glibc-arm64/libds.a
+          bindings/js/package.json bindings/js/npm/README.md bindings/js/src/*.c
+          bindings/js/lib/*.js bindings/js/test/*.mjs bindings/js/test/fixtures/*.ds
+          runtime/src/bindings/*.h
+          LICENSE THIRD_PARTY_NOTICES.md stdlib/**/*.ds
+          .build/mdsc-release/arm64/dsc
+  env     DS_RELEASE_DSC=.build/mdsc-release/arm64/dsc
+  env     DS_RELEASE_DSC_FULLY_STATIC=1
+  makes   builds/ds-lang-ds-linux-arm64-{version}.tgz builds/ds-lang-ds-linux-arm64.junit.xml
+  report  junit builds/ds-lang-ds-linux-arm64.junit.xml

@@ -53,7 +53,7 @@ series Reading.level:
     p100 sliding 10_min
 ```
 
-*(Spec: [LSER.16.4.1], [LSER.17.6], [LSER.18.1])*
+*(Spec: [LSER.16.4.1], [LSER.17.6], [LSER.17.8])*
 
 ## Vocabulary
 

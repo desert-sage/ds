@@ -1,0 +1,11 @@
+{
+    "id": "LGRA.5.7a.4_depth_17_refused",
+    "category": "compiler",
+    "scenario": "[LGRA.5.7a.4]: `depth(S) <= 16`, where `depth` is 0 for a schema with no fact-reference slot and otherwise one more than the deepest schema its slots name. Eighteen schemas `S0` .. `S17`, `S0` with no reference and each `Si` with one slot `r` naming `S(i-1)`, so `depth(S17)` = 17. The compiler refuses the program with DS_VALIDATE_FACT_REF_UNBOUNDED at `S17`, the one schema past the bound, naming the depth. The control is `LGRA.5.7a.4_depth_16_compiles`, the same chain to `S16`; a bound off by one refuses one of the two. PATH PINNED: dsc.driver's `after_resolve` into dsc.cycle's `lgra_5_7a_4_fact_refs`, where `ref_measure` computes each schema's depth once, memoised, and `lgra_5_7a_4_judge` compares it with 16.",
+    "rules_ds": "schema S0 scope logical:\n    id: Int key\n\nschema S1 scope logical:\n    id: Int key\n    r: S0 mutable\n\nschema S2 scope logical:\n    id: Int key\n    r: S1 mutable\n\nschema S3 scope logical:\n    id: Int key\n    r: S2 mutable\n\nschema S4 scope logical:\n    id: Int key\n    r: S3 mutable\n\nschema S5 scope logical:\n    id: Int key\n    r: S4 mutable\n\nschema S6 scope logical:\n    id: Int key\n    r: S5 mutable\n\nschema S7 scope logical:\n    id: Int key\n    r: S6 mutable\n\nschema S8 scope logical:\n    id: Int key\n    r: S7 mutable\n\nschema S9 scope logical:\n    id: Int key\n    r: S8 mutable\n\nschema S10 scope logical:\n    id: Int key\n    r: S9 mutable\n\nschema S11 scope logical:\n    id: Int key\n    r: S10 mutable\n\nschema S12 scope logical:\n    id: Int key\n    r: S11 mutable\n\nschema S13 scope logical:\n    id: Int key\n    r: S12 mutable\n\nschema S14 scope logical:\n    id: Int key\n    r: S13 mutable\n\nschema S15 scope logical:\n    id: Int key\n    r: S14 mutable\n\nschema S16 scope logical:\n    id: Int key\n    r: S15 mutable\n\nschema S17 scope logical:\n    id: Int key\n    r: S16 mutable\n\nrule r:\n    S17\n->\n    log info \"x\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_FACT_REF_UNBOUNDED",
+        "message_contains": ["S17", "17 deep"]
+    }
+}

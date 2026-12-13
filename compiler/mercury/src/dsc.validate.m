@@ -103,6 +103,7 @@ validate_file(RF, Result) :-
     list.foldl(lopq_10_1_representation, File ^ af_decls, [], RevOpaqueRepr),
     list.foldl(lgra_9_8_3_json_refused, File ^ af_decls, [], RevJson),
     list.foldl(lgra_2_9_6_7_no_site_strings, File ^ af_decls, [], RevNoSite),
+    list.foldl(lgra_2_9_4_unit_label, File ^ af_decls, [], RevLabels),
     lexp_7_3b_actions(RF, ActionErrors),
     lcrs_4_3_3_call_response_retired(RF, SiblingResponseErrors),
     lcyc_3_1_rule_graph(RF, CycleErrors),
@@ -117,7 +118,7 @@ validate_file(RF, Result) :-
         ++ reverse(RevKeywords)
         ++ reverse(RevConstStrings) ++ ConstErrors
         ++ UnitDeclErrors ++ reverse(RevOpaqueRepr) ++ reverse(RevJson)
-        ++ reverse(RevNoSite)
+        ++ reverse(RevNoSite) ++ reverse(RevLabels)
         ++ ActionErrors ++ SiblingResponseErrors
         ++ CycleErrors ++ DialectErrors ++ SeriesErrors
         ++ NolinscanErrors,
@@ -1949,6 +1950,8 @@ bound_let_names(alb_simple(Id, _, _, _)) = [Id].
 bound_let_names(alb_capture(Ids, _, _)) = Ids.
 
     % The call/emit control-plane modifiers [LLEX.9.7] gives its own code.
+    % Each with `_` appended is no reserved word, and the refusal's hint offers
+    % that name; test_dsc compiles all four at each kind of naming site.
     %
     %@helper
 :- pred control_plane_modifier(string::in) is semidet.
@@ -1995,7 +1998,8 @@ llex_9_5_name(Site - Id, !Errors) :-
             "`" ++ Word ++ "` is an engine control-plane modifier and cannot "
                 ++ "be a " ++ site_name(Site) ++ " name ([LLEX.9.5])"),
             "a call or emit site reads it as the modifier first, so a value "
-                ++ "under this name would be silently dropped -- rename it")
+                ++ "under this name would be silently dropped -- rename it, "
+                ++ "e.g. `" ++ Word ++ "_`")
             | !.Errors]
     else if llex_9_6_reserved_word(Word, By) then
         !:Errors = [reserved_row(Site, Id, By) | !.Errors]
@@ -3311,7 +3315,7 @@ rule_errors(RF, Rule, Scope) = Errors :-
     list.foldl(ladp_8_2_3_service(RF), rule_actions(Rule), [], RevServices),
     llet_12_3_forward_refs(Rule, ForwardRefs),
     inert_interpolation(Rule, Inert),
-    list.foldl(lgra_2_9_6_8_cached_key(Env), rule_expressions(Rule),
+    list.foldl(lgra_10_3_7_cached_read_key, rule_expressions(Rule),
         [], RevCachedKeys),
     lgra_2_9_6_9_interp_unsupported(Scope, Rule, InterpUnsupported),
     list.foldl(
@@ -5878,48 +5882,31 @@ lrst_1_5_1_segment(Env, Pos, Path, !Errors) :-
         true
     ).
 
-    %@spec [LGRA.2.9.6.8]
-:- pred lgra_2_9_6_8_cached_key(type_env::in, lgra_9_3_1_expr::in,
-                                list(diagnostic)::in, list(diagnostic)::out)
+    % A read key is a literal on the terms a write key is: a `STRING_LIT` with
+    % no interpolation site. Any other key is refused at the read, naming
+    % `cached`, in a `where` or a `let` alike. A key with a site is this refusal
+    % alone: `inert_interpolation` skips the string under `cached`.
+    %
+    %@spec [LGRA.10.3.7]
+:- pred lgra_10_3_7_cached_read_key(lgra_9_3_1_expr::in,
+                                    list(diagnostic)::in, list(diagnostic)::out)
     is det.
 
-lgra_2_9_6_8_cached_key(Env, Expr, !Errors) :-
+lgra_10_3_7_cached_read_key(Expr, !Errors) :-
     ( if
-        Expr = ex_call(ex_name(Callee), [ex_string(Text, Pos) | _], _),
-        Callee ^ id_name = "cached"
+        Expr = ex_call(ex_name(Callee), [Key | _], _),
+        Callee ^ id_name = "cached",
+        not lgra_10_3_7_string_lit(Key)
     then
-        list.foldl(cached_key_segment(Env, Pos),
-            interp_site_paths(string.to_char_list(Text)), !Errors)
+        !:Errors = [with_hint(error_at(dv_dynamic_ident_kwarg, Callee ^ id_pos,
+            "`cached`: the key is given a value computed at the firing, and a "
+                ++ "cache key is a literal ([LGRA.10.3.7])"),
+            "write the key itself, as a string with no `{...}`; data kept per "
+                ++ "entity is a fact keyed by the entity") | !.Errors]
     else
         true
     ),
-    list.foldl(lgra_2_9_6_8_cached_key(Env), expr_children(Expr), !Errors).
-
-    %@helper
-:- pred cached_key_segment(type_env::in, pos::in, list(char)::in,
-                           list(diagnostic)::in, list(diagnostic)::out) is det.
-
-cached_key_segment(Env, Pos, Path, !Errors) :-
-    ( if
-        interp_path(Path, Leading),
-        interp_binding(Env, Leading),
-        Segments = string.split_at_char('.', string.from_char_list(Path)),
-        interp_access(Pos, Segments, Expr),
-        ( json_subpath(Env, Expr)
-        ; type_of_expr(Env, Expr) = ty_known(Known),
-          Known ^ dt_null = nullable
-        )
-    then
-        !:Errors = [with_hint(error_at(dv_interp_nullable_key, Pos,
-            "`{" ++ string.from_char_list(Path) ++ "}` in a `cached(...)` "
-                ++ "key can be absent, and an absent segment renders as the "
-                ++ "empty string, so two entities would share one cache entry "
-                ++ "([LGRA.2.9.6.8])"),
-            "key on a non-nullable slot")
-            | !.Errors]
-    else
-        true
-    ).
+    list.foldl(lgra_10_3_7_cached_read_key, expr_children(Expr), !Errors).
 
     %@helper
 :- func lrst_1_5_softfail(pos, string) = diagnostic.
@@ -8439,6 +8426,26 @@ lgra_2_9_4_check_escapes(Text, Pos, !Errors) :-
         true
     ).
 
+    % A unit's `label` is a string literal the compiler decodes, so its escapes
+    % are judged as any string's, at the label. A docstring is not decoded and
+    % is not read here: it is carried as written ([RDSC.14.4.3]).
+    %
+    %@spec [LGRA.2.9.4]
+:- pred lgra_2_9_4_unit_label(ast_decl::in,
+                              list(diagnostic)::in, list(diagnostic)::out) is det.
+
+lgra_2_9_4_unit_label(Decl, !Errors) :-
+    ( if
+        Decl = ad_unit(Unit),
+        ( Unit = au_scalar(_, _, yes(Label), _, _)
+        ; Unit = au_symbol(_, _, _, yes(Label), _, _, _, _)
+        )
+    then
+        lgra_2_9_4_check_escapes(Label ^ ul_text, Label ^ ul_pos, !Errors)
+    else
+        true
+    ).
+
 %-----------------------------------------------------------------------------%
 % String interpolation
 %-----------------------------------------------------------------------------%
@@ -8708,8 +8715,8 @@ leaf_phrase(Leaf) =
     else "this value's type"
     ).
 
-    % A string directly under `cached` is eligible, so it is skipped here; its
-    % segments are `lgra_2_9_6_8_cached_key`'s.
+    % A string directly under `cached` is skipped here: a key with a site is
+    % `lgra_10_3_7_cached_read_key`'s refusal alone ([LGRA.10.3.7]).
     %
     %@helper
 :- pred inert_interpolation(ast_rule::in, list(diagnostic)::out) is det.

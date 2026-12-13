@@ -15,8 +15,11 @@ byte-identical to the native `dsc` over the corpora:
   cannot see a defect that only a 32-bit `int` has, and the second corpus is
   the check that would;
 - and over one program of SCALE_BYTES or more, which neither corpus comes
-  near: the wasm32 grade has no collector and a fixed heap. One of
-  OVERFLOW_BYTES, past that heap, must fail with "heap overflow".
+  near: the wasm32 grade has no collector, so a compile holds all it allocates
+  in one heap. The scale program is past the runtime's own heap, so it must
+  fail with "heap overflow" at that heap and compile at the one the runner
+  sizes for it. One of OVERFLOW_BYTES, past the runtime's own heap, must fail
+  with "heap overflow".
 
 THE wasm32 COMPILER IS mercury.build's: its
 `mercury-wasm32-*` steps compile the foreign units and link `dsc_cli` on
@@ -75,10 +78,9 @@ DEFAULT_TARGET = "wasm32"
 # (bindings/js/JS_STYLE.md JS.1), and the wasm release rows' smoke Node.
 EMSDK_NODE = "/emsdk/node/20.18.0_64bit/bin/node"
 
-# The same pin runtime/docker/ds-base.Dockerfile enforces for the native
-# install: the cross build must be the SAME Mercury.
-MERCURY = ("22.01.8", "https://dl.mercurylang.org/release/mercury-srcdist-22.01.8.tar.gz",
-           "a097e8cc8eca0152ed9527c1caf73e5c9c83f6ada1d313a25b80fe79072fbad8")
+# Mercury's source distribution is scripts/js/fetch.lock's [mercury]: the
+# version runtime/docker/ds-base.Dockerfile installs natively, since the cross
+# build must be the SAME Mercury.
 GRADE = "hlc"
 
 # `hlc`'s fixed heap is checked, so a compile past it fails with "heap
@@ -89,10 +91,8 @@ GRADE = "hlc"
 HEAP_CHECK = "-DMR_CHECK_FOR_OVERFLOW"
 
 # --target wasm64 only: Emscripten's MEMORY64 output refuses to start on
-# Node < 23, and emsdk ships 20. Node 24, verified as ds-check verifies its
-# Node.
-NODE24 = ("v24.21.0", "node-v24.21.0-linux-x64.tar.xz",
-          "fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6")
+# Node < 23, and emsdk ships 20. Node 24 is scripts/js/fetch.lock's [node],
+# verified as ds-check verifies its Node.
 
 # README.cross's configure answers, for wasm32- and wasm64-unknown-emscripten
 # alike: emcc is clang; the LLDS-only answers are "no".
@@ -115,12 +115,13 @@ EMSCRIPTEN_CV = {
 # wasm32's: -lc++ -lc++abi, since ds_re2.o and RE2 are C++ and mmc links with
 # $CC. The stack is raised because the hlc grade recurses on the C stack.
 # EXIT_RUNTIME flushes Mercury's stdout at exit. --profiling-funcs keeps names
-# in wasm stack traces. FS and callMain are what the runner drives.
+# in wasm stack traces. FS and callMain are what the runner drives, and ENV is
+# where it sets MERCURY_OPTIONS, the heap a run is given.
 LDFLAGS = " ".join([
     "-lc++", "-lc++abi", "-sALLOW_MEMORY_GROWTH=1", "-sMAXIMUM_MEMORY=4GB",
     "-sSTACK_SIZE=67108864", "-sINITIAL_MEMORY=134217728", "-sEXIT_RUNTIME=1",
     "-sMODULARIZE=1", "-sEXPORT_ES6=1", "-sEXPORT_NAME=createDsc", "-sINVOKE_RUN=0",
-    "-sENVIRONMENT=web,worker,node", "-sEXPORTED_RUNTIME_METHODS=callMain,FS",
+    "-sENVIRONMENT=web,worker,node", "-sEXPORTED_RUNTIME_METHODS=callMain,FS,ENV",
     "--profiling-funcs",
 ])
 
@@ -297,8 +298,8 @@ def native_inputs(out_tar: Path) -> None:
 # `compile_as_written` ([LDIA.2.10.1]), its `libraries` in memory, the standard
 # library if it says `stdlib`, and nothing beside it for a `.dsrt` lookup to
 # find. Here the same compile is posed to `dsc`: `-d` for each harness dialect,
-# `use default` first by `as_program`'s rule, the libraries written under a
-# directory `-L` names, and the standard library the one each compiler has
+# `use default` first by `as_program`'s rule, the libraries written under the
+# directories `-L` names, and the standard library the one each compiler has
 # beside it ([RCLI.1.11]). A `dsc_equivalent` fixture's second source
 # is compiled too, as `<id>@equivalent`. Both compilers are handed the same argv
 # and the same bytes, so whether this pose is exactly the harness's decides
@@ -338,12 +339,17 @@ def compiler_reference(dsc: Path) -> None:
             argv += ["-d", str(d.relative_to(ROOT))]
         libs = fx.get("libraries")
         if isinstance(libs, dict) and libs:
-            lib = LIBS / fid
-            for name, text in libs.items():
-                f = lib / (name.replace(".", "/") + ".ds")
-                f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text(text, encoding="utf-8")
-            argv += ["-L", str(lib.relative_to(ROOT))]
+            # [RCTS.1.2.35]: a name mapped to an array has its n-th source in
+            # the n-th directory of the search path.
+            depth = max(len(t) if isinstance(t, list) else 1 for t in libs.values())
+            dirs = [LIBS / (fid if n == 1 else f"{fid}@{n}") for n in range(1, depth + 1)]
+            for name, texts in libs.items():
+                for lib, text in zip(dirs, texts if isinstance(texts, list) else [texts]):
+                    f = lib / (name.replace(".", "/") + ".ds")
+                    f.parent.mkdir(parents=True, exist_ok=True)
+                    f.write_text(text, encoding="utf-8")
+            for lib in dirs:
+                argv += ["-L", str(lib.relative_to(ROOT))]
         # No `-L stdlib` for a fixture's `stdlib` key: both compilers have the
         # library beside them on every compile ([RCLI.1.11]).
         sources = [(fid, src)]
@@ -371,15 +377,17 @@ def compiler_reference(dsc: Path) -> None:
 
 
 # A program of a size the wasm32 `dsc` must compile. Grade `hlc` has no
-# collector: every allocation comes from one fixed heap zone, 32 MB on wasm32,
-# and nothing is freed. The redzone's mprotect is a no-op on wasm, so without
-# the heap check a compile past the zone would overwrite memory silently. Both
-# corpora are small programs and cannot reach it. This one is large, in a
-# demanding shape: logical schemas with a docstring, and rules joining two of
-# them, in a library the program imports.
+# collector: every allocation comes from one heap zone, the runtime's own 32 MB
+# on wasm32 unless the runner gives a run more, and nothing is freed. The
+# redzone's mprotect is a no-op on wasm, so without the heap check a compile
+# past the zone would overwrite memory silently. Both corpora are small
+# programs and cannot reach it. This one is large, past the runtime's own heap,
+# so the gate holds it to failing there and compiling at the heap the runner
+# sizes for it: in a demanding shape, logical schemas with a docstring and
+# rules joining two of them, in a library the program imports.
 
 SCALE = WORK / "ref-scale"
-SCALE_BYTES = 140_000
+SCALE_BYTES = 400_000
 
 _SCALE_DOC = ("A relation projected from the validated layer, keyed as the table is. "
               "Every slot is non-nullable: a fact nobody observed has no row, and a "
@@ -447,8 +455,9 @@ def scale_reference(dsc: Path) -> None:
 
 
 # The negative fixture of the heap check: a program far past what the
-# wasm32 `dsc`'s fixed heap holds, which must END THE COMPILE WITH "heap
-# overflow" -- a non-zero exit, that message, and no artefact. Without
+# wasm32 `dsc`'s own heap holds, which the gate runs at that heap and which
+# must END THE COMPILE WITH "heap overflow" -- a non-zero exit, that message,
+# and no artefact. Without
 # `MR_CHECK_FOR_OVERFLOW` in the cross Mercury and in `dsc_cli`'s own C, it
 # writes past the heap instead and traps, hangs or answers. At least
 # OVERFLOW_BYTES of source, some six times the limit when this was written;
@@ -492,14 +501,16 @@ def emsdk_version() -> str:
 def node24(cache: Path) -> Path:
     """Node 24, verified: SHASUMS256.txt's signature against the committed
     keyring (the nine keys ds-check pins), then the tarball against the signed
-    digest and the digest pinned here. Cached once verified."""
-    ver, tarball, digest = NODE24
+    digest and the digest pinned in fetch.lock. Cached once verified."""
+    pins = js_check().fetch_pins("node")
+    ver = pins.version
+    address, digest = pins.files["linux-x64"]
+    base, tarball = address.rsplit("/", 1)
     home = cache / f"node-{ver}"
     node = home / "bin" / "node"
     stamp = home / ".verified"
     if stamp.exists() and stamp.read_text() == f"{ver} {digest}\n":
         return node
-    base = f"https://nodejs.org/dist/{ver}"
     work = WORK / "node24"
     if work.exists():
         shutil.rmtree(work)
@@ -559,15 +570,17 @@ def mercury_cross(cache: Path, target: str) -> Path:
     configure = ["sh", "configure", "--build=x86_64-pc-linux-gnu", f"--host={target}-unknown-emscripten",
                  f"--with-cc={cc}", f"--enable-libgrades={GRADE}", f"--with-default-grade={GRADE}",
                  "--disable-gc-mmap", "--disable-gc-munmap"]
-    key = hashlib.sha256(json.dumps([MERCURY, GRADE, emsdk_version(), target, configure[1:],
-                                     EMSCRIPTEN_CV, patches.BOEHM_NOOP, patches.GUARDS,
-                                     HEAP_CHECK]).encode()).hexdigest()[:16]
-    prefix = cache / f"mercury-{MERCURY[0]}-{target}-{GRADE}-{key}"
+    pins = js_check().fetch_pins("mercury")
+    address, sha256 = pins.files["srcdist"]
+    key = hashlib.sha256(json.dumps([pins.version, sha256, GRADE, emsdk_version(), target,
+                                     configure[1:], EMSCRIPTEN_CV, patches.BOEHM_NOOP,
+                                     patches.GUARDS, HEAP_CHECK]).encode()).hexdigest()[:16]
+    prefix = cache / f"mercury-{pins.version}-{target}-{GRADE}-{key}"
     if (prefix / ".ok").exists():
         print(f"  cached  {prefix.name}", flush=True)
         return prefix
-    say(f"cross-build Mercury {MERCURY[0]} for {target}, grade {GRADE} (once per key)")
-    tgz = fetch(MERCURY[1], MERCURY[2], cache / Path(MERCURY[1]).name)
+    say(f"cross-build Mercury {pins.version} for {target}, grade {GRADE} (once per key)")
+    tgz = fetch(address, sha256, cache / address.rsplit("/", 1)[1])
     src = WORK / "mercury-src"
     if src.exists():
         shutil.rmtree(src)
@@ -691,8 +704,9 @@ def build_dsc(target: str, prefix: Path, re2: list[str], modules: Path, include:
 
 def js_check():
     """scripts/js/check.py, loaded by path under the name js_build.py
-    gives it: `check` is a common module name. Only `package` loads it, so
-    `native-inputs` reads nothing of it."""
+    gives it: `check` is a common module name. `package` and the wasm64
+    build's pins load it, with its fetch.lock, so `native-inputs` reads
+    neither."""
     import importlib.util
     if "js_check" in sys.modules:
         return sys.modules["js_check"]

@@ -597,6 +597,11 @@
                             % entry whose fact a handler withdrew stays; the drain
                             % finds the id no longer live.
 
+                en_fault_pump :: maybe(set(fault_site_key)),
+                            % [LERR.9.5]: the sites that have asserted a fault
+                            % fact during the pump in progress, which assert no
+                            % other until it returns; `no` between pumps.
+
                 en_fault_schemas :: list(schema_id),
                             % The two fault schemas' ids [LERR.9.4]. Their facts
                             % never count against `wm_max` [LERR.9.10].
@@ -652,7 +657,7 @@ init_engine(P) = engine(
         dialect_binding(header(P) ^ dh_sha256, header(P) ^ dh_capabilities,
             header(P) ^ dh_dialect_sha),
         set.init, no, no, 0, no,
-        lerr_9_6_handler_sites(network(P), interns(P)), map.init,
+        lerr_9_6_handler_sites(network(P), interns(P)), map.init, no,
         fault_schema_ids(schemas(P), interns(P)), 0u64, map.init,
         response_schemas_of(P),
         list.foldl(
@@ -1081,6 +1086,11 @@ seed_cache_bounded(Key, Value, Expiry, Result, Bound, !E) :-
     else if limit_breach(Value) = yes(Breach) then
         % Before `json_text`, whose recursion the depth limit bounds.
         Result = seed_json_limit(Breach),
+        Bound = no
+    else if holds_non_finite(Value) then
+        % [LGRA.5.8.10], on the bits, before any floating-point operation takes
+        % the host's float ([NDET.1.4]).
+        Result = seed_nonfinite,
         Bound = no
     else if json_text(unsigned_zeros(Value), Text) then
         % [LGRA.5.8.8]: this `Json` value's float zeros lose their sign here.
@@ -2620,11 +2630,21 @@ fault_schema(E, TypeError, Schema) :-
     % is a retract (`rc_supersede`) and a fresh assert. The events are a rule
     % `emit`'s, so the recorder writes a `FactEmit` [LERR.9.8].
     %
+    % One assertion per site per pump: a site that has asserted in the pump in
+    % progress neither replaces its fact nor asserts afresh until the pump
+    % returns. The fault is already on the stream [LERR.9.1], and nothing is
+    % emitted.
+    %
 :- pred latched_assert(schema::in, fault_site_key::in, list(ds_value)::in,
                        list(effect)::out, engine::in, engine::out) is det.
 
 latched_assert(Schema, Key, Values, Effects, !E) :-
     ( if
+        !.E ^ en_fault_pump = yes(Asserted),
+        set.member(Key, Asserted)
+    then
+        Effects = []
+    else if
         map.search(!.E ^ en_fault_latch, Key, Live),
         lookup_fact(!.E ^ en_wm, Live, LiveFact)
     then
@@ -2653,6 +2673,11 @@ insert_fault_fact(Schema, Key, Values, Effects, !E) :-
     ( if ( Result = inserted(Id) ; Result = replaced(_, Id) ) then
         !E ^ en_wm := WM,
         !E ^ en_fault_latch := map.set(!.E ^ en_fault_latch, Key, Id),
+        ( if !.E ^ en_fault_pump = yes(Asserted) then
+            !E ^ en_fault_pump := yes(set.insert(Asserted, Key))
+        else
+            true
+        ),
         settle_fact_split(asserted(Id), Faults, Cascade, !E),
         Effects = Faults ++ Cascade ++
             [eff_event(se_fact_assert(Id, Schema ^ s_id, Values, no)),
@@ -2757,7 +2782,10 @@ pump_unstamped(Budget, Effects, !E) :-
         % [NLFC.9.5]: refused before its step, the engine left as it was.
         Effects = [eff_pump_status(ps_time_range)]
     else
-        pump_live(Budget, Effects, !E)
+        % [LERR.9.5]: the pump's sites, from its sample to its last drain.
+        !E ^ en_fault_pump := yes(set.init),
+        pump_live(Budget, Effects, !E),
+        !E ^ en_fault_pump := no
     ).
 
 :- pred pump_live(fire_budget::in, list(effect)::out,
@@ -3354,7 +3382,8 @@ nfct_1_4_6_convert(Schema, Index, Direction, In, Outcome, Effects, !E) :-
             ( if not nfct_2_3_unit_kind(Common ^ sc_kind, In) then
                 Outcome = uo_kind_mismatch,
                 Effects = []
-            else if In = float(F), float.is_nan(F) then
+            else if In = float(F), float_nan(F) then
+                % On the bits ([NDET.1.4]).
                 Outcome = uo_nan,
                 Effects = []
             else

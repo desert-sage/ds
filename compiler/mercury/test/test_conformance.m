@@ -7,9 +7,8 @@
 % expected outcome, named by the clause it pins. It runs in the `compiler`
 % gate, against the compiler built from the branch under test.
 %
-% Every name in the index must open and parse, and every fixture must pass or
-% be deprecated, or the run fails. Every outcome but `pass` and `deprecated`
-% is a failure.
+% Every name in the index must open and parse, and every fixture must pass,
+% or the run fails. Every outcome but `pass` is a failure.
 %-----------------------------------------------------------------------------%
 
 :- module test_conformance.
@@ -69,8 +68,8 @@
                 mf_why    :: string
             ).
 
-    % The format check both suites run on every fixture that is not
-    % deprecated, before they compile it:
+    % The format check both suites run on every fixture, before they compile
+    % it:
     %
     %   * [RCTS.1.2.1]: no object in it, at any depth, repeats a member name.
     %     `Repeats` is every repeat `rcts_1_2_1_parse_corpus_json` reported,
@@ -81,6 +80,11 @@
     %   * [RCTS.1.2.7]: an `expect.kind`, a string, since a harness must fail
     %     a fixture whose kind it does not evaluate;
     %   * [RCTS.1.2.15]: a `malformed_fixture` carries `expect.reason`, a string;
+    %   * [RCTS.1.2.12]: no `deprecated` member, whatever its value;
+    %   * [RCTS.1.2.13]: `libraries` is an object of sources, or of arrays of
+    %     two or more sources on a `compiler` fixture's `compile_ok` or
+    %     `compile_error`;
+    %   * [RCTS.1.2.35]: `files`, and a fixture compiled from files;
     %   * [RCTS.1.2.13], [RCTS.1.2.14]: the libraries it compiles against -- its
     %     own `libraries`, then the standard library. A name both supply is
     %     malformed, and so is a `stdlib` key, whatever its value.
@@ -122,6 +126,9 @@
 :- import_module dsc.yaml.
 
 :- import_module field_order_walk.
+    % Used, not imported: its `run` is this module's `run`'s namesake. Read
+    % for `misplaced_fields` alone, the placement checks both suites make.
+:- use_module test_behave.
 
 :- import_module assoc_list.
 :- import_module bitmap.
@@ -143,9 +150,6 @@
             % The fixture's expectation was met: `compile_ok` and we compiled,
             % or `compile_error` and we raised its code.
 
-    ;       oc_deprecated
-            % [RCTS.1.2.12]: deprecated. Recorded, not run.
-
     ;       oc_stopped
             % `lex` / `layout` / `parse` refused it.
 
@@ -160,6 +164,11 @@
             % Refused with the code the fixture names, but not on its
             % `expected_line` ([RCTS.1.2.34]): the same code, raised somewhere
             % other than the construct the fixture is about.
+
+    ;       oc_wrong_message
+            % Refused with the code the fixture names, but by no refusal
+            % carrying it that says each string of `message_contains`
+            % ([RCTS.1.2.37]).
 
     ;       oc_accepted
             % Compiled a fixture expecting an error -- a check we do not have.
@@ -191,11 +200,11 @@
 :- func outcome_name(outcome) = string.
 
 outcome_name(oc_pass) = "pass".
-outcome_name(oc_deprecated) = "deprecated".
 outcome_name(oc_stopped) = "stopped".
 outcome_name(oc_rejected) = "rejected".
 outcome_name(oc_wrong_code) = "wrong-code".
 outcome_name(oc_wrong_line) = "wrong-line".
+outcome_name(oc_wrong_message) = "wrong-message".
 outcome_name(oc_accepted) = "accepted".
 outcome_name(oc_wrong_artefact) = "wrong-artefact".
 outcome_name(oc_unknown_kind) = "unknown-kind".
@@ -245,11 +254,14 @@ run(Pass, Fail, !IO) :-
         format_self_test(Ta, Tb, !IO),
         expected_line_self_test(Registry, Stdlib, FoTable, Tb, Tc, !IO),
         also_raises_self_test(Registry, Stdlib, FoTable, Tc, Td, !IO),
-        test_cases_self_test(Registry, Td, T0, !IO),
+        message_contains_self_test(Registry, Stdlib, FoTable, Td, Te, !IO),
+        test_cases_self_test(Registry, Te, T0, !IO),
         list.foldl(report_dialect_error, DialectErrors, !IO),
         check("the harness dialects are staged and register",
             ( if DialectErrors = [] then yes else no ), T0, T1, !IO),
-        report(Names, Results, T1, T, !IO),
+        compiler_category_self_test(T1, T2, !IO),
+        corpus_files_check(Names, T2, T3, !IO),
+        report(Names, Results, T3, T, !IO),
         Pass = T ^ t_pass,
         Fail = T ^ t_fail
     ).
@@ -351,6 +363,202 @@ fixture_mode(Fixture) =
         as_though("default")
     ).
 
+    % The `compiler` category's file rules, which this suite alone reads:
+    % retired fixtures included, since each rule is about the file and not
+    % about running it, as `test_conformance.py`'s whole-corpus tests hold
+    % the categories `runner.py` reads.
+    %
+    %   * [RCTS.1.2.2]: `id` is the file name without `.json`;
+    %   * [RCTS.1.2.3]: `category` is `compiler`, its directory;
+    %   * [RCTS.1.2.1]: one JSON object, naming each member once, with the
+    %     fields it must carry;
+    %   * [RCTS.1.2.14]: no `stdlib` key.
+    %
+    % A `malformed_fixture` breaking one of these on purpose is not held to
+    % the rule it pins.
+    %
+:- pred corpus_files_check(list(string)::in, tally::in, tally::out,
+                           io::di, io::uo) is det.
+
+corpus_files_check(Names, !T, !IO) :-
+    list.foldl2(file_rule_breaks, Names, [], RevBad, !IO),
+    Bad = list.reverse(RevBad),
+    list.foldl(report_file_rule_break, first_n(10, Bad), !IO),
+    check(string.format("RCTS.1.2.2:every compiler fixture, retired ones "
+            ++ "included, is named, filed and written as one (%d are not)",
+            [i(list.length(Bad))]),
+        ( if Bad = [] then yes else no ), !T, !IO).
+
+:- pred report_file_rule_break(string::in, io::di, io::uo) is det.
+
+report_file_rule_break(Break, !IO) :-
+    io.format("    %s\n", [s(Break)], !IO).
+
+    % Each rule of `corpus_files_check` the fixture `Name` breaks, prefixed
+    % with its name. A name that does not open is `report`'s to fail.
+    %
+:- pred file_rule_breaks(string::in, list(string)::in, list(string)::out,
+                         io::di, io::uo) is det.
+
+file_rule_breaks(Name, !Bad, !IO) :-
+    io.read_named_file_as_string("conformance/" ++ Name, Res, !IO),
+    (
+        Res = error(_)
+    ;
+        Res = ok(Text),
+        rcts_1_2_1_parse_corpus_json(Text, Parsed, Repeats),
+        (
+            Parsed = json_error(_, _),
+            !:Bad = [Name ++ ": [RCTS.1.2.1] not one JSON object" | !.Bad]
+        ;
+            Parsed = json_ok(Fixture),
+            Breaks = file_rule_breaks_of(Name, Repeats, Fixture),
+            !:Bad = list.reverse(list.map((func(B) = Name ++ ": " ++ B),
+                Breaks)) ++ !.Bad
+        )
+    ).
+
+    % The rules of `corpus_files_check` the fixture read from the file `Name`
+    % breaks, each led by its clause in brackets; `Repeats` are the member
+    % names its parse found repeated.
+    %
+:- func file_rule_breaks_of(string, list(string), json) = list(string).
+
+file_rule_breaks_of(Name, Repeats, Fixture) = Breaks :-
+    Stem = ( if string.remove_suffix(Name, ".json", S) then S else Name ),
+    Pinned = ( if
+        member_object(Fixture, "expect", Expect),
+        member_string(Expect, "kind", "malformed_fixture"),
+        member_string(Expect, "reason", R)
+    then R else "" ),
+    ( if Pinned = "RCTS.1.2.1" then
+        FormBreaks = []
+    else if Repeats = [_ | _] then
+        FormBreaks = ["[RCTS.1.2.1] an object repeats the member name(s) "
+            ++ string.join_list(", ", list.sort_and_remove_dups(Repeats))]
+    else if rcts_1_2_1_shape(Fixture) = yes(Why) then
+        FormBreaks = ["[RCTS.1.2.1] " ++ Why]
+    else
+        FormBreaks = []
+    ),
+    ( if member_string(Fixture, "id", Stem) then
+        IdBreaks = []
+    else if Pinned = "RCTS.1.2.1", not member_string(Fixture, "id", _) then
+        IdBreaks = []
+    else
+        IdBreaks = ["[RCTS.1.2.2] `id` is not the file name `" ++ Stem ++ "`"]
+    ),
+    ( if
+        Pinned \= "RCTS.1.2.1",
+        rcts_1_2_3_refusal("compiler", Fixture) = yes(CategoryWhy)
+    then
+        CategoryBreaks = ["[RCTS.1.2.3] " ++ CategoryWhy]
+    else
+        CategoryBreaks = []
+    ),
+    ( if
+        Pinned \= "RCTS.1.2.14",
+        Fixture = j_object(Members),
+        lookup_member(Members, "stdlib", _)
+    then
+        StdlibBreaks = ["[RCTS.1.2.14] the fixture carries `stdlib`"]
+    else
+        StdlibBreaks = []
+    ),
+    Breaks = FormBreaks ++ IdBreaks ++ CategoryBreaks ++ StdlibBreaks.
+
+    % [RCTS.1.2.1]: why `Fixture` is not one JSON object carrying `id`,
+    % `category`, `scenario`, a `rules_ds` string and an `expect` object, or
+    % `no`: `rcts_fixture_format`'s first refusals, and `runner.py`'s
+    % `_rcts_1_2_1_shape`.
+    %
+:- func rcts_1_2_1_shape(json) = maybe(string).
+
+rcts_1_2_1_shape(Fixture) = Shape :-
+    ( if Fixture = j_object(Members) then
+        ( if
+            list.find_first_match(
+                ( pred(F::in) is semidet :- not lookup_member(Members, F, _) ),
+                ["id", "category", "scenario", "rules_ds", "expect"], Absent)
+        then
+            Shape = yes("no `" ++ Absent ++ "`")
+        else if not member_string(Fixture, "rules_ds", _) then
+            Shape = yes("`rules_ds` is not a string")
+        else if not member_object(Fixture, "expect", _) then
+            Shape = yes("`expect` is not an object")
+        else
+            Shape = no
+        )
+    else
+        Shape = yes("not one JSON object")
+    ).
+
+    % `corpus_files_check`'s rules, and `misplaced_fields` on a compiler kind,
+    % each shown able to fail and shown to stay quiet: the cases
+    % `test_conformance.py`'s whole-corpus tests held this category to while
+    % `runner.py` read it.
+    % @spec [RCTS.1.2.2]
+    %
+:- pred compiler_category_self_test(tally::in, tally::out, io::di, io::uo)
+    is det.
+
+compiler_category_self_test(!T, !IO) :-
+    Head = "{\"id\": \"X\", \"category\": \"compiler\", \"scenario\": \"\", "
+        ++ "\"rules_ds\": \"\", ",
+    Good = Head ++ "\"expect\": {\"kind\": \"compile_ok\"}",
+    Breaks = ( func(FileName, Text) = Bs :-
+        rcts_1_2_1_parse_corpus_json(Text, Parsed, Repeats),
+        ( if Parsed = json_ok(F) then
+            Bs = file_rule_breaks_of(FileName, Repeats, F)
+        else
+            Bs = ["unparsed"]
+        )
+    ),
+    Holds = ( pred(FileName::in, Text::in, Clause::in) is semidet :-
+        Breaks(FileName, Text) = [Only],
+        string.prefix(Only, "[" ++ Clause ++ "]")
+    ),
+    check("RCTS.1.2.2:a compiler fixture named, filed and written as one "
+            ++ "breaks no rule",
+        ( if Breaks("X.json", Good ++ "}") = [] then yes else no ), !T, !IO),
+    check("RCTS.1.2.2:an id that is not its file name is refused",
+        ( if Holds("Y.json", Good ++ "}", "RCTS.1.2.2") then yes else no ),
+        !T, !IO),
+    check("RCTS.1.2.3:a category that is not `compiler` is refused",
+        ( if
+            Holds("X.json", string.replace_all(Good, "\"compiler\"",
+                "\"logical\"") ++ "}", "RCTS.1.2.3")
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.1:a repeated member, or a missing field, is refused",
+        ( if
+            Holds("X.json", Good ++ ", \"x\": 1, \"x\": 1}", "RCTS.1.2.1"),
+            Holds("X.json", string.replace_all(Good, "\"rules_ds\": \"\", ",
+                "") ++ "}", "RCTS.1.2.1")
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.14:a `stdlib` key is refused, but on the vector pinning "
+            ++ "that refusal",
+        ( if
+            Holds("X.json", Good ++ ", \"stdlib\": true}", "RCTS.1.2.14"),
+            Breaks("X.json", Head ++ "\"stdlib\": true, \"expect\": "
+                ++ "{\"kind\": \"malformed_fixture\", \"reason\": "
+                ++ "\"RCTS.1.2.14\"}}") = []
+          then yes else no ), !T, !IO),
+    Misplaced = ( pred(Text::in) is semidet :-
+        rcts_1_2_1_parse_corpus_json(Text, json_ok(F), _),
+        test_behave.misplaced_fields("compile_ok", F) = yes(_)
+    ),
+    Carrying = ( func(Field) = Head ++ "\"expect\": {\"kind\": "
+        ++ "\"compile_ok\", " ++ Field ++ "}}" ),
+    check("RCTS.1.2.25:a field the clauses give other kinds fails a compiler "
+            ++ "fixture",
+        ( if
+            not Misplaced(Good ++ "}"),
+            Misplaced(Carrying("\"fault_at\": 0")),
+            Misplaced(Carrying("\"tamper\": \"last_byte\"")),
+            Misplaced(Carrying("\"wall_clock\": \"unset\"")),
+            Misplaced(Carrying("\"expected_pump_statuses\": [0]"))
+          then yes else no ), !T, !IO).
+
     % [RCTS.1.2.1]'s repeat refusal, shown able to fail and shown to come
     % first: the cases `test_conformance.py`'s
     % `test_a_repeated_member_is_refused_under_rcts_1_2_1` runs on `runner.py`.
@@ -395,6 +603,32 @@ format_self_test(!T, !IO) :-
         ( if
             malformed_fixture_result("RCTS.1.2.1", format_of(Good ++ "}"))
                 ^ r_outcome = oc_accepted
+          then yes else no ), !T, !IO),
+    % [RCTS.1.2.12]: the cases `test_conformance.py`'s `test_rcts_1_2_12__*`
+    % run on `runner.py`. The member is refused whatever its value, before
+    % [RCTS.1.2.14]'s check, and a `malformed_fixture` naming the clause
+    % passes on it.
+    Twelve = ( pred(Text12::in) is semidet :-
+        format_of(Text12) = malformed("RCTS.1.2.12", Why12),
+        Why12 = rcts_1_2_12_why
+    ),
+    check("RCTS.1.2.12:a fixture carrying `deprecated`, whatever its value, "
+            ++ "is malformed",
+        ( if
+            list.all_true(
+                ( pred(V12::in) is semidet :-
+                    Twelve(Good ++ ", \"deprecated\": " ++ V12 ++ "}")
+                ),
+                ["\"does not apply\"", "\"\"", "true", "null", "{}"]),
+            Twelve(Good ++ ", \"deprecated\": \"d\", \"stdlib\": true}")
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.12:a malformed_fixture naming it passes on the member, "
+            ++ "and the fixture without it is well formed",
+        ( if
+            malformed_fixture_result("RCTS.1.2.12",
+                format_of(Good ++ ", \"deprecated\": \"d\"}"))
+                ^ r_outcome = oc_pass,
+            format_of(Good ++ "}") = well_formed(_)
           then yes else no ), !T, !IO),
     % [RCTS.1.2.14]: the cases `test_conformance.py`'s
     % `test_rcts_1_2_14__*` run on `runner.py`. The standard library here is
@@ -485,6 +719,81 @@ format_self_test(!T, !IO) :-
                 Files("{}"))) = well_formed(_),
             format_of(Compiler("dsc_test_cases", Use, "")) = well_formed(_),
             format_of(Compiler("compile_ok", "", "")) = well_formed(_)
+          then yes else no ), !T, !IO),
+    % [RCTS.1.2.13]: `libraries` in any form but an object of sources, or of
+    % arrays of two or more where a `compiler` fixture's `compile_ok` or
+    % `compile_error` admits them. `test_conformance.py`'s
+    % `test_rcts_1_2_13__*` run the refusals on `runner.py`, where no array is
+    % admitted.
+    LibsOf = ( func(J) = ", \"libraries\": " ++ J ),
+    Thirteen = ( pred(Text::in, Named::in) is semidet :-
+        format_of(Text) = malformed("RCTS.1.2.13", Why13),
+        string.sub_string_search(Why13, Named, _)
+    ),
+    Two = "[\"\", \"\"]",
+    check("RCTS.1.2.13:a `libraries` that is not an object is malformed",
+        ( if
+            Thirteen(Compiler("compile_ok", Use, LibsOf("[]")),
+                "not an object"),
+            Thirteen(Compiler("compile_ok", Use, LibsOf("\"a\"")),
+                "not an object")
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.13:and so is a name mapped to neither a source nor an "
+            ++ "array of two or more, named",
+        ( if
+            list.all_true(
+                ( pred(V::in) is semidet :-
+                    Thirteen(Compiler("compile_error", Use,
+                        LibsOf("{\"ha\": " ++ V ++ "}")), "`ha`")
+                ),
+                ["1", "null", "{}", "[]", "[\"\"]", "[\"\", 1]"])
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.13:an array on another category is malformed, naming it",
+        ( if
+            Thirteen("{\"id\": \"X\", \"category\": \"logical\", "
+                ++ "\"scenario\": \"\", \"rules_ds\": \"\", \"expect\": "
+                ++ "{\"kind\": \"rule_fire_order\"}"
+                ++ LibsOf("{\"ha\": " ++ Two ++ "}") ++ "}", "`logical`")
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.13:and on a `compiler` kind that does not read it",
+        ( if
+            Thirteen(Compiler("dsc_term_order", Use,
+                LibsOf("{\"ha\": " ++ Two ++ "}")), "`dsc_term_order`"),
+            Thirteen(Compiler("dsc_test_cases", Use,
+                LibsOf("{\"ha\": " ++ Two ++ "}")), "`dsc_test_cases`")
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.13:an array is compiled from files, so needs a `use` line "
+            ++ "([RCTS.1.2.35])",
+        ( if
+            ThirtyFive(Compiler("compile_error", "",
+                LibsOf("{\"ha\": " ++ Two ++ "}")))
+          then yes else no ), !T, !IO),
+    % The controls: each admitted form is well formed, and an array puts its
+    % n-th source on the n-th library directory, a string on the first alone.
+    ArrayFixture = Compiler("compile_error", Use,
+        LibsOf("{\"ha\": [\"one\", \"two\", \"three\"], \"hb\": \"b\", "
+            ++ "\"hc\": [\"c1\", \"c2\"]}")),
+    check("RCTS.1.2.13:and each well-formed one is well formed",
+        ( if
+            format_of(ArrayFixture) = well_formed(_),
+            format_of(Compiler("compile_ok", Use,
+                LibsOf("{\"ha\": " ++ Two ++ "}"))) = well_formed(_),
+            format_of(Compiler("compile_ok", "", LibsOf("{\"ha\": \"\"}")))
+                = well_formed(_)
+          then yes else no ), !T, !IO),
+    check("RCTS.1.2.13:an array's n-th source is on the n-th library directory",
+        ( if
+            rcts_1_2_1_parse_corpus_json(ArrayFixture, json_ok(A), []),
+            from_files(A),
+            library_dirs(A) = [D1, D2, D3],
+            map.to_assoc_list(D1) = ["ha" - "one", "hb" - "b", "hc" - "c1"],
+            map.to_assoc_list(D2) = ["ha" - "two", "hc" - "c2"],
+            map.to_assoc_list(D3) = ["ha" - "three"],
+            rcts_1_2_1_parse_corpus_json(
+                Compiler("compile_ok", "", LibsOf("{\"ha\": \"\"}")),
+                json_ok(S), []),
+            not from_files(S),
+            library_dirs(S) = [_]
           then yes else no ), !T, !IO).
 
     % [RCTS.1.2.34]'s `expected_line`, shown able to fail. The program stops
@@ -573,6 +882,116 @@ expected_line_self_test(Registry, Stdlib, FoTable, !T, !IO) :-
         check("RCTS.1.2.34:the self-test's program is refused, at a line",
             no, !T, !IO)
     ).
+
+    % [RCTS.1.2.37]'s `message_contains`, shown able to fail. The program
+    % declares a storage type [LUNI.4.1.1] refuses, and that refusal carries a
+    % hint. The self-test reads the code, the message and the hint off the
+    % compile rather than spelling them, so it holds the comparison and not
+    % this compiler's wording: a word of the message passes, and so does a
+    % word of the hint that the message does not hold, which only a harness
+    % reading the hint finds; both, from the one refusal, pass; a string no
+    % refusal says is `wrong-message`, alone or beside one it does say; and a
+    % value of another shape, or the field on `compile_ok`, makes the fixture
+    % malformed (`classify` fails).
+    % @spec [RCTS.1.2.37]
+    %
+:- pred message_contains_self_test(registry::in, stdlib::in,
+    maybe(fo_table)::in, tally::in, tally::out, io::di, io::uo) is det.
+
+message_contains_self_test(Registry, Stdlib, FoTable, !T, !IO) :-
+    Source = "use default\n\nunit dimension x storage float64 base u\n"
+        ++ "unit u: x\n",
+    fixture_compile(Registry, as_written, yes(map.init), Source, Compiled),
+    ( if
+        Compiled = compile_rejected(Diagnostics),
+        list.find_first_match(
+            ( pred(D0::in) is semidet :-
+                D0 ^ dg_severity = sev_error,
+                D0 ^ dg_hint = yes(_) ),
+            Diagnostics, D),
+        D ^ dg_hint = yes(Hint),
+        Code = code_name(D ^ dg_code),
+        Message = D ^ dg_message,
+        plain_words(Message) = [MessageWord | _],
+        list.filter(
+            ( pred(W::in) is semidet :-
+                not string.sub_string_search(Message, W, _) ),
+            plain_words(Hint)) = [HintWord | _]
+    then
+        Fixture = ( func(Kind, Extra) = Text :-
+            Text = "{\"id\": \"X\", \"category\": \"compiler\", "
+                ++ "\"scenario\": \"\", \"rules_ds\": \""
+                ++ string.replace_all(Source, "\n", "\\n")
+                ++ "\", \"expect\": {\"kind\": \"" ++ Kind ++ "\", "
+                ++ "\"code\": \"" ++ Code ++ "\"" ++ Extra ++ "}}" ),
+        Outcome = ( func(Text) = O :-
+            rcts_1_2_1_parse_corpus_json(Text, Parsed, Repeats),
+            ( if
+                Parsed = json_ok(J),
+                classify(Registry, Stdlib, FoTable, Repeats, J, no, R)
+            then
+                O = yes(R ^ r_outcome)
+            else
+                O = no
+            ) ),
+        Says = ( func(Value) = ", \"message_contains\": " ++ Value ),
+        Quoted = ( func(S) = "\"" ++ S ++ "\"" ),
+        Unsaid = Quoted("no compiler says this"),
+        check("RCTS.1.2.37:a word of the message passes",
+            ( if Outcome(Fixture("compile_error", Says(Quoted(MessageWord))))
+                    = yes(oc_pass)
+              then yes else no ), !T, !IO),
+        check("RCTS.1.2.37:a word of the hint alone passes",
+            ( if Outcome(Fixture("compile_error",
+                    Says("[" ++ Quoted(HintWord) ++ "]"))) = yes(oc_pass)
+              then yes else no ), !T, !IO),
+        check("RCTS.1.2.37:the message's word and the hint's, of one refusal, "
+                ++ "pass",
+            ( if Outcome(Fixture("compile_error", Says("[" ++
+                    Quoted(MessageWord) ++ ", " ++ Quoted(HintWord) ++ "]")))
+                    = yes(oc_pass)
+              then yes else no ), !T, !IO),
+        check("RCTS.1.2.37:a string no refusal says is wrong-message, alone or "
+                ++ "beside one it says",
+            ( if
+                Outcome(Fixture("compile_error", Says(Unsaid)))
+                    = yes(oc_wrong_message),
+                Outcome(Fixture("compile_error", Says("[" ++
+                    Quoted(MessageWord) ++ ", " ++ Unsaid ++ "]")))
+                    = yes(oc_wrong_message)
+              then yes else no ), !T, !IO),
+        check("RCTS.1.2.37:a value of another shape is malformed",
+            ( if
+                Outcome(Fixture("compile_error", Says("[]"))) = no,
+                Outcome(Fixture("compile_error", Says("5"))) = no,
+                Outcome(Fixture("compile_error", Says("[5]"))) = no,
+                Outcome(Fixture("compile_error",
+                    Says("[" ++ Quoted(MessageWord) ++ ", 5]"))) = no
+              then yes else no ), !T, !IO),
+        % Its control: the same `compile_ok` fixture without the field is
+        % judged, so the refusal above is the field's.
+        check("RCTS.1.2.37:the field on another kind is malformed",
+            ( if
+                Outcome(Fixture("compile_ok", Says(Quoted(MessageWord))))
+                    = no,
+                Outcome(Fixture("compile_ok", "")) = yes(_)
+              then yes else no ), !T, !IO)
+    else
+        check("RCTS.1.2.37:the self-test's program is refused with a hint "
+                ++ "holding a word its message does not",
+            no, !T, !IO)
+    ).
+
+    % The runs of letters in `Text` three or more long: words a self-test can
+    % put in a fixture's JSON as they are.
+    %
+:- func plain_words(string) = list(string).
+
+plain_words(Text) =
+    list.filter(
+        ( pred(W::in) is semidet :- string.count_codepoints(W) >= 3 ),
+        string.words_separator(
+            ( pred(C::in) is semidet :- not char.is_alpha(C) ), Text)).
 
     % [RCTS.1.2.36]'s exact set of codes, shown able to fail. The program raises
     % two error codes, read off the compile: an interpolated `cache` key's
@@ -782,6 +1201,44 @@ artefact_self_test(!T, !IO) :-
           then yes else no ),
         !T, !IO),
 
+    % `rdsc_7_1_multiplicity_breach` over a compiled program, then fed each
+    % breach it must find: no DscHeader, two, a second SchemaTtl for one
+    % schema, a second Slot for one slot. Each copy is of a frame the
+    % compiler wrote, so only the count changes.
+    Multi = "schema Ev scope ttl 1_h:\n    v: Float\n    w: Int\n",
+    compile_with(as_though("default"), no, Multi, MultiCompiled),
+    ( if MultiCompiled = compiled(ArtefactBM, _, _) then
+        MultiBytes = bytes_of_bitmap(ArtefactBM),
+        Breach = (func(Bs) = rdsc_7_1_multiplicity_breach(Bs)),
+        check("[RDSC.7.1] a compiled artefact meets the multiplicities",
+            ( if Breach(MultiBytes) = no then yes else no ), !T, !IO),
+        check("[RDSC.1.5] no DscHeader, or two, is a breach",
+            ( if
+                first_frame_of(MultiBytes, at_dsc_header, Header),
+                list.split_list(list.length(Header), MultiBytes, Header,
+                    Headerless),
+                Breach(Headerless) = yes(NoneWhy),
+                string.prefix(NoneWhy, "RDSC.1.5"),
+                Breach(MultiBytes ++ Header) = yes(TwoWhy),
+                string.prefix(TwoWhy, "RDSC.1.5")
+              then yes else no ), !T, !IO),
+        check("[RDSC.5.3.4] a second SchemaTtl for one schema is a breach",
+            ( if
+                first_frame_of(MultiBytes, at_schema_ttl, Ttl),
+                Breach(MultiBytes ++ Ttl) = yes(TtlWhy),
+                string.prefix(TtlWhy, "RDSC.5.3.4")
+              then yes else no ), !T, !IO),
+        check("[RDSC.5.5.6] a second Slot for one slot is a breach",
+            ( if
+                first_frame_of(MultiBytes, at_slot, Slot),
+                Breach(MultiBytes ++ Slot) = yes(SlotWhy),
+                string.prefix(SlotWhy, "RDSC.5.5.6")
+              then yes else no ), !T, !IO)
+    else
+        check("[RDSC.7.1] the multiplicity check's program compiles", no,
+            !T, !IO)
+    ),
+
     % [RDSC.5.8.6]'s round trip over a compiled program with a nullable slot
     % and a fact reference, then the comparison fed each defect it must refuse,
     % one per way it can refuse.
@@ -971,7 +1428,6 @@ run_fixture(Registry, Stdlib, FoTable, Name, Result, !IO) :-
             % compiled here, where there is IO, and judged in `classify`.
             ( if
                 from_files(Fixture),
-                not member_string(Fixture, "deprecated", _),
                 rcts_fixture_format(Stdlib, Repeats, Fixture, well_formed(_))
             then
                 compile_from_files(Name, Fixture, CC, !IO),
@@ -979,10 +1435,7 @@ run_fixture(Registry, Stdlib, FoTable, Name, Result, !IO) :-
             else
                 Cli = no
             ),
-            ( if
-                not member_string(Fixture, "deprecated", _),
-                rcts_1_2_3_refusal("compiler", Fixture) = yes(Why)
-            then
+            ( if rcts_1_2_3_refusal("compiler", Fixture) = yes(Why) then
                 % [RCTS.1.2.3]: every fixture here is staged from
                 % `specs/conformance/compiler/`.
                 Result = no,
@@ -1013,7 +1466,17 @@ print_refusal(Stdlib, Repeats, Name, Fixture, !IO) :-
         io.format("    malformed fixture %s: %s\n",
             [s(Name), s(malformed_text(Format))], !IO)
     ;
-        Format = well_formed(_)
+        Format = well_formed(_),
+        ( if
+            member_object(Fixture, "expect", Expect),
+            member_string(Expect, "kind", Kind),
+            test_behave.misplaced_fields(Kind, Fixture) = yes(Why)
+        then
+            io.format("    malformed fixture %s: %s\n", [s(Name), s(Why)],
+                !IO)
+        else
+            true
+        )
     ).
 
     % [RCTS.1.2.15]: a `malformed_fixture` passes only when the format check
@@ -1046,9 +1509,7 @@ malformed_fixture_result(Reason, Format) = Result :-
                  fixture_result::out) is semidet.
 
 classify(Registry, Stdlib, FoTable, Repeats, Fixture, Cli, Result) :-
-    ( if member_string(Fixture, "deprecated", _) then
-        Result = fixture_result(oc_deprecated, "", "", [], [])
-    else if
+    ( if
         member_object(Fixture, "expect", Expect0),
         member_string(Expect0, "kind", "malformed_fixture"),
         member_string(Expect0, "reason", Reason)
@@ -1061,15 +1522,22 @@ classify(Registry, Stdlib, FoTable, Repeats, Fixture, Cli, Result) :-
         member_string(Fixture, "rules_ds", Source),
         member_object(Fixture, "expect", Expect),
         member_string(Expect, "kind", Kind),
-        % [RCTS.1.2.34], [RCTS.1.2.36]: `expected_line` and `also_raises` are
-        % `compile_error`'s alone; on any other kind the fixture is malformed.
+        % [RCTS.1.2.34], [RCTS.1.2.36], [RCTS.1.2.37]: `expected_line`,
+        % `also_raises` and `message_contains` are `compile_error`'s alone in
+        % this category; on any other kind the fixture is malformed.
         not (
             Kind \= "compile_error",
             Expect = j_object(ExpectMs),
             ( lookup_member(ExpectMs, "expected_line", _)
             ; lookup_member(ExpectMs, "also_raises", _)
+            ; lookup_member(ExpectMs, "message_contains", _)
             )
         ),
+        % [RCTS.1.2.18] to [RCTS.1.2.33]: a field the clauses give to other
+        % kinds alone, or one of a shape its clause does not admit, makes the
+        % fixture malformed, as `test_behave`'s `classify` refuses it on a
+        % behavioural fixture. This suite alone reads the `compiler` category.
+        test_behave.misplaced_fields(Kind, Fixture) = no,
         Mode = fixture_mode(Fixture),
         ( if Cli = yes(CC) then
             % [RCTS.1.2.35]: `rcts_fixture_format` has refused a fixture
@@ -1085,7 +1553,9 @@ classify(Registry, Stdlib, FoTable, Repeats, Fixture, Cli, Result) :-
                 rcts_1_2_34_expected_line(Expect, WantLine),
                 not ( Code = "DS_PARSE_GENERIC", WantLine = no ),
                 rcts_1_2_36_also_raises(Expect, Code, Also),
-                Result = cli_error_result(Kind, Code, Also, WantLine, CC)
+                rcts_1_2_37_message_contains(Expect, Says),
+                Result = cli_error_result(Kind, Code, Also, WantLine, Says,
+                    CC)
             else
                 Kind = "dsc_test_cases",
                 test_cases_expectations(Expect, Want),
@@ -1102,8 +1572,20 @@ classify(Registry, Stdlib, FoTable, Repeats, Fixture, Cli, Result) :-
                 Outcome = ok_outcome(Compiled),
                 Wanted = ""
             ),
-            Result = fixture_result(Outcome, Kind, Wanted,
-                emitted_codes(Compiled), unlowered_reasons(Compiled))
+            % Every artefact a fixture compiles is held to the multiplicities
+            % no runtime re-checks (`rdsc_7_1_multiplicity_breach`).
+            ( if
+                Outcome = oc_pass,
+                Compiled = compiled(ArtefactBM, _, _),
+                rdsc_7_1_multiplicity_breach(bytes_of_bitmap(ArtefactBM))
+                    = yes(Breach)
+            then
+                Result = fixture_result(oc_wrong_artefact, Kind, Wanted,
+                    [Breach], [])
+            else
+                Result = fixture_result(Outcome, Kind, Wanted,
+                    emitted_codes(Compiled), unlowered_reasons(Compiled))
+            )
         else if Kind = "compile_error" then
             member_string(Expect, "code", Code),
             rcts_1_2_34_expected_line(Expect, WantLine),
@@ -1111,8 +1593,9 @@ classify(Registry, Stdlib, FoTable, Repeats, Fixture, Cli, Result) :-
             % program does not parse, so a fixture naming it must say where.
             not ( Code = "DS_PARSE_GENERIC", WantLine = no ),
             rcts_1_2_36_also_raises(Expect, Code, Also),
+            rcts_1_2_37_message_contains(Expect, Says),
             fixture_compile(Registry, Mode, Libraries, Source, Compiled),
-            Result = error_result(Kind, Code, Also, WantLine, Compiled)
+            Result = error_result(Kind, Code, Also, WantLine, Says, Compiled)
         else if Kind = "dsc_dnam_templates" then
             dnam_expectations(Expect),
             fixture_compile(Registry, Mode, Libraries, Source, Compiled),
@@ -1165,8 +1648,8 @@ classify(Registry, Stdlib, FoTable, Repeats, Fixture, Cli, Result) :-
 dnam_result(Expect, Compiled) = Result :-
     Kind = "dsc_dnam_templates",
     (
-        Compiled = compiled(Bytes, _, _),
-        Walk = dnam_atoms(Bytes),
+        Compiled = compiled(ArtefactBM, _, _),
+        Walk = dnam_atoms(bytes_of_bitmap(ArtefactBM)),
         (
             Walk = dnam_broken(Why),
             Failure = yes(Why)
@@ -1362,7 +1845,8 @@ expect_members(Expect, Key, Members) :-
 dialect_binding_result(Serialization, WantHex, Compiled) = Result :-
     Kind = "dsc_dialect_binding",
     (
-        Compiled = compiled(Bytes, _, _),
+        Compiled = compiled(ArtefactBM, _, _),
+        Bytes = bytes_of_bitmap(ArtefactBM),
         TextHex = hex(sha256(utf8_of(Serialization))),
         ( if TextHex \= WantHex then
             Failure = yes("the fixture disagrees with itself: SHA-256 of "
@@ -1436,8 +1920,8 @@ utf8_of(S) = list.map(uint8.det_from_int, Units) :-
 term_order_result(Expect, Compiled) = Result :-
     Kind = "dsc_term_order",
     (
-        Compiled = compiled(Bytes, _, _),
-        Walk = term_atoms(Bytes),
+        Compiled = compiled(ArtefactBM, _, _),
+        Walk = term_atoms(bytes_of_bitmap(ArtefactBM)),
         (
             Walk = walk_broken(Why),
             Failure = yes(Why)
@@ -1496,7 +1980,8 @@ term_order_result(Expect, Compiled) = Result :-
 dsc_field_order_result(MaybeTable, Expect, Compiled) = Result :-
     Kind = "dsc_field_order",
     (
-        Compiled = compiled(Bytes, _, _),
+        Compiled = compiled(ArtefactBM, _, _),
+        Bytes = bytes_of_bitmap(ArtefactBM),
         ( if
             Expect = j_object(EMs),
             fo_wanted_atoms(EMs, Want)
@@ -1586,8 +2071,8 @@ carrier_of(Forbidden, T) = T ^ tt_name :-
 sdef_roundtrip_result(Schemas, Compiled) = Result :-
     Kind = "dsc_sdef_roundtrip",
     (
-        Compiled = compiled(Bytes, _, _),
-        Walk = sdef_atoms(Bytes),
+        Compiled = compiled(ArtefactBM, _, _),
+        Walk = sdef_atoms(bytes_of_bitmap(ArtefactBM)),
         (
             Walk = sdef_broken(Why),
             Failure = yes(Why)
@@ -1948,9 +2433,11 @@ sdef_slot_field(Num, Value, S0, S) :-
 equivalent_result(Compiled, OtherCompiled) = Result :-
     Kind = "dsc_equivalent",
     ( if
-        Compiled = compiled(Bytes, _, _),
-        OtherCompiled = compiled(OtherBytes, _, _)
+        Compiled = compiled(ArtefactBM, _, _),
+        OtherCompiled = compiled(OtherArtefactBM, _, _)
     then
+        Bytes = bytes_of_bitmap(ArtefactBM),
+        OtherBytes = bytes_of_bitmap(OtherArtefactBM),
         Walk = term_atoms(Bytes),
         ( if Walk = walk_broken(Why) then
             Failure = yes(Why)
@@ -2148,6 +2635,72 @@ unlowered_reasons(compile_rejected(Diagnostics)) =
         ), Diagnostics).
 unlowered_reasons(compile_stopped(_, _, _, _)) = [].
 
+    % The multiplicities of [RDSC.7.1] that are the compiler's guarantee and
+    % that no runtime re-checks ([RDSC.7.2], [RDSC.7.2.1]), held on an
+    % emitted artefact: exactly one `DscHeader` ([RDSC.1.5]), at most one
+    % `SchemaTtl` per schema name ([RDSC.5.3.4]), and one `Slot` per schema
+    % name and slot name ([RDSC.5.5.6]). The first breach, or `no`. A schema's
+    % name is its own name ([LIMP.13.1]), unique in a program, so the
+    % artefact is read whole. `artefact_self_test` feeds it each breach.
+    % @spec [RDSC.1.5]
+    % @spec [RDSC.5.3.4]
+    % @spec [RDSC.5.5.6]
+    %
+:- func rdsc_7_1_multiplicity_breach(list(uint8)) = maybe(string).
+
+rdsc_7_1_multiplicity_breach(Bytes) = Breach :-
+    BM = from_bytes(Bytes),
+    Headers = list.length(tc_atom_bodies(at_dsc_header, BM)),
+    Ttls = list.map((func(R) = tc_body_string(R, 1u32)),
+        tc_atom_bodies(at_schema_ttl, BM)),
+    Slots = list.map((func(R) = tc_body_string(R, 1u32) ++ "."
+            ++ tc_body_string(R, 2u32)),
+        tc_atom_bodies(at_slot, BM)),
+    ( if Headers \= 1 then
+        Breach = yes(string.format("RDSC.1.5: the artefact carries %d "
+            ++ "DscHeader atoms, not exactly one", [i(Headers)]))
+    else if first_repeat(Ttls, Ttl) then
+        Breach = yes("RDSC.5.3.4: two SchemaTtl atoms for schema `" ++ Ttl
+            ++ "`")
+    else if first_repeat(Slots, Slot) then
+        Breach = yes("RDSC.5.5.6: two Slot atoms for `" ++ Slot ++ "`")
+    else
+        Breach = no
+    ).
+
+    % The least item `Xs` holds more than once.
+    %
+:- pred first_repeat(list(string)::in, string::out) is semidet.
+
+first_repeat(Xs, X) :-
+    adjacent_equal(list.sort(Xs), X).
+
+:- pred adjacent_equal(list(string)::in, string::out) is semidet.
+
+adjacent_equal([A, B | Rest], X) :-
+    ( if A = B then X = A else adjacent_equal([B | Rest], X) ).
+
+    % The first frame of `Atom` in an artefact, its bytes whole.
+    %
+:- pred first_frame_of(list(uint8)::in, atom_id::in, list(uint8)::out)
+    is semidet.
+
+first_frame_of(Bytes, Atom, Frame) :-
+    find_frame(Bytes, Atom, init_reader(from_bytes(Bytes)), Frame).
+
+:- pred find_frame(list(uint8)::in, atom_id::in, reader::in,
+                   list(uint8)::out) is semidet.
+
+find_frame(Bytes, Atom, R0, Frame) :-
+    Start = position(R0),
+    next_frame(FrameResult, R0, R1),
+    FrameResult = fr_ok(F),
+    ( if F ^ fr_atom = known(Atom) then
+        Frame = slice(Bytes, Start, position(R1))
+    else
+        find_frame(Bytes, Atom, R1, Frame)
+    ).
+
 :- func ok_outcome(compile_result) = outcome.
 
 ok_outcome(compiled(_, _, _)) = oc_pass.
@@ -2234,35 +2787,119 @@ rcts_1_2_34_expected_line(Expect, Line) :-
 
     % A `compile_error` fixture's result: `error_outcome`'s, then, when it
     % passed and the fixture names `expected_line`, `wrong-line` unless a
-    % refusal carrying `code` begins on that line ([RCTS.1.2.34]).
+    % refusal carrying `code` begins on that line ([RCTS.1.2.34]); then, when
+    % it still passes and the fixture names `message_contains`,
+    % `wrong-message` unless one refusal carrying `code` says each of its
+    % strings ([RCTS.1.2.37]).
     %
     % The lines go into `r_got` for a result that raised the code, so the
     % front-coded listing shows where each stopped. Not for other outcomes:
-    % `r_got` keys the front-end histogram.
+    % `r_got` keys the front-end histogram. A `wrong-message` result's
+    % `r_got` ends with what each refusal carrying the code said.
     %
-:- func error_result(string, string, list(string), maybe(int), compile_result)
-    = fixture_result.
+:- func error_result(string, string, list(string), maybe(int), list(string),
+    compile_result) = fixture_result.
 
-error_result(Kind, Code, Also, WantLine, Compiled) = Result :-
+error_result(Kind, Code, Also, WantLine, Says, Compiled) = Result :-
     Outcome0 = error_outcome(Compiled, Code, Also),
     Lines = refusal_lines(Compiled, Code),
+    Texts = refusal_texts(Compiled, Code),
     ( if
         Outcome0 = oc_pass,
         WantLine = yes(Line),
         not list.member(Line, Lines)
     then
         Outcome = oc_wrong_line
+    else if
+        Outcome0 = oc_pass,
+        not some_text_says(Says, Texts)
+    then
+        Outcome = oc_wrong_message
     else
         Outcome = Outcome0
     ),
     ( if ( Outcome = oc_pass ; Outcome = oc_wrong_line ) then
         Got = emitted_codes(Compiled) ++ ["at line(s) "
             ++ string.join_list(", ", list.map(string.int_to_string, Lines))]
+    else if Outcome = oc_wrong_message then
+        Got = emitted_codes(Compiled) ++ ["saying: "
+            ++ string.join_list(" | ", Texts)]
     else
         Got = emitted_codes(Compiled)
     ),
     Result = fixture_result(Outcome, Kind, Code, Got,
         unlowered_reasons(Compiled)).
+
+    % [RCTS.1.2.37]: a `compile_error` fixture's optional `message_contains`,
+    % a string or a non-empty array of strings, as the strings it asks for;
+    % none when it is absent. FAILS for any other value, which makes the
+    % fixture malformed, as a missing `code` does.
+    %
+:- pred rcts_1_2_37_message_contains(json::in, list(string)::out) is semidet.
+
+rcts_1_2_37_message_contains(Expect, Says) :-
+    ( if
+        Expect = j_object(Ms),
+        lookup_member(Ms, "message_contains", J)
+    then
+        (
+            J = j_string(Said),
+            Says = [Said]
+        ;
+            J = j_array(Items),
+            Items = [_ | _],
+            list.map(( pred(I::in, Str::out) is semidet :- I = j_string(Str) ),
+                Items, Says)
+        )
+    else
+        Says = []
+    ).
+
+    % What each refusal carrying `Code` says, in the order the compiler
+    % reported them: a front-end stop's rendered message, or a diagnostic's
+    % message and then, on a line of its own, its hint ([RCTS.1.2.37]).
+    %
+:- func refusal_texts(compile_result, string) = list(string).
+
+refusal_texts(compiled(_, _, _), _) = [].
+refusal_texts(compile_stopped(Front, Message, _, _), Code) =
+    ( if ds_front_name(Front) = Code then [Message] else [] ).
+refusal_texts(compile_rejected(Diagnostics), Code) =
+    list.filter_map(
+        ( func(D) = D ^ dg_message ++ hint_line(D ^ dg_hint) is semidet :-
+            code_name(D ^ dg_code) = Code ),
+        Diagnostics).
+
+:- func hint_line(maybe(string)) = string.
+
+hint_line(no) = "".
+hint_line(yes(Hint)) = "\n" ++ Hint.
+
+    % Whether one of `Texts` holds every string of `Says`: true for none
+    % asked, false for some asked of no text ([RCTS.1.2.37]).
+    %
+:- pred some_text_says(list(string)::in, list(string)::in) is semidet.
+
+some_text_says(Says, Texts) :-
+    (
+        Says = []
+    ;
+        Says = [_ | _],
+        some_text_holds(Says, Texts)
+    ).
+
+:- pred some_text_holds(list(string)::in, list(string)::in) is semidet.
+
+some_text_holds(Says, [Text | Texts]) :-
+    ( if
+        list.all_true(
+            ( pred(S::in) is semidet :- string.sub_string_search(Text, S, _) ),
+            Says)
+    then
+        true
+    else
+        some_text_holds(Says, Texts)
+    ).
 
     % The line each refusal carrying `Code` begins on, 1-based, in the order
     % the compiler reported them: a front-end stop's one position, or every
@@ -2331,8 +2968,9 @@ has_code([D | Ds], Code) :-
                     % The standard library's directory, or "".
             ).
 
-    % [RCTS.1.2.35]: a fixture is compiled from files when it carries `files`
-    % or is `dsc_test_cases`.
+    % [RCTS.1.2.35]: a fixture is compiled from files when it carries `files`,
+    % is `dsc_test_cases`, or maps a library's name to an array of sources
+    % ([RCTS.1.2.13]).
     %
 :- pred from_files(json::in) is semidet.
 
@@ -2343,7 +2981,24 @@ from_files(Fixture) :-
     ;
         member_object(Fixture, "expect", Expect),
         member_string(Expect, "kind", "dsc_test_cases")
+    ;
+        library_array(Fixture)
     ).
+
+    % The fixture's `libraries` maps some name to an array ([RCTS.1.2.13]).
+    %
+:- pred library_array(json::in) is semidet.
+
+library_array(Fixture) :-
+    member_object(Fixture, "libraries", Libraries),
+    Libraries = j_object(Sources),
+    list.find_first_match(array_entry, members(Sources), _).
+
+:- pred array_entry(pair(string, json)::in) is semidet.
+
+array_entry(Entry) :-
+    Entry = _ - Value,
+    Value = j_array(_).
 
     % The fixture in `conformance/Name`, written out under `rcts_files/` and
     % compiled from there. The directory is emptied first, so no companion
@@ -2356,15 +3011,14 @@ compile_from_files(Name, Fixture, CC, !IO) :-
     Stem = ( if string.remove_suffix(Name, ".json", S) then S else Name ),
     Dir = "rcts_files/" ++ string.replace_all(Stem, "/", "_"),
     remove_tree(Dir, !IO),
-    dir.make_directory(Dir ++ "/lib", _, !IO),
     Source = ( if member_string(Fixture, "rules_ds", R) then R else "" ),
     Program = Dir ++ "/main.ds",
     write_text_file(Program, Source, !IO),
-    ( if fixture_libraries(Fixture) = yes(Libraries) then
-        list.foldl(write_library(Dir), map.to_assoc_list(Libraries), !IO)
-    else
-        true
-    ),
+    % [RCTS.1.2.35]: `D/lib`, then each `D/lib<n>`, on the search path in that
+    % order, so two of them holding one name is [LIMP.3.1.3]'s ambiguity for
+    % the compiler to find.
+    list.foldl3(write_library_dir(Dir), library_dirs(Fixture), 1, _,
+        [], LibArgs, !IO),
     ( if
         Fixture = j_object(Members),
         lookup_member(Members, "files", FilesJ),
@@ -2385,8 +3039,8 @@ compile_from_files(Name, Fixture, CC, !IO) :-
         Bundle = no_bundle("DSC_STDLIB, which is unset"),
         StdRoot = ""
     ),
-    Args = ["compile", Program, "-o", Dir ++ "/main.dsc", "-L", Dir ++ "/lib",
-        "--diagnostics", "json"] ++ DialectArgs,
+    Args = ["compile", Program, "-o", Dir ++ "/main.dsc"] ++ LibArgs
+        ++ ["--diagnostics", "json"] ++ DialectArgs,
     run_cli(Dir, Args, Bundle, Status, Err, !IO),
     ( if Status = 0 then
         read_byte_list(Dir ++ "/main.dsc", Bytes, !IO)
@@ -2497,14 +3151,27 @@ write_text_file(Path, Text, !IO) :-
         Res = error(_)
     ).
 
-    % Library `a.b` at `Dir/lib/a/b.ds`, where [LIMP.3.1.4] resolves it.
+    % Library `a.b` at `LibDir/a/b.ds`, where [LIMP.3.1.4] resolves it.
     %
 :- pred write_library(string::in, pair(string, string)::in,
                       io::di, io::uo) is det.
 
-write_library(Dir, Name - Text, !IO) :-
-    write_text_file(Dir ++ "/lib/" ++ string.replace_all(Name, ".", "/")
+write_library(LibDir, Name - Text, !IO) :-
+    write_text_file(LibDir ++ "/" ++ string.replace_all(Name, ".", "/")
         ++ ".ds", Text, !IO).
+
+    % The n-th library directory under `Dir`, made and filled; its `-L`.
+    %
+:- pred write_library_dir(string::in, library_sources::in, int::in, int::out,
+                          list(string)::in, list(string)::out,
+                          io::di, io::uo) is det.
+
+write_library_dir(Dir, Sources, N, Next, !Args, !IO) :-
+    Next = N + 1,
+    LibDir = library_dir_path(Dir, N),
+    dir.make_directory(LibDir, _, !IO),
+    list.foldl(write_library(LibDir), map.to_assoc_list(Sources), !IO),
+    !:Args = !.Args ++ ["-L", LibDir].
 
 :- pred write_entry(string::in, pair(string, json)::in, io::di, io::uo)
     is det.
@@ -2584,17 +3251,19 @@ cli_ok_result(Kind, CC) =
         Kind, "", cli_codes(CC), []).
 
     % `compile_error` from files: refused, exit 1, with exactly the error codes
-    % the fixture names ([RCTS.1.2.36]); and, with `expected_line`, one with
-    % `Code` in the program at that line, the program being `rules_ds`
-    % ([RCTS.1.2.34]).
+    % the fixture names ([RCTS.1.2.36]); with `expected_line`, one with `Code`
+    % in the program at that line, the program being `rules_ds`
+    % ([RCTS.1.2.34]); and with `message_contains`, one with `Code` whose
+    % message and hint say each of its strings ([RCTS.1.2.37]).
     %
-:- func cli_error_result(string, string, list(string), maybe(int), cli_compile)
-    = fixture_result.
+:- func cli_error_result(string, string, list(string), maybe(int),
+    list(string), cli_compile) = fixture_result.
 
-cli_error_result(Kind, Code, Also, WantLine, CC) =
+cli_error_result(Kind, Code, Also, WantLine, Says, CC) =
         fixture_result(Outcome, Kind, Code, Got, []) :-
     Lines = list.filter_map(program_line(Code, CC ^ cc_program),
         CC ^ cc_diagnostics),
+    Texts = list.filter_map(diagnostic_text(Code), CC ^ cc_diagnostics),
     Codes = cli_codes(CC),
     ( if CC ^ cc_status = 0 then
         Outcome = oc_accepted
@@ -2604,17 +3273,40 @@ cli_error_result(Kind, Code, Also, WantLine, CC) =
     then
         ( if WantLine = yes(Line), not list.member(Line, Lines) then
             Outcome = oc_wrong_line
+        else if not some_text_says(Says, Texts) then
+            Outcome = oc_wrong_message
         else
             Outcome = oc_pass
         )
     else
         Outcome = oc_wrong_code
     ),
-    ( if Lines = [] then
+    ( if Outcome = oc_wrong_message then
+        Got = Codes ++ ["saying: " ++ string.join_list(" | ", Texts)]
+    else if Lines = [] then
         Got = Codes
     else
         Got = Codes ++ ["at line(s) " ++ string.join_list(", ",
             list.map(string.int_to_string, Lines))]
+    ).
+
+    % What a JSON diagnostic with `Code` says ([RCLI.3.2]): its message and
+    % then, on a line of its own, its hint, as `refusal_texts` reads a
+    % diagnostic of an in-memory compile.
+    %
+:- func diagnostic_text(string, json_members) = string is semidet.
+
+diagnostic_text(Code, D) = Message ++ Hint :-
+    diagnostic_code(D) = Code,
+    lookup_member(D, "message", MessageJ),
+    MessageJ = j_string(Message),
+    ( if
+        lookup_member(D, "hint", HintJ),
+        HintJ = j_string(H)
+    then
+        Hint = "\n" ++ H
+    else
+        Hint = ""
     ).
 
     % The error codes a compile from files raised, each once.
@@ -2846,14 +3538,14 @@ test_cases_self_test(Registry, !T, !IO) :-
     fixture_compile(Registry, as_though("default"), yes(map.init), Source,
         Compiled),
     ( if
-        Compiled = compiled(Bytes, _, _),
-        BM = from_bytes(Bytes),
+        Compiled = compiled(BM, _, _),
         tc_cases(BM) = [{_, _, ModuleId} | _],
         list.find_first_match(
             ( pred(S::in) is semidet :- S = {ModuleId, _} ),
             tc_sources(BM), {_, ProgramFile})
     then
-        CC = cli_compile(0, [], "", Bytes, ProgramFile, "lib", ""),
+        CC = cli_compile(0, [], "", bytes_of_bitmap(BM), ProgramFile, "lib",
+            ""),
         Judged = ( func(Want) = test_cases_result(Want, CC) ^ r_outcome ),
         Right = [{1, "one", ""}, {2, "two", ""}],
         check("RCTS.1.2.10:dsc_test_cases passes on the cases the artefact "
@@ -2890,9 +3582,11 @@ test_cases_self_test(Registry, !T, !IO) :-
 %
 % Bind, then match: `lookup_member(M, Key, j_string(S))` is a mode error.
 
-    % [RCTS.1.2.13]'s `libraries`. A non-object value, or a member that is not
-    % a string, is dropped. `no` is the field's absence, which
-    % `rcts_1_2_14_libraries` resolves against the standard library alone.
+    % [RCTS.1.2.13]'s `libraries`: each name with its source, or an array's
+    % first source, the one on `D/lib` (`library_dirs` gives the rest). `no` is
+    % the field's absence, which `rcts_1_2_14_libraries` resolves against the
+    % standard library alone. `rcts_1_2_13_libraries` has refused every other
+    % form before anything reads this.
     %
 :- func fixture_libraries(json) = maybe(library_sources).
 
@@ -2909,8 +3603,68 @@ fixture_libraries(Fixture) = Libraries :-
 
 :- func add_library(pair(string, json), library_sources) = library_sources.
 
-add_library(Name - Value, Map) =
-    ( if Value = j_string(Source) then map.set(Map, Name, Source) else Map ).
+add_library(Entry, Map) = library_dir_add(1, Entry, Map).
+
+    % [RCTS.1.2.13], [RCTS.1.2.35]: the library directories of a fixture
+    % compiled from files, in search-path order, each with the sources written
+    % under it. The first, `D/lib`, holds every name's source or an array's
+    % first; the n-th, `D/lib<n>`, the n-th source of each array that has one.
+    %
+:- func library_dirs(json) = list(library_sources).
+
+library_dirs(Fixture) = Dirs :-
+    ( if
+        Fixture = j_object(Members),
+        lookup_member(Members, "libraries", Found),
+        Found = j_object(Sources)
+    then
+        Entries = members(Sources),
+        Depth = list.foldl(library_depth, Entries, 1),
+        Dirs = list.map(
+            ( func(N) = list.foldl(library_dir_add(N), Entries, map.init) ),
+            1 .. Depth)
+    else
+        Dirs = [map.init]
+    ).
+
+    % How many library directories an entry needs: an array's length, or one.
+    %
+:- func library_depth(pair(string, json), int) = int.
+
+library_depth(Entry, Depth0) = Depth :-
+    Entry = _ - Value,
+    ( if Value = j_array(Items) then
+        Depth = int.max(Depth0, list.length(Items))
+    else
+        Depth = Depth0
+    ).
+
+    % The entry's source on the n-th library directory, where it has one: a
+    % string on the first, an array's n-th member on the n-th.
+    %
+:- func library_dir_add(int, pair(string, json), library_sources)
+    = library_sources.
+
+library_dir_add(N, Entry, Map) = Out :-
+    Entry = Name - Value,
+    ( if N = 1, Value = j_string(Source) then
+        Out = map.set(Map, Name, Source)
+    else if
+        Value = j_array(Items),
+        list.index1(Items, N, Item),
+        Item = j_string(Source)
+    then
+        Out = map.set(Map, Name, Source)
+    else
+        Out = Map
+    ).
+
+    % The directory under `Dir` the n-th library directory is ([RCTS.1.2.35]).
+    %
+:- func library_dir_path(string, int) = string.
+
+library_dir_path(Dir, N) =
+    ( if N = 1 then Dir ++ "/lib" else Dir ++ "/lib" ++ string.from_int(N) ).
 
     % `no` when there is none to read: `DSC_STDLIB` unset or empty, the
     % directory unreadable, or no module under it.
@@ -3009,6 +3763,10 @@ rcts_fixture_format(Stdlib, [], Fixture, Format) :-
         then
             Format = malformed("RCTS.1.2.15",
                 "a `malformed_fixture` with no `expect.reason` string")
+        else if lookup_member(Members, "deprecated", _) then
+            Format = malformed("RCTS.1.2.12", rcts_1_2_12_why)
+        else if rcts_1_2_13_libraries(Fixture, Why) then
+            Format = malformed("RCTS.1.2.13", Why)
         else if rcts_1_2_35_files(Fixture, Why) then
             Format = malformed("RCTS.1.2.35", Why)
         else
@@ -3017,6 +3775,14 @@ rcts_fixture_format(Stdlib, [], Fixture, Format) :-
     else
         Format = malformed("RCTS.1.2.1", "not one JSON object")
     ).
+
+    % [RCTS.1.2.12]'s refusal. The text is `runner.py`'s `_RCTS_1_2_12_WHY`,
+    % so a refusal reads alike in the harnesses.
+    %
+:- func rcts_1_2_12_why = string.
+
+rcts_1_2_12_why = "the fixture carries `deprecated`: a fixture that does "
+    ++ "not apply is deleted, and every fixture is run".
 
 rcts_1_2_3_refusal(Dir, Fixture) = Refusal :-
     ( if not list.member(Dir, rcts_1_1_4_categories) then
@@ -3037,6 +3803,89 @@ rcts_1_2_3_refusal(Dir, Fixture) = Refusal :-
 
 rcts_1_1_4_categories =
     ["adapter", "compiler", "cross-tier", "logical", "runtime", "temporal"].
+
+    % [RCTS.1.2.13]: why `libraries` makes the fixture malformed. Fails when it
+    % does not, or is absent. The texts are `runner.py`'s
+    % `_rcts_1_2_13_malformed`'s.
+    %
+:- pred rcts_1_2_13_libraries(json::in, string::out) is semidet.
+
+rcts_1_2_13_libraries(Fixture, Why) :-
+    Fixture = j_object(Members),
+    lookup_member(Members, "libraries", Libraries),
+    ( if Libraries = j_object(Sources) then
+        list.find_first_match(rcts_1_2_13_refused(Fixture), members(Sources),
+            Entry),
+        Why = rcts_1_2_13_why(Fixture, Entry)
+    else
+        Why = "`libraries` is not an object"
+    ).
+
+    % The entry is neither a source nor an array of two or more, or is an
+    % array where the fixture's category or kind admits none.
+    %
+:- pred rcts_1_2_13_refused(json::in, pair(string, json)::in) is semidet.
+
+rcts_1_2_13_refused(Fixture, Entry) :-
+    Entry = _ - Value,
+    not Value = j_string(_),
+    ( if Value = j_array(Items) then
+        ( not rcts_1_2_13_sources(Items)
+        ; not member_string(Fixture, "category", "compiler")
+        ; not rcts_1_2_13_array_kind(Fixture)
+        )
+    else
+        true
+    ).
+
+:- func rcts_1_2_13_why(json, pair(string, json)) = string.
+
+rcts_1_2_13_why(Fixture, Entry) = Why :-
+    Entry = Name - Value,
+    Category = ( if member_string(Fixture, "category", C) then C else "" ),
+    Kind = ( if
+        member_object(Fixture, "expect", Expect),
+        member_string(Expect, "kind", K)
+    then K else "" ),
+    ( if
+        Value = j_array(Items),
+        rcts_1_2_13_sources(Items)
+    then
+        ( if Category \= "compiler" then
+            Why = "`libraries` maps `" ++ Name ++ "` to an array, which is the "
+                ++ "`compiler` category's alone; this fixture's category is `"
+                ++ Category ++ "`"
+        else
+            Why = "`libraries` maps `" ++ Name ++ "` to an array, which "
+                ++ "`compile_ok` and `compile_error` alone read; this "
+                ++ "fixture's kind is `" ++ Kind ++ "`"
+        )
+    else
+        Why = "`libraries` maps `" ++ Name ++ "` to neither a source nor an "
+            ++ "array of two or more sources"
+    ).
+
+    % Two or more members, each a string.
+    %
+:- pred rcts_1_2_13_sources(list(json)::in) is semidet.
+
+rcts_1_2_13_sources(Items) :-
+    Items = [_, _ | _],
+    list.all_true(is_string, Items).
+
+:- pred is_string(json::in) is semidet.
+
+is_string(Item) :-
+    Item = j_string(_).
+
+:- pred rcts_1_2_13_array_kind(json::in) is semidet.
+
+rcts_1_2_13_array_kind(Fixture) :-
+    member_object(Fixture, "expect", Expect),
+    member_string(Expect, "kind", Kind),
+    ( Kind = "compile_ok"
+    ; Kind = "compile_error"
+    ).
 
     % [RCTS.1.2.35]: why `files`, or a fixture compiled from files, makes the
     % fixture malformed. Fails when neither does. The category refusal's text
@@ -3077,7 +3926,9 @@ rcts_1_2_35_files(Fixture, Why) :-
             Why = rcts_1_2_35_no_use_line
         )
     else
-        Kind = "dsc_test_cases",
+        ( Kind = "dsc_test_cases"
+        ; library_array(Fixture)
+        ),
         not rcts_1_2_35_use_line(Fixture),
         Why = rcts_1_2_35_no_use_line
     ).
@@ -3200,10 +4051,11 @@ report(Names, Results, !T, !IO) :-
     census(Pairs, !IO),
     work_list(Full, !IO),
 
-    % 2. Every fixture passes, or is deprecated ([RCTS.1.2.12]: kept, not
-    % run). Any other outcome fails the gate.
+    % 2. Every fixture passes ([RCTS.1.2.12]: one that does not apply is
+    % deleted, and one carrying `deprecated` is malformed). Any other outcome
+    % fails the gate.
     NotPassing = list.filter(
-        ( pred(_ - O::in) is semidet :- O \= oc_pass, O \= oc_deprecated ),
+        ( pred(_ - O::in) is semidet :- O \= oc_pass ),
         Pairs),
     (
         NotPassing = [],
@@ -3215,7 +4067,7 @@ report(Names, Results, !T, !IO) :-
         list.foldl(report_not_passing, NotPassing, !IO)
     ),
     check(string.format(
-        "every corpus fixture passes or is deprecated (%d do not)",
+        "every corpus fixture passes (%d do not)",
         [i(list.length(NotPassing))]), PassOk, !T, !IO).
 
 :- pred report_not_passing(pair(string, outcome)::in, io::di, io::uo) is det.
@@ -3274,8 +4126,9 @@ count_outcome(_ - Outcome, !Counts) :-
 
 :- func all_outcomes = list(outcome).
 
-all_outcomes = [oc_pass, oc_deprecated, oc_stopped, oc_rejected, oc_wrong_code,
-    oc_wrong_line, oc_accepted, oc_wrong_artefact, oc_unknown_kind].
+all_outcomes = [oc_pass, oc_stopped, oc_rejected, oc_wrong_code,
+    oc_wrong_line, oc_wrong_message, oc_accepted, oc_wrong_artefact,
+    oc_unknown_kind].
 
 :- pred report_count(map(string, int)::in, outcome::in, io::di, io::uo) is det.
 
@@ -3389,6 +4242,17 @@ work_list(Full, !IO) :-
             [i(list.length(WrongLine))], !IO),
         list.foldl(report_wrong_code, WrongLine, !IO)
     ),
+    % Refused with the code, by no refusal that says the fixture's
+    % `message_contains` ([RCTS.1.2.37]): `r_got` ends with what each said.
+    WrongMessage = list.filter(has_outcome(oc_wrong_message), Full),
+    (
+        WrongMessage = []
+    ;
+        WrongMessage = [_ | _],
+        io.format("  refused with the code, saying something else (%d):\n",
+            [i(list.length(WrongMessage))], !IO),
+        list.foldl(report_wrong_code, WrongMessage, !IO)
+    ),
     % Compiled into an artefact the fixture's own assertion refuses, with the
     % assertion's message -- the sequence it wanted, or the byte it split at.
     WrongArtefact = list.filter(has_outcome(oc_wrong_artefact), Full),
@@ -3443,8 +4307,7 @@ front_end_should_pass(_ - Result) :-
 has_outcome(Outcome, _ - Result) :-
     Result ^ r_outcome = Outcome.
 
-    % Every outcome but `pass` and `deprecated`; `unknown-kind` included
-    % ([RCTS.1.2.7]).
+    % Every outcome but `pass`; `unknown-kind` included ([RCTS.1.2.7]).
     %
 :- pred is_failing(pair(string, fixture_result)::in) is semidet.
 
@@ -3453,6 +4316,7 @@ is_failing(_ - Result) :-
     ; Result ^ r_outcome = oc_rejected
     ; Result ^ r_outcome = oc_wrong_code
     ; Result ^ r_outcome = oc_wrong_line
+    ; Result ^ r_outcome = oc_wrong_message
     ; Result ^ r_outcome = oc_accepted
     ; Result ^ r_outcome = oc_wrong_artefact
     ; Result ^ r_outcome = oc_unknown_kind

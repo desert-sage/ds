@@ -1,0 +1,19 @@
+{
+    "id": "LSTO.9.5_a_cache_write_fires_no_rule",
+    "clauses": ["LSTO.9.5", "LSTO.4.3.1a"],
+    "category": "logical",
+    "scenario": "[LSTO.9.5]: \"Engine does not inspect, version, or react to cache change. Cache is sideband state; facts remain the reactive primitive.\" Rule `reader` matches `Probe` gated by `where cached(\"k\") is not null` ([LSTO.4.3.1a]); rule `writer` matches `Trig` and writes `k`. Probe(1) is asserted and a pump runs while the cache is empty, so `reader` does not fire. Trig(1) is asserted and a pump runs: `writer` writes `k` and logs `wrote`. Probe(2) is asserted and a pump runs: its test reads the written key and `reader` logs `read 2`, the control that the read sees the write. Pin: `[\"wrote\", \"read 2\"]`. Probe(1)'s only evaluation is in or before the first pump, while the cache is empty, whether a runtime tests it at its assert or at a firing, so a `read 1` after `wrote` comes only from testing Probe(1) again because of the write. `reader` is declared before `writer`, so in no pump can a test deferred to firing time read the write before it is made. PATHS: the write is libds's `adapter_ds_cache_set` (rete/adapters.c) and the Mercury runtime's `ds.exec.cache_set_verb`, neither of which touches the network; the read is `adapter_ds_cache_get` and `ds.eval`'s `fn_cache_get` arm, inside `reader`'s join test.",
+    "rules_ds": "schema Probe scope logical:\n    n: Int key\n\nschema Trig scope logical:\n    k: Int key\n\nrule reader:\n    Probe p where cached(\"k\") is not null\n->\n    log info \"read {p.n}\"\n\nrule writer:\n    Trig\n->\n    cache key: \"k\" value: 1\n    log info \"wrote\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "Probe", "slots": { "n": 1 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "Trig", "slots": { "k": 1 } },
+            { "op": "pump" },
+            { "op": "assert", "schema": "Probe", "slots": { "n": 2 } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["wrote", "read 2"]
+    }
+}

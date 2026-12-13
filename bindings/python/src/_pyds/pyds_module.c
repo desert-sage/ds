@@ -10,6 +10,76 @@
 #include "pyds.h"
 #include "ds_names.h"
 
+#ifdef DS_DEBUG
+#include "rete/lawful.h"
+
+/* The callable the step check's process-wide default hands each record to.
+   It is the module's for the process, as the default is libds's: an engine
+   made under the default hands its records to whichever callable is set when
+   it hands them over, and to none once the default is cleared. */
+static PyObject *lawful_callable;
+
+static void
+lawful_to_python(void *ctx, ds_rete_lawful_record_t kind, const char *text,
+                 size_t len)
+{
+    (void)ctx;
+    PyGILState_STATE gil = PyGILState_Ensure();
+    PyObject *cb = lawful_callable;
+    if (cb != NULL) {
+        Py_INCREF(cb);
+        PyObject *k = PyUnicode_FromString(
+            kind == DS_RETE_LAWFUL_RECORD_FAILURE ? "failure" : "census");
+        PyObject *t = PyUnicode_DecodeUTF8(text, (Py_ssize_t)len, "replace");
+        PyObject *r = NULL;
+        if (k != NULL && t != NULL) {
+            r = PyObject_CallFunctionObjArgs(cb, k, t, NULL);
+        }
+        if (r == NULL) {
+            PyErr_WriteUnraisable(cb);
+        }
+        Py_XDECREF(r);
+        Py_XDECREF(t);
+        Py_XDECREF(k);
+        Py_DECREF(cb);
+    }
+    PyGILState_Release(gil);
+}
+
+static PyObject *
+pyds_lawful_default(PyObject *Py_UNUSED(module), PyObject *sink)
+{
+    if (sink != Py_None && !PyCallable_Check(sink)) {
+        PyErr_SetString(PyExc_TypeError,
+                        "lawful_default: a callable, or None");
+        return NULL;
+    }
+    PyObject *old = lawful_callable;
+    if (sink == Py_None) {
+        ds_rete_lawful_set_default(false, NULL, NULL);
+        lawful_callable = NULL;
+    } else {
+        Py_INCREF(sink);
+        lawful_callable = sink;
+        ds_rete_lawful_set_default(true, lawful_to_python, NULL);
+    }
+    Py_XDECREF(old);
+    Py_RETURN_NONE;
+}
+
+PyDoc_STRVAR(pyds_lawful_default_doc,
+"lawful_default($module, sink, /)\n"
+"--\n"
+"\n"
+"Set libds's step check on for every engine made from now on.\n"
+"\n"
+"Each record an engine's check hands over is passed to ``sink`` as\n"
+"``(kind, text)``: ``kind`` is ``\"failure\"`` or ``\"census\"``, ``text``\n"
+"the record's lines. ``None`` turns the default off; an engine already made\n"
+"keeps its check, and its records then reach no callable. In a build with\n"
+"DS_DEBUG alone.");
+#endif /* DS_DEBUG */
+
 /* The capabilities this build of libds has code for ([NLFC.10.1]), as plain
    numbers: pyds/__init__.py makes them `Capability` members, so the enum is
    written once, in Python, from the proto. */
@@ -152,6 +222,9 @@ static PyMethodDef pyds_module_methods[] = {
     {"build_capabilities", pyds_build_capabilities, METH_NOARGS,
      pyds_build_capabilities_doc},
     {"_names", pyds_names, METH_NOARGS, pyds_names_doc},
+#ifdef DS_DEBUG
+    {"lawful_default", pyds_lawful_default, METH_O, pyds_lawful_default_doc},
+#endif
     {NULL, NULL, 0, NULL},
 };
 
@@ -174,6 +247,17 @@ pyds_module_exec(PyObject *m)
                                    DS_ADMIT_TRUE_ONLY) < 0
         || PyModule_AddIntConstant(m, "_ADMIT_FALSE_ONLY",
                                    DS_ADMIT_FALSE_ONLY) < 0) {
+        return -1;
+    }
+    /* Whether this build has libds's DS_DEBUG-only doors: `lawful_default`
+       exists exactly when it is true. */
+#ifdef DS_DEBUG
+    const int debug_checks = 1;
+#else
+    const int debug_checks = 0;
+#endif
+    if (PyModule_AddObjectRef(m, "_DEBUG_CHECKS",
+                              debug_checks ? Py_True : Py_False) < 0) {
         return -1;
     }
     return 0;

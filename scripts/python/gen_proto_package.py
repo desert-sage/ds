@@ -14,10 +14,8 @@ fields rather than an untyped module (PY.12). They type against
 
 protoc renders a proto import as a BARE module import — `import common_pb2 as
 common__pb2` in a module, `import common_pb2 as _common_pb2` in a stub — which
-resolves only if the output directory itself is on `sys.path`. That is how
-`ds_compiler.dsc.proto_gen` worked, by inserting its own directory into
-`sys.path` on import, and why pyds's descriptors used to be seeded into
-`sys.modules` by hand. A package has no directory to add: pyds is installed as
+resolves only if the output directory itself is on `sys.path`. A package has no
+directory to add: pyds is installed as
 a wheel in one layout and as a meson editable install, with the generated files
 in the build directory, in the other.
 

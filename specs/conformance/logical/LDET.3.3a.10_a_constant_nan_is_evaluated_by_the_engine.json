@@ -1,0 +1,14 @@
+{
+    "id": "LDET.3.3a.10_a_constant_nan_is_evaluated_by_the_engine",
+    "category": "logical",
+    "scenario": "[LDET.3.3a.10]: the compiler must not serialise a compile-time NaN into the bundle; an expression whose value at compile time is NaN is lowered as written, and the engine evaluates it ([LDET.3.6.2]). Rule `r`'s `let q = 0.0 / 0.0` has only literal operands, so its value is known at compile time, and that value is NaN: a Float division by zero traps nothing ([LEXP.7.15.1]). The `let` is used, in a `log` message, so it is not dropped as unused. The engine computes the NaN when `r` fires, and the message renders it `nan` ([LCST.4.5.6]), whatever its sign. Exactly [\"q=nan\"]. What it discriminates: a compiler that folds the division writes a NaN into a `double` field of the artefact, which each runtime's loader refuses (DS_ERR_DSC_SEMANTIC, [RDSC.9.10]), so the fixture never runs; one that refuses the expression as it refuses a NaN `const` ([LEXP.8.8.2], DS_VALIDATE_CONST_NOT_FOLDABLE) never compiles it. PATH PINNED: the compiler's folding of a Float division (`dsc.exact`, which folds only a finite result), then each runtime's Float division at run time (libds's `DS_RETE_BINOP_DIV` in rete/eval.c, the Mercury runtime's `arith(op_div)` in ds.eval.m).",
+    "rules_ds": "schema T scope logical:\n    entity_id: String key\n\nrule r:\n    T\n->\n    let q = 0.0 / 0.0\n    log info \"q={q}\"\n",
+    "expect": {
+        "kind": "log_message_sequence",
+        "steps": [
+            { "op": "assert", "schema": "T", "slots": { "entity_id": "a" } },
+            { "op": "pump" }
+        ],
+        "expected_messages": ["q=nan"]
+    }
+}

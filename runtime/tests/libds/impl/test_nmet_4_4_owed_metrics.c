@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors */
 /* SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later */
 /*
- * NMET.4.4's two metrics, each asserted in name, kind, labels, value and
+ * Two of [NMET.4.1]'s rows, each asserted in name, kind, labels, value and
  * count.
  *
  *   ds.facts.noop_reassert_suppressed_total{schema}
@@ -99,7 +99,8 @@ static const ds_slot_desc_t KEYED_SLOTS[2] = {
       .identity_role = DS_IDENTITY_MUTABLE },
 };
 
-static void test_noop_reassert_suppressed(void)
+/* @spec [NMET.2.2.1] [NMET.5.1] [NMET.6.1] */
+static void test_nmet_4_1__noop_reassert_suppressed(void)
 {
     ds_engine_config_t cfg = {0};
     ds_engine_t *e = NULL;
@@ -141,7 +142,8 @@ static void test_noop_reassert_suppressed(void)
     ds_engine_free(e);
 }
 
-static void test_call_arg_error(void)
+/* @spec [NMET.2.2.1] [NMET.5.1] */
+static void test_nmet_4_1__call_arg_error(void)
 {
     ds_engine_config_t cfg = {0};
     ds_engine_t *e = NULL;
@@ -174,8 +176,8 @@ static void test_call_arg_error(void)
 
 int main(void)
 {
-    test_noop_reassert_suppressed();
-    test_call_arg_error();
+    test_nmet_4_1__noop_reassert_suppressed();
+    test_nmet_4_1__call_arg_error();
 
     if (failures == 0) {
         printf("OK  test_nmet_4_4_owed_metrics\n");

@@ -16,9 +16,11 @@ the author used, the one written is stated here:
   step's own `where` follows its `within`. There is no sequence-wide `where`:
   the one-line form's trailing one is its last step's ([LGRA.8.5.10]);
 - an import list is written unparenthesised, with no trailing comma;
-- a docstring or label is `"..."` unless its text holds a newline or a `"`,
-  then `\"\"\"...\"\"\"`. The text is the literal's raw content (the tree does not
-  decode escapes yet, rung A6), so writing it back between quotes is exact;
+- a docstring or label is `"..."` unless its text holds a newline or an
+  unescaped `"`, then `\"\"\"...\"\"\"`. The text is the literal's raw content (the
+  tree does not decode escapes yet, rung A6), so writing it back between
+  quotes is exact, and text the quotes cannot hold is refused (`_string`);
+- an infinite `Float` is `inf` ([LEXP.4.1]), which `dsc` reads as a name;
 - the `use` line goes where its line number puts it among the declarations,
   before one on the same line, and first when it has none.
 
@@ -29,11 +31,12 @@ a transform that changes a value is never contradicted by a stale spelling.
 ⚠ PARENTHESES ARE INSERTED BY PRECEDENCE, as Python's `unparse` inserts them:
 the tree records none (`dsc.expr`). The table is `dsc.parse`'s chain of
 levels, lowest first, and the three positions that take a single primary --
-a time model's argument, an accuracy value, a kwarg default and the two
-hydration limits -- parenthesise anything that is not one.
+a time model's argument, an accuracy value and a kwarg default --
+parenthesise anything that is not one.
 """
 from __future__ import annotations
 
+import math
 import unicodedata
 from typing import Any
 
@@ -253,10 +256,10 @@ class _Unparser:
             return "scope activation"
         if isinstance(node, n.BareAmbient):
             return "scope ambient"
-        ambient = " ambient" if node.ambient else ""
         if isinstance(node, n.Logical):
-            return f"scope logical{ambient}"
+            return f"scope logical{' ambient' if node.ambient else ''}"
         if isinstance(node, n.Ttl):
+            ambient = " ambient" if node.ambient else ""
             return f"scope ttl {self.expr(node.duration)}{ambient}"
         raise ValueError(f"not a scope: {type(node).__name__}")
 
@@ -316,8 +319,11 @@ class _Unparser:
 
     def series_option(self, node: n.series_option) -> str:
         self.mark(node)
+        # [LGRA.7.1]'s series options have no `persist:`, and `dsc` refuses
+        # one, so a tree holding one has no DS spelling.
         if isinstance(node, n.Persist):
-            return f"persist: {self.expr(node.duration)}"
+            raise ValueError("a series' `persist` option has no DS spelling "
+                             "([LGRA.7.1])")
         if isinstance(node, n.Capacity):
             return f"capacity: {self.expr(node.samples)}"
         if isinstance(node, n.Nulls):
@@ -354,12 +360,14 @@ class _Unparser:
         return f"{word} {self.expr(node.value, _ATOM)}"
 
     def w_Service(self, node: n.Service, level: int) -> None:
+        # [LGRA.23.1]'s `service_decl` has no hydration block, and `dsc`
+        # refuses one, so a tree holding one has no DS spelling.
+        if node.hydration:
+            raise ValueError("a service's `hydration` has no DS spelling "
+                             "([LGRA.23.1])")
         self.line(level, f"service {'.'.join(node.name)}:", node)
         self.doc(node.docstring, level + 1)
         self.block(node.kwargs, level + 1)
-        if node.hydration:
-            self.line(level + 1, "hydration:")
-            self.block(node.hydration, level + 2)
         # The response is the body's last line ([LGRA.23.1]).
         if node.response is not None:
             self.mark(node.response)
@@ -382,22 +390,6 @@ class _Unparser:
                 mods.append(type(m).__name__.lower())
         text = " ".join([f"kwarg {node.name}: {node.type}", *mods])
         self.line(level, text, node)
-
-    def w_Hydrates(self, node: n.Hydrates, level: int) -> None:
-        self.line(level, f"hydrates: {', '.join(node.schemas)}", node)
-
-    def w_MaxWindow(self, node: n.MaxWindow, level: int) -> None:
-        self.line(level, f"max_window: {self.expr(node.value, _ATOM)}", node)
-
-    def w_MaxLimit(self, node: n.MaxLimit, level: int) -> None:
-        self.line(level, f"max_limit: {self.expr(node.value, _ATOM)}", node)
-
-    def w_FilterFields(self, node: n.FilterFields, level: int) -> None:
-        self.line(level, "filter_fields:", node)
-        for f in node.fields:
-            self.mark(f)
-            ops = ", ".join(_CMPOPS[type(o)] for o in f.ops)
-            self.line(level + 1, f"{f.name}: {ops}")
 
     def w_UnitDimension(self, node: n.UnitDimension, level: int) -> None:
         self.line(level, f"unit dimension {node.name} storage {node.storage} "
@@ -896,9 +888,14 @@ def _unchanged(node: AST) -> bool:
 def _encode(text: str) -> str:
     """`text` as the inside of a DS string literal: escaped per
     [LGRA.2.9.1], and every brace doubled, since `{{` / `}}` escape a
-    brace in every string position ([LGRA.2.9.6.8])."""
+    brace in every string position ([LGRA.2.9.6.8]). U+0000 and a surrogate
+    are in no `String` ([LSTR.1.1]) and have no escape ([LGRA.2.9.4]), so
+    text holding one has no DS spelling."""
     out = []
     for ch in text:
+        if ch == "\0" or "\ud800" <= ch <= "\udfff":
+            raise ValueError(f"a String holds no U+{ord(ch):04X}, so text "
+                             f"holding it has no DS spelling ([LSTR.1.1])")
         if ch == "\\":
             out.append("\\\\")
         elif ch == '"':
@@ -909,8 +906,6 @@ def _encode(text: str) -> str:
             out.append("\\t")
         elif ch == "\r":
             out.append("\\r")
-        elif ch == "\0":
-            out.append("\\0")
         elif ord(ch) < 0x20 or ord(ch) == 0x7F:
             out.append(f"\\x{ord(ch):02X}")
         elif ch in "{}":
@@ -921,10 +916,35 @@ def _encode(text: str) -> str:
 
 
 def _string(text: str) -> str:
-    """A string literal holding `text`, the literal's raw content."""
-    if "\n" in text or '"' in text:
-        return f'"""{text}"""'
-    return f'"{text}"'
+    """A string literal whose raw content is `text`: what lies between its
+    quotes, escapes unread. `"..."` when the text holds no newline and no
+    unescaped `"`, else `\"\"\"...\"\"\"`.
+
+    The quotes are found as the lexer finds them ([LGRA.2.9.1]): a `\\`
+    takes the character after it, whatever that is, since `dsc` reads no
+    docstring's or label's escapes. So raw content can have no spelling,
+    and is refused: a `\\` ending the text, an unescaped `\"\"\"`, or an
+    unescaped `"` last, which the closing quotes would take. A parse never
+    yields one; a tree built or edited by hand can."""
+    plain = []
+    at = 0
+    while at < len(text):
+        if text[at] == "\\":
+            if at + 1 == len(text):
+                raise ValueError(f"no literal holds {text!r}: its last `\\` "
+                                 f"would escape the closing quote")
+            plain.append("e")
+            at += 2
+        else:
+            plain.append(text[at])
+            at += 1
+    content = "".join(plain)
+    if "\n" not in content and '"' not in content:
+        return f'"{text}"'
+    if '"""' in content or content.endswith('"'):
+        raise ValueError(f"no literal holds {text!r}: an unescaped quote "
+                         f"would close it")
+    return f'"""{text}"""'
 
 
 def _constant(node: n.Constant) -> tuple[str, int]:
@@ -935,6 +955,13 @@ def _constant(node: n.Constant) -> tuple[str, int]:
         if raw is not None and _unchanged(node):
             return raw, _ATOM
         return '"' + _encode(value) + '"', _ATOM
+    # Ahead of `raw`: Python reads `inf`, `nan` and `1e400` as floats, and
+    # DS refuses the last two ([LEXP.4.1], [LLEX.11.2.4]).
+    if isinstance(value, float) and math.isnan(value):
+        raise ValueError("a NaN Float has no DS spelling: `nan` is not a "
+                         "usable value ([LEXP.4.1])")
+    if isinstance(value, float) and math.isinf(value):
+        return ("inf", _ATOM) if value > 0 else ("-inf", _UNARY)
     if raw is not None and _denotes(raw, value):
         level = _UNARY if raw.startswith("-") else _ATOM
         return raw, level

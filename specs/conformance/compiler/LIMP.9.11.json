@@ -1,15 +1,15 @@
 {
     "id": "LIMP.9.11",
     "category": "compiler",
-    "scenario": "Import cycles are compile errors per LIMP.9.11 / LIMP.6.1. The loader detects cycles at load-time and reports the full cycle path. Pin: rules-file imports `a`; `a` imports `b`; `b` imports `a` — DS_VALIDATE_IMPORT_CYCLE fires when the loader re-enters `a`.",
-    "rules_ds": "import a\n\nschema Trig scope logical:\n    v: Int key\n",
+    "scenario": "[LIMP.9.11]: an import cycle is a compile error, and DS_VALIDATE_IMPORT_CYCLE reports the cycle path. The rules file imports `loop_head`, `loop_head` imports `loop_tail`, and `loop_tail` imports `loop_head`. The path is those two libraries, so `message_contains` carries each name ([RCTS.1.2.37]); how the path is written between them is wording ([RCLI.3.2]). A refusal that names neither, or only one, fails. The names are ones no other word of the message holds, so a string cannot pass by chance.",
+    "rules_ds": "import loop_head\n\nschema Trig scope logical:\n    v: Int key\n",
     "libraries": {
-        "a": "import b\n\nschema A_only scope logical:\n    x: Int key\n",
-        "b": "import a\n\nschema B_only scope logical:\n    y: Int key\n"
+        "loop_head": "import loop_tail\n\nschema A_only scope logical:\n    x: Int key\n",
+        "loop_tail": "import loop_head\n\nschema B_only scope logical:\n    y: Int key\n"
     },
     "expect": {
         "kind": "compile_error",
         "code": "DS_VALIDATE_IMPORT_CYCLE",
-        "message_contains": "a -> b -> a"
+        "message_contains": ["loop_head", "loop_tail"]
     }
 }

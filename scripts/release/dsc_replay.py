@@ -16,7 +16,8 @@ twice:
   each call runs that `dsc`, stores what it answered, and answers the same;
 * on the device, with no `DS_DSC_REPLAY_REAL`: each call is answered from the
   store. A call the store does not hold exits 3, which `pyds.compile` raises
-  as `dsc exited 3`, so the fixture fails. It never falls back to compiling.
+  as `InternalCompilerError`, so the fixture fails. It never falls back to
+  compiling.
 
 Two forms are served, pyds's two:
 * `pyds.compile`'s, `compile - -o - --filename F`, the source on standard

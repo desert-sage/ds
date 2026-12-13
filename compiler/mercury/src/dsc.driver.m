@@ -24,11 +24,11 @@
 :- import_module dsc.token.
 
 :- import_module assoc_list.
+:- import_module bitmap.
 :- import_module list.
 :- import_module map.
 :- import_module maybe.
 :- import_module string.
-:- import_module uint8.
 
 %-----------------------------------------------------------------------------%
 
@@ -44,7 +44,9 @@
     %@helper
 :- type compile_result
     --->    compiled(
-                cp_bytes     :: list(uint8),
+                cp_bytes     :: bitmap,
+                    % Packed, as the encoder leaves it: a byte list
+                    % costs two words a byte.
                 cp_warnings  :: list(diagnostic),
                     % In source order.
                 cp_messages  :: assoc_list(string, string)
@@ -1054,9 +1056,11 @@ after_resolve(Dsrt, LoadErrors, Rerun, Libraries, MaybeLibs, Labels, Source,
                 list.map(( func(M) = M ^ lm_name - M ^ lm_resolved ),
                     LibraryModules) ++ ["" - RF],
                 CycleErrors),
+            lgra_5_7a_4_fact_refs(AllLibraries ++ ["" - RF], FactRefErrors),
             UnitErrors = lcrs_14_9_duplicate_services(MaybeLibs, Labels, RF)
                 ++ lgra_6_8_duplicate_rules(Labels, LibraryModules, RF)
-                ++ list.map(rcli_1_9_named_by_module(Labels), CycleErrors),
+                ++ list.map(rcli_1_9_named_by_module(Labels),
+                    CycleErrors ++ FactRefErrors),
             (
                 UnitErrors = [_ | _],
                 Result = compile_rejected(UnitErrors)
@@ -1065,7 +1069,8 @@ after_resolve(Dsrt, LoadErrors, Rerun, Libraries, MaybeLibs, Labels, Source,
                 Warnings = LibraryWarnings ++ FileWarnings,
                 Program = RF ^ rf_program,
                 Binding = binding(Program,
-                    rdsc_16_2_8_requires(Program, [RF | AllLibraries])),
+                    rdsc_16_2_8_requires(Program,
+                        [RF | list.map(pair.snd, AllLibraries)])),
                 after_libraries(Binding, Dsrt, Libraries, Labels, Source, Ast,
                     RF, LibraryModules, Warnings, Result)
             )
@@ -1230,11 +1235,12 @@ after_tests(Binding, Dsrt, Libraries, Labels, Source, Ast, RF,
 
     %@helper
 :- type library_result
-    --->    library_modules(list(library_module), list(resolved_file),
-                list(diagnostic))
+    --->    library_modules(list(library_module),
+                list(pair(string, resolved_file)), list(diagnostic))
             % The libraries whose rules join the artefact, leaves first;
-            % every library the artefact carries, rules or none, for what its
-            % content requires ([RDSC.16.2.8]); and their warnings.
+            % every library the artefact carries, rules or none, by name, for
+            % what its content requires ([RDSC.16.2.8]) and what its schemas
+            % reference ([LGRA.5.7a.4]); and their warnings.
     ;       library_errors(list(diagnostic)).
 
     % Every library in the import DAG, resolved and validated in its own scope.
@@ -1279,7 +1285,8 @@ limp_7_5_library_rules(MaybeLibs, Labels, RF, Result) :-
                       source_labels::in, string::in,
                       {uint32, int}::in, {uint32, int}::out,
                       list(library_module)::in, list(library_module)::out,
-                      list(resolved_file)::in, list(resolved_file)::out,
+                      list(pair(string, resolved_file))::in,
+                      list(pair(string, resolved_file))::out,
                       list(diagnostic)::in, list(diagnostic)::out) is det.
 
 library_rules(Program, Responses, Libs, Labels, Name, {Clip, FirstTest}, Next,
@@ -1349,7 +1356,7 @@ library_rules(Program, Responses, Libs, Labels, Name, {Clip, FirstTest}, Next,
                         list.map(in_library(Labels, Name), LoadErrors
                             ++ rcli_1_9_companion_oracle(Rerun, Warnings)))
                         ++ !.Diagnostics,
-                    !:All = [LibRF | !.All],
+                    !:All = [Name - LibRF | !.All],
                     ( if
                         list.find_first_match(
                             ( pred(D::in) is semidet :-
@@ -1855,7 +1862,7 @@ unit_symbol_decl(RF, Ref, Label, Body) :-
             ), RF ^ rf_units, Found),
         Found = au_symbol(_, _, Body0, Label0, _, _, _, _)
     then
-        Label = Label0,
+        Label = ( if Label0 = yes(unit_label(Text, _)) then yes(Text) else no ),
         Body = Body0
     else
         unexpected($pred, "unit " ++ Ref ^ dr_name ++ " is not declared")

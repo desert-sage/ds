@@ -11,24 +11,28 @@ import pytest
 import pyds
 
 
+# @spec [NLFC.1.2]
 def test_an_engine_given_no_ids_has_none():
     with pyds.Engine() as eng:
         assert eng.run_id is None
         assert eng.tier_id is None
 
 
+# @spec [NLFC.1.2]
 def test_the_ids_it_was_given_are_read_back():
     with pyds.Engine(run_id="run-ü-7", tier_id="edge") as eng:
         assert eng.run_id == "run-ü-7"
         assert eng.tier_id == "edge"
 
 
+# @spec [NLFC.1.2]
 def test_the_session_header_carries_the_ids():
     with pyds.Engine(run_id="run-7", tier_id="edge") as eng:
         header = eng.session_header
         assert (header.session_id, header.tier_id) == ("run-7", "edge")
 
 
+# @spec [NLFC.1.2]
 def test_an_empty_id_is_no_id():
     with pyds.Engine(run_id="", tier_id="") as eng:
         assert eng.run_id is None

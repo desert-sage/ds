@@ -1,0 +1,11 @@
+{
+    "id": "LNUL.5.1_a_nullable_receiver_of_a_member_call_is_refused",
+    "clauses": ["LTIM.8.1.2"],
+    "category": "compiler",
+    "scenario": "[LNUL.5.1]: a builtin's receiver is refused on the same terms as its arguments, since method form and function form denote one builtin. `e.seen` is a `Time?` slot, and `e.seen.to_string(\"iso8601\")` ([LTIM.8.1.2]) passes it un-narrowed as the receiver, in a `let` after the arrow, so the program is refused with DS_VALIDATE_NULLABLE_UNNARROWED. The `to_string` builtin does not propagate a `null`. A compiler that judges only arguments, or only function-form calls, compiles the program. PATH PINNED: `dsc.typecheck.lexp_5_3_call`'s `.to_string(format)` arm on a `Time`, through `lnul_5_1_member_call` around `ltim_8_1_2_to_string`, which calls `lnul_5_1_concrete` on the receiver.",
+    "rules_ds": "schema Event scope logical:\n    id: Int key\n    seen: Time? mutable\n\nrule stamped:\n    Event e\n->\n    let s = e.seen.to_string(\"iso8601\")\n    log info \"stamped [{s}]\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_NULLABLE_UNNARROWED"
+    }
+}

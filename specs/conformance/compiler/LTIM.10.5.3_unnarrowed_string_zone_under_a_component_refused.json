@@ -1,0 +1,11 @@
+{
+    "id": "LTIM.10.5.3_unnarrowed_string_zone_under_a_component_refused",
+    "clauses": ["LNUL.5.1", "LTIM.6.5"],
+    "category": "compiler",
+    "scenario": "[LTIM.10.5.3]: a zoned component read ([LTIM.6.5]) reads its component off `.local(tz)`, so its zone is the same concrete-value position ([LNUL.5.1]), and an un-narrowed `String?` zone is refused with DS_VALIDATE_NULLABLE_UNNARROWED, inside a `where` as anywhere: the predicate boundary is not the test. `e.tz` is a `String?` slot with no guard before it. A compiler that checks only function-form builtin arguments compiles the program. PATH PINNED: `dsc.typecheck.luni_7_1_access_type` typing `.hour`'s base, the `.local(tz)` call, through `lexp_5_3_call`'s member arm and `lnul_5_1_member_call`; the base's diagnostics are the read's.",
+    "rules_ds": "schema Event scope logical:\n    id: Int key\n    seen: Time mutable\n    tz: String? mutable\n\nrule morning:\n    Event e where e.seen.local(e.tz).hour < 12\n->\n    log info \"morning {e.id}\"\n",
+    "expect": {
+        "kind": "compile_error",
+        "code": "DS_VALIDATE_NULLABLE_UNNARROWED"
+    }
+}

@@ -55,11 +55,10 @@
 (* exists to prevent -- the count climbing 0, 1, 2, 3 past a CAP of 2 by    *)
 (* repeated AssertOk.                                                      *)
 (*                                                                         *)
-(* But the invariant it reports violated is `rtct_7_1__TypeOK`, NOT          *)
-(* `rtct_7_1__within_cap` as this comment used to say. Both encode the cap   *)
-(* -- TypeOK's conjunct is `count \in 0..CAP` -- and TypeOK is checked       *)
-(* first, so it trips first and TLC stops there. The teeth are real; only    *)
-(* the name was wrong.                                                     *)
+(* The invariant it reports violated is `rtct_7_1__TypeOK`, not             *)
+(* `rtct_7_1__within_cap`. Both encode the cap -- TypeOK's conjunct is       *)
+(* `count \in 0..CAP` -- and TypeOK is checked first, so it trips first and  *)
+(* TLC stops there.                                                        *)
 (***************************************************************************)
 EXTENDS Naturals
 

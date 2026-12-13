@@ -8,4 +8,4 @@ libds is written against the specification under `specs/`, rendered in `docs/spe
 
 ## Build
 
-`libds.build`, at the repository root, is the build graph. `Makefile` here is generated from it, for a build with make and a compiler alone. It is not edited by hand. What it needs is [Building `libds.a` from source](../../../docs/references/integrator/conventions/linking.md#building-libdsa-from-source).
+`libds.build`, at the repository root, is the build graph. `Makefile` here is generated from it, for a build with make and a compiler alone. It is not edited by hand. From the source bundle, `make` at the repository root runs it and builds `dsc`, and `make libds` runs it alone. What it needs is [Building `libds.a` from source](../../../docs/references/integrator/conventions/linking.md#building-libdsa-from-source).

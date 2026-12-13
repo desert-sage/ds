@@ -32,6 +32,7 @@ def _engine(**caps: int) -> pyds.Engine:
     return eng
 
 
+# @spec [NSTG.2.6.1]
 def test_a_key_past_the_key_cap_is_a_contract_breach_and_changes_nothing():
     eng = _engine(keys=1)
     eng.cache.seed("a", "1")
@@ -41,6 +42,7 @@ def test_a_key_past_the_key_cap_is_a_contract_breach_and_changes_nothing():
     eng.cache.seed("a", "3")  # the one key, upserted, is within the cap
 
 
+# @spec [NSTG.2.6.1]
 def test_a_value_past_the_byte_cap_is_a_contract_breach():
     eng = _engine(bytes=4)
     eng.cache.seed("a", "1")
@@ -49,6 +51,7 @@ def test_a_value_past_the_byte_cap_is_a_contract_breach():
     assert caught.value.status is pyds.Status.CONTRACT_BREACH
 
 
+# @spec [NSTG.2.6.1]
 def test_zero_is_unbounded():
     eng = _engine(keys=0, bytes=0)
     for i in range(64):

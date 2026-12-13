@@ -40,6 +40,7 @@ def _calls(seen):
     return [ev for ev in seen if isinstance(ev, events.ActionCall)]
 
 
+# @spec [NCBK.6.9]
 def test_the_call_is_streamed_before_the_callback_runs(eng):
     order = []
     eng.on_event = lambda ev: order.append(type(ev).__name__)
@@ -50,6 +51,7 @@ def test_the_call_is_streamed_before_the_callback_runs(eng):
     assert order.index("ActionCall") < order.index("callback")
 
 
+# @spec [NCBK.6.9] [NERR.6]
 def test_the_call_is_streamed_when_the_callback_raises(eng, monkeypatch):
     seen = []
     unraisable = []
@@ -70,6 +72,7 @@ def test_the_call_is_streamed_when_the_callback_raises(eng, monkeypatch):
     assert unraisable == []
 
 
+# @spec [NCBK.6.9] [NERR.7]
 def test_the_call_is_streamed_with_no_callback_set(eng):
     seen = []
     eng.on_event = seen.append

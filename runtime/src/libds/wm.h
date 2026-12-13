@@ -125,9 +125,10 @@ ds_result_t ds_wm_fact_free(ds_wm_state_t *wm, ds_fact_t *fact);
 /* A wrapper already detached (ds_wm_fact_detach): no second table removal. Safe on NULL. */
 void ds_wm_fact_release_detached(ds_wm_state_t *wm, ds_fact_t *fact);
 
-/* Writes NULL to *out when not tracked. */
+/* Writes NULL to *out when not tracked. `rete_fact` is the table's key, never
+   written through. */
 ds_result_t ds_wm_fact_lookup(const ds_wm_state_t  *wm,
-                              void                 *rete_fact,
+                              const void           *rete_fact,
                               ds_fact_t           **out);
 
 /* [NFCT.6.4]: or NULL. */
@@ -138,7 +139,7 @@ ds_fact_t *ds_wm_fact_by_id(const ds_wm_state_t *wm, uint64_t fact_id);
 ds_result_t ds_wm_index_id(ds_wm_state_t *wm, ds_fact_t *fact);
 
 static inline ds_result_t ds_wm_fact_from_rete_fact(
-    ds_wm_state_t *wm, void *rete_fact, ds_fact_t **out)
+    ds_wm_state_t *wm, const void *rete_fact, ds_fact_t **out)
 {
     return ds_wm_fact_lookup(wm, rete_fact, out);
 }

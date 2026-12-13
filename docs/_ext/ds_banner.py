@@ -1,51 +1,38 @@
 # SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 # SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
-"""Version banner for the DS documentation books (gitea #142 item 2).
+"""Version banner for the DS documentation books.
 
 Every rendered page states which release it documents, and offers the same page
 in whatever is current. Loaded by all five books' ``_config.yml`` through
-``local_extensions`` — the mechanism ``ds_lexer`` and ``ds_intersphinx`` already
-use, and for the same reason: the alternative is one hand-written banner in six
-configs, which is the drift ``ds_intersphinx`` was written to end.
+``local_extensions``, as ``ds_lexer`` and ``ds_intersphinx`` are, so the banner
+has one definition rather than one per config.
 
 THE CONSTRAINT THAT SHAPES ALL OF THIS: a render cannot know what will be
-current when someone reads it. The 1.0.0 books are rendered when 1.0.0 is cut
-and have no way to learn that 1.1.0 followed. So the banner names ONLY the
-page's own version — a baked "this is the latest" becomes a lie in HTML nobody
-can go back and correct — and defers currency to a ``latest`` alias the site
-resolves at request time.
+current when someone reads it. So the banner names ONLY the page's own version
+— a baked "this is the latest" would become false in HTML nobody can correct —
+and defers currency to a ``latest`` alias the site resolves at request time.
 
 THE DEEP LINK IS BAKED PER PAGE, AND THE SCRIPT IS THE FALLBACK. ``announcement``
 is a single HTML string in ``html_theme_options``, injected verbatim with no
-per-page templating — so the config-inited half can only ever name the ``latest``
-root. ``html-page-context`` fires per page and carries ``pagename``, the path
-relative to the BOOK ROOT, so the real href is written there. That is also the
-no-JS answer: a reader with scripts disabled now lands on their own page rather
-than on a book index.
+per-page templating, so the config-inited half can only name the ``latest``
+root. ``html-page-context`` fires per page and carries ``pagename``, so the real
+href is written there, and a reader with scripts disabled lands on their own
+page rather than on a book index.
 
-THE SCRIPT MUST ANCHOR ON THE VERSION, NOT CONCATENATE (gitea #355). It used to
-be ``_LATEST_ROOT + location.pathname``, which is correct only if the books are
-served at the SERVER ROOT. They are not: the site mounts each release under a
-versioned prefix, which is what makes a ``latest`` alias meaningful at all. So
-``/docs/0.12.1/author/lang/facts.html`` produced
-``/docs/latest/docs/0.12.1/author/lang/facts.html`` — a path that does not exist,
-from a banner whose whole purpose is rescuing readers from stale docs.
+THE SCRIPT ANCHORS ON THE VERSION, NOT ON THE SERVER ROOT. The site mounts each
+release under a versioned prefix, which is what makes a ``latest`` alias
+meaningful, so the script finds ``/<version>/`` in the request path and keeps
+what follows. Anchoring on the version rather than on ``/docs/`` means the mount
+point can move; if the segment is absent the script leaves the baked href alone,
+so an unexpected layout degrades to the correct book-relative link rather than
+to a wrong one.
 
-It now finds ``/<version>/`` in the request path and keeps what follows. Anchoring
-on the version rather than on ``/docs/`` means the mount point can move without
-this breaking again; if the segment is absent the script leaves the baked href
-alone, so an unexpected layout degrades to the correct book-relative link rather
-than to a wrong one.
+Published renders are immutable and the site does not rewrite book HTML, so a
+wrong link in a release's books is wrong permanently.
 
-WHY THIS COULD NOT BE LEFT TO A LATER RELEASE. Published renders are immutable
-and the site does not rewrite book HTML, so a wrong link in 1.0.0's books is
-wrong permanently — the exact failure mode that made the banner a launch blocker
-in #142.
-
-The site handles the other half. A page that was renamed or split since this
-render will 404 under ``latest``; #142 states the site falls back to the book
-index for exactly that case. Upstream supplies the label and the link; the site
-supplies the resolution.
+The site handles the other half: a page that was renamed or split since this
+render falls back to the book index under ``latest``. The books supply the label
+and the link; the site supplies the resolution.
 """
 from pathlib import Path
 
@@ -142,29 +129,21 @@ def setup(app):
             ours["claimed"] = True
 
     def _per_page(app_, pagename, templatename, context, doctree):
-        """Bake THIS page's path into the href (gitea #355).
+        """Bake THIS page's path into the href.
 
         The theme renders `announcement` from the template context, so
-        overriding it here gives each page its own deep link — which is what
-        the JS was doing at read time and what a no-JS reader never got.
+        overriding it here gives each page its own deep link, which a no-JS
+        reader otherwise never gets.
 
-        ⚠ `pagename` IS NOT ENOUGH, AND THAT WAS THE SECOND HALF OF #355.
-        It is relative to *this book's* Sphinx project root, and the five books
-        are five separate projects — so for `author/lang/facts.html` it is
-        `lang/facts`, carrying nothing that says `author`. The site's URL space
-        is `/docs/<version>/<book>/<path>`, so a href baked from `pagename`
-        alone is short by exactly one segment.
-
-        That is worse than a dead link, because the fallbacks COLLIDE: the
-        `search.html` of the author, specs and integrator books all baked
-        `/docs/latest/search.html`. Three pages, one URL — which no redirect on
-        the site's side can repair, because the URL stops identifying the page.
-        Same for `index.html` and `genindex.html` across all five books.
-
-        The script half never had this bug, and the asymmetry is the whole
-        explanation: `window.location.pathname` contains the book segment after
-        the version, and `pagename` does not. Which is why the two disagreed
-        despite both being written for #355.
+        ⚠ `pagename` IS NOT ENOUGH. It is relative to *this book's* Sphinx
+        project root, and the five books are five separate projects — so for
+        `author/lang/facts.html` it is `lang/facts`, carrying nothing that says
+        `author`. The site's URL space is `/docs/<version>/<book>/<path>`, so a
+        href baked from `pagename` alone is short by exactly one segment, and
+        worse than a dead link: every book's `search.html`, `index.html` and
+        `genindex.html` would bake one shared URL, which no redirect can repair.
+        `window.location.pathname`, which the script reads, carries the book
+        segment; `pagename` does not.
 
         The segment comes from `ds_intersphinx.BOOKS`, the existing catalogue —
         see its `book_name`. With no segment resolvable, leave the

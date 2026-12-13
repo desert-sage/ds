@@ -57,7 +57,8 @@ _TARGET = "builds/manifest.json"
 # Asked for beside the manifest, so a release build runs them; no step reads them,
 # and make_only.py never fails, so they cannot stop a release.
 _MAKE_ONLY = tuple(f".build/make-only/{part}.result" for part in
-                   ("bundle", "libds", "libds-u128", "dsc", "c", "pyds", "mercury", "js"))
+                   ("bundle", "libds", "libds-u128", "root", "dsc", "c", "pyds", "mercury",
+                    "js"))
 # The graphs release.build imports: mercury.build, whose units and
 # `ds.version.m` the release `dsc` is built from, ds_docs.build, the books'
 # renders its docs section packs, and libds.build, whose units every row's
@@ -182,7 +183,7 @@ def _width(fleet: list[str]) -> int:
     """How many steps the run keeps in flight: each kept host's build.ini
     `[slots]` count, 1 for a host it does not name, summed, and one for the
     coordinator's own. build-unit's worker pool is `--jobs` wide, so this is
-    what lets every host fill its slots (ds-lang/build-unit#77).
+    what lets every host fill its slots.
 
     Refused, by name: a `[slots]` alias that is not a `[hosts]` alias, which a
     typo would otherwise leave at 1 without a word, and a count that is not a
@@ -238,6 +239,44 @@ def _answers(alias: str) -> bool:
         ["ssh", "-n", "-o", "BatchMode=yes",
          "-o", f"ConnectTimeout={_CONNECT_TIMEOUT_S}", alias, "true"],
         capture_output=True).returncode == 0
+
+
+# A failed build keeps its run trees on every host it reached (build-unit's
+# `running/remote.md`, *Run trees*). Each fleet build removes, on every host it
+# keeps, the run trees no build has touched in more than this many days, other
+# than its own run's.
+_KEPT_RUN_DAYS = 7
+
+
+def prune_argv(root: str, run: str, days: int = _KEPT_RUN_DAYS) -> list[str]:
+    """The `find` that removes `root`'s run trees untouched for more than
+    `days` days, other than `run`'s, and prints each one it removes. Pure."""
+    return ["find", f"{root}.runs", "-mindepth", "1", "-maxdepth", "1", "-type", "d",
+            "-mtime", f"+{days}", "!", "-name", run, "-print",
+            "-exec", "rm", "-rf", "{}", "+"]
+
+
+def _prune_kept_runs(fleet: list[str]) -> None:
+    """Remove each kept host's run trees older than `_KEPT_RUN_DAYS`, saying
+    what went. A host whose prune fails is named, and the build goes on."""
+    run = os.environ.get(_RUN_ID_ENV, "").strip()
+    roots = dict(_sync_hosts())
+    for alias in fleet:
+        root = roots.get(alias)
+        if not root or not run:
+            continue
+        r = subprocess.run(
+            ["ssh", "-n", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={_CONNECT_TIMEOUT_S}",
+             alias, shlex.join(prune_argv(root, run))],
+            capture_output=True, text=True)
+        removed = r.stdout.split()
+        if r.returncode != 0 and "No such file" not in r.stderr:
+            print(f"=== kept run trees on {alias}: not pruned (exit {r.returncode}): "
+                  f"{r.stderr.strip()} ===", flush=True)
+            continue
+        print(f"=== kept run trees on {alias}: removed {len(removed)} older than "
+              f"{_KEPT_RUN_DAYS} days{': ' + ', '.join(removed) if removed else ''} ===",
+              flush=True)
 
 
 def _resolve_fleet(exclude: frozenset[str], row: bool = False) -> list[str] | None:
@@ -448,7 +487,7 @@ def _ensure_vendor_src(hosts: list[str], store: Path = VENDOR_SRC,
 # tag. Under .build/, the coordinator's scratch.
 _RUN_INI = Path(".build") / "release-build.ini"
 
-# The run's `[docker] prepare` (ds-lang/build-unit#86): build-unit runs it on
+# The run's `[docker] prepare`: build-unit runs it on
 # the coordinator when it places the first step on a container row, with the
 # row's host and tag filled in (`images.prepare`). This interpreter and this
 # tree's images.py, by absolute path, so it does not depend on the directory
@@ -890,21 +929,13 @@ def _check_tree_untouched() -> int:
 
 
 def _snapshot_public_tree() -> None:
-    """Copy the public tree for `src_bundle.py`. `_check_tree_untouched` has just
-    said every file outside scratch and the last build's record is the commit's,
-    and from here on a step may write beside them."""
+    """Copy the release's tree for `src_bundle.py`. `_check_tree_untouched` has
+    just said every file outside scratch and the last build's record is the
+    commit's, and from here on a step may write beside them."""
     known = json.loads(_OUTPUTS.read_text(encoding="utf-8")) \
         if _OUTPUTS.is_file() else {}
     count = public_tree.snapshot(Path("."), public_tree.SNAPSHOT,
                                  lambda p: _is_scratch(p) or p in known)
-    # Whatever made the copy, a path the list leaves out or a match of a
-    # `refuse` pattern stops the release here, before the graph runs.
-    bad = public_tree.problems(public_tree.SNAPSHOT)
-    if bad:
-        for line in bad[:40]:
-            print(f"release_coord: {line}", file=sys.stderr, flush=True)
-        sys.exit(f"release_coord: REFUSED: {len(bad)} problem(s) in the public tree "
-                 f"{public_tree.SNAPSHOT}; nothing is built from it")
     print(f"=== the public tree: {count} file(s) in {public_tree.SNAPSHOT} ===",
           flush=True)
 
@@ -1147,6 +1178,7 @@ def main(argv: list[str]) -> int:
         if got is None:
             return 1
         fleet, env = got
+        _prune_kept_runs(fleet)
         # As many steps in flight as the kept hosts have slots, and one for the
         # coordinator's own (`_width`). A host never runs more than its `[slots]`
         # count, each in a slot tree of its own; a host build.ini gives no count

@@ -1,6 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
 // SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
 /**
+ * The name of this machine's platform package: `@ds-lang/ds-<platform>-<arch>`.
+ * @returns {string}
+ */
+export function platformPackage(): string;
+/**
+ * The directory this machine's platform package is installed in, as Node
+ * resolves a package from here, or null where it is not installed.
+ * @returns {string | null}
+ */
+export function platformDir(): string | null;
+/**
  * Compile DS source text to .dsc bytes (a Uint8Array) for Engine.loadDsc.
  *
  * `file` is what diagnostics and the artefact's DsSource atom call the source

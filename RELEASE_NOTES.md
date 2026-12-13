@@ -2,6 +2,89 @@
 <!-- SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later -->
 # Release notes
 
+## 1.1.2
+
+### Changes that can stop a program compiling
+
+- A `cached(...)` read key must be a string literal with no interpolation, as
+  a `cache` write key already is. `cached("dev-{d.id}")` and `cached(d.id)` are
+  now errors, `DS_VALIDATE_DYNAMIC_IDENT_KWARG`: keep data per entity in a fact
+  keyed by the entity. `DS_VALIDATE_INTERP_NULLABLE_KEY` is no longer raised.
+- A schema's fact-reference slots can no longer form a cycle, nest more than
+  16 deep, or inline more than 256 facts in one fact:
+  `DS_VALIDATE_FACT_REF_UNBOUNDED`. Replace a reference on the chain with the
+  key of the schema it names.
+- A nullable receiver or argument of a member call, such as `e.seen.local(e.tz)`
+  with `tz: String?`, is now an error, `DS_VALIDATE_NULLABLE_UNNARROWED`, until
+  a guard or `??` narrows it. In 1.1.1 a `null` zone raised a `TypeError` when
+  the rule ran. `bits`, `sign_extend` and `swap_bytes` still take one.
+- An invalid escape in a unit's `label`, such as `label "deg\q"`, is now an
+  error, `DS_PARSE_BAD_ESCAPE`.
+- The rule-cycle check admits fewer cycles. An emitted string with an
+  interpolation, such as `as "req-{t.n}"`, no longer counts as a literal that
+  rules out a match, an escape is compared by its value, and an emit into a
+  rule with a `no` pattern on that schema always counts. Some cycles 1.1.1
+  admitted are now `DS_VALIDATE_RULE_CYCLE` or `DS_VALIDATE_RULE_DEFEAT`.
+
+### Added
+
+- `npm install @ds-lang/ds` on Linux with glibc, on x86_64 or aarch64, also
+  installs `@ds-lang/ds-linux-x64` or `@ds-lang/ds-linux-arm64`: the native
+  build and `dsc`, which `open()` and `compile` then use. Elsewhere the package
+  runs on WebAssembly, as before. A release ships both as
+  `ds-lang-ds-linux-x64-<version>.tgz` and `ds-lang-ds-linux-arm64-<version>.tgz`.
+- The source bundle has a `Makefile` at its root. `make` builds libds and
+  `dsc`, `make libds` and `make dsc` build one of them, and a variable given on
+  the command line, such as `PROTOC`, reaches both.
+- `ds dap` has a `ds/saveTrace` request. It writes a timeline's whole
+  recording, a fork's included, as a trace file that `launch` and
+  `ds/loadRecording` read back.
+- The WebAssembly compiler sizes its heap from the source it is given, so a
+  large program no longer runs it out of memory. `@ds-lang/ds`'s `compileWasm`
+  and `runDsc` take a `heapSize` option to set the heap.
+
+### Changed
+
+- `pyds.compile` and `pyds.compile_file` raise `pyds.InternalCompilerError`
+  when `dsc` stops without reaching a verdict (exit status 3), where they raised
+  `RuntimeError`. Code that catches `RuntimeError` for this needs updating.
+- A place in a rule that faults asserts at most one fault fact of a schema per
+  pump. A later fault there in the same pump is still recorded, but asserts no
+  new fact, so a handler that withdraws its fault fact and triggers the fault
+  again no longer keeps the pump running forever.
+- `dsc` reports every rule cycle it refuses, one diagnostic each, where it
+  reported only the first.
+- The tree-sitter grammar's parser, in `ds-tree-sitter-<version>.tar.gz`, is
+  generated at language ABI 14, where 1.1.1's was at 15, so an editor whose
+  tree-sitter runtime loads only ABI 14 and older can load it.
+- `dsc` uses much less memory to write a large program's artefact. The
+  artefact's bytes are unchanged.
+
+### Fixed
+
+- In a `unit formula`, `**` over `Int` values is a `Float`, as it is elsewhere:
+  `2 ** x` with `x` at 64 is no longer `0`.
+- An interpolation that reads a member, such as `"{r.n.bit_count}"` or
+  `"{r.d.year}"`, now compiles.
+- `bit_count`, `bit_length` and a time's components read from `null` give
+  `null`, where they raised a fault.
+- Every refusal of a NaN the host passes in now catches a signalling NaN, on
+  both runtimes, a NaN inside a `Json` value on the Mercury runtime included.
+- A save in `ds` that fails leaves any file at its path as it was: the shell's
+  `save trace` and `save code`, and `ds mcp`'s `save_trace` and `save_code`.
+- `ds_ast` reports output from `dsc` it cannot read as `DSTreeError` or
+  `RuntimeError`, never as a bare decode error. `ds_ast.unparse` refuses a
+  string DS cannot spell, such as one holding U+0000, writes infinity as `inf`,
+  and refuses NaN.
+- libds's copy of the fast_float number parser is in libds's own namespace, so
+  a program that links its own fast_float no longer replaces it.
+- Several smaller fixes: libds and the Mercury runtime refuse more malformed
+  `.dsc` files and recordings at load, and read a field repeated in a recorded
+  fact as its last value; the Mercury runtime checks every regex pattern at load
+  and computes `integral` to the last bit libds does; a `pyds` lookup by id on a
+  halted engine reports the halt; and some diagnostics' messages and hints read
+  better.
+
 ## 1.1.1
 
 ### Changes that can stop a program compiling

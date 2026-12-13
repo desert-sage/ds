@@ -16,6 +16,7 @@
 #include "date_range.h"
 #include "ds_text.h"
 #include "engine.h"
+#include "float_bits.h"
 #include "recorder.h"
 #include "rfcs/rfcs.h"
 #include "schema.h"
@@ -388,7 +389,7 @@ ds_result_t ds_wm_fact_reattach(ds_wm_state_t *wm, ds_fact_t *fact)
 }
 
 ds_result_t ds_wm_fact_lookup(const ds_wm_state_t  *wm,
-                              void                 *rete_fact,
+                              const void           *rete_fact,
                               ds_fact_t           **out)
 {
     if (wm == NULL) {
@@ -876,9 +877,10 @@ static ds_result_t engine_assert_canonical(ds_engine_t           *engine,
     }
 
     /* NaN never self-matches, which corrupts identity, joins and refraction. Inf is a
-       value. The self-inequality is the libm-free test. */
+       value. Judged on the bits, so a host's signalling NaN is the operand of no
+       comparison before it is refused ([NDET.1.4]). */
     for (uint32_t i = 0; i < n_values && i < schema->n_slots; i++) {
-        if (values[i].kind == DS_SLOT_FLOAT && values[i].v.f != values[i].v.f) {
+        if (values[i].kind == DS_SLOT_FLOAT && rdsc_9_10_nan(values[i].v.f)) {
             ds_metric_label_t labels[2] = {
                 { .key = "schema",
                   .value = schema->type_name ? schema->type_name : "" },

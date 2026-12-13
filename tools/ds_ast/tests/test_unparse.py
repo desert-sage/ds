@@ -8,6 +8,7 @@ two drift unless something holds them together. That is
 excluded and trivia INCLUDED -- a comment or blank line that moves to another
 node fails it (tools/ds_ast/DESIGN.md section 5).
 """
+import math
 import os
 import pathlib
 import re
@@ -18,7 +19,7 @@ import pytest
 import ds_ast
 from ds_ast import (AST, BinOp, BoolOp, Compare, Constant, Mult, Add, Name,
                     Pow, Sub, UnaryOp, USub, Attribute, Lt, Or, And, Not,
-                    DSSyntaxError)
+                    DSSyntaxError, QualifiedName, Schema, Slot)
 
 from test_parse import PROGRAM, ROOT, _corpus
 
@@ -73,7 +74,7 @@ def test_every_corpus_program_round_trips(dsc):
     for name, source in _corpus():
         try:
             first = ds_ast.parse(source, name, dsc=dsc)
-        except (DSSyntaxError, NotImplementedError):
+        except DSSyntaxError:
             continue
         checked += 1
         try:
@@ -83,7 +84,7 @@ def test_every_corpus_program_round_trips(dsc):
             continue
         try:
             second = ds_ast.parse(text, name, dsc=dsc)
-        except (DSSyntaxError, NotImplementedError) as err:
+        except DSSyntaxError as err:
             failures.append(f"{name}: the unparsed text does not parse: "
                             f"{err}\n--- unparsed ---\n{text}")
             continue
@@ -143,7 +144,7 @@ def test_unparsed_source_compiles_to_the_same_outcome(dsc):
     for name, source in _corpus():
         try:
             text = ds_ast.unparse(ds_ast.parse(source, name, dsc=dsc))
-        except (DSSyntaxError, NotImplementedError, ValueError):
+        except (DSSyntaxError, ValueError):
             continue
         checked += 1
         before = _compile_outcome(dsc, source, scratch)
@@ -186,8 +187,8 @@ def test_parentheses_are_inserted_by_precedence(tree, text):
 def test_a_log_keeps_the_arguments_validate_refuses(dsc):
     """`log` takes no kwarg, and `validate` says so by code
     (`LGRA.10.3.3_unknown_kwarg_log`) -- which only works if the argument
-    survives into the tree. It used to be dropped, and the unparsed program
-    then compiled where the source was refused."""
+    survives into the tree. Were it dropped, the unparsed program would
+    compile where the source is refused."""
     source = 'rule r:\n    S s\n->\n    log info "x" level: 3\n'
     tree = ds_ast.parse(source, dsc=dsc)
     log = tree.body[0].actions[0]
@@ -273,3 +274,216 @@ def test_a_qualified_schema_head_round_trips(dsc):
     text = ds_ast.unparse(mod)
     assert "emit ha.Alert logical" in text and "wm count ha.Alert == 1" in text
     assert _difference(mod, ds_ast.parse(text, dsc=dsc)) is None, text
+
+
+# -- what no corpus program holds ---------------------------------------------
+
+def _const(dsc, text):
+    """The value of `const c = <text>`, as `dsc` reads it."""
+    return ds_ast.parse(f"const c = {text}\n", dsc=dsc).body[0].value
+
+
+def test_a_sequence_on_its_own_is_the_one_line_form(dsc):
+    """A pattern unparsed alone has no lines to put its steps on: it is the
+    one-line form, whose trailing `where` is its last step's
+    ([LGRA.8.5.10]), and `dsc` reads it back as the same pattern."""
+    line = "A a then B b within 5_s then C c within 10_s where c.v > 1"
+    rule = "rule r:\n    {}\n->\n    log info \"x\"\n"
+    pattern = ds_ast.parse(rule.format(line), dsc=dsc).body[0].lhs[0].pattern
+    assert isinstance(pattern, ds_ast.Sequence) and len(pattern.steps) == 2
+    assert ds_ast.unparse(pattern) == line
+    again = ds_ast.parse(rule.format(ds_ast.unparse(pattern)), dsc=dsc)
+    assert _difference(pattern, again.body[0].lhs[0].pattern, "Sequence") \
+        is None
+
+
+def test_a_type_and_a_scope_unparse_on_their_own():
+    assert ds_ast.unparse(ds_ast.TypeName("S")) == "S"
+    assert ds_ast.unparse(ds_ast.QualifiedType(["ha", "core"], "S")) == \
+        "ha.core.S"
+    assert ds_ast.unparse(ds_ast.Logical(True)) == "scope logical ambient"
+
+
+def test_a_qualified_name_is_read_back_as_dscs_attribute_chain(dsc):
+    """`dsc` writes a library member as an `Attribute` chain ([LGRA.22.9]);
+    a `QualifiedName` built by hand is written `lib.NAME`, which reads back
+    as that chain."""
+    text = ds_ast.unparse(QualifiedName(["ha", "core"], "LIMIT"))
+    assert text == "ha.core.LIMIT"
+    value = _const(dsc, text)
+    assert ds_ast.dump(value) == ds_ast.dump(
+        Attribute(Attribute(Name("ha"), "core"), "LIMIT"))
+
+
+def test_a_log_level_the_parser_does_not_know_keeps_its_word(dsc):
+    """`logged <level>` with a word outside the five is `LogUnknown`, for the
+    validator to refuse, and is written back as the author wrote it."""
+    source = ('test "t":\n    inputs:\n        at 0_s:\n            S v: 1\n'
+              '    produces:\n        logged verbose "x"\n')
+    tree = ds_ast.parse(source, dsc=dsc)
+    level = next(n for n in ds_ast.walk(tree) if isinstance(n, ds_ast.Logged))
+    assert ds_ast.dump(level.level) == "LogUnknown(written='verbose')"
+    text = ds_ast.unparse(tree)
+    assert '        logged verbose "x"\n' in text
+    assert _difference(tree, ds_ast.parse(text, dsc=dsc)) is None, text
+
+
+def test_a_string_with_no_spelling_is_escaped_and_reads_back(dsc):
+    """[LGRA.2.9.1]'s escapes, for a string built with no `raw`: what `dsc`
+    reads back is the value written."""
+    value = "back\\slash cr\r bel\x07 del\x7f"
+    text = ds_ast.unparse(Constant(value))
+    assert text == '"back\\\\slash cr\\r bel\\x07 del\\x7F"'
+    assert _const(dsc, text).value == value
+
+
+@pytest.mark.parametrize("value", ["nul\0", "lone \ud800"])
+def test_a_string_holding_what_no_string_holds_is_refused(value):
+    """U+0000 and a surrogate are in no `String` ([LSTR.1.1]) and have no
+    escape ([LGRA.2.9.4]): `dsc` refuses `\\0` and `\\x00` alike."""
+    with pytest.raises(ValueError, match="a String holds no U\\+"):
+        ds_ast.unparse(Constant(value))
+
+
+def test_a_docstring_holding_a_quote_or_a_newline_is_triple_quoted(dsc):
+    """Its text is the literal's raw content, so it is written between
+    the one pair of quotes that holds it as it is."""
+    schema = Schema("S", docstring='says "hi" here', slots=[Slot("v", "Int", False)])
+    text = ds_ast.unparse(schema)
+    assert text.splitlines()[1] == '    """says "hi" here"""'
+    assert ds_ast.parse(text, dsc=dsc).body[0].docstring == 'says "hi" here'
+    schema.docstring = "two\n    lines"
+    again = ds_ast.parse(ds_ast.unparse(schema), dsc=dsc).body[0]
+    assert again.docstring == "two\n    lines"
+
+
+@pytest.mark.parametrize("value, text", [
+    (None, "null"), (True, "true"), (False, "false"), (7, "7"),
+    (2.0, "2.0"), (0.25, "0.25"), (1e+20, "1e+20"), (1e-07, "1e-07"),
+])
+def test_a_literal_with_no_spelling_is_written_from_its_value(dsc, value, text):
+    """Each reads back as its value: `dsc` takes Python's spelling of a
+    float, `1e+20` included ([LLEX.11.2])."""
+    assert ds_ast.unparse(Constant(value)) == text
+    again = _const(dsc, text)
+    assert isinstance(again, Constant)
+    assert (type(again.value), again.value) == (type(value), value)
+
+
+def test_a_spelling_that_no_longer_parses_as_a_number_is_not_written():
+    assert ds_ast.unparse(Constant(5, "five")) == "5"
+    assert ds_ast.unparse(Constant(0.5, "half")) == "0.5"
+
+
+@pytest.mark.parametrize("tree, message", [
+    (ds_ast.keyword("level", Name("x")), "cannot unparse a keyword on its own"),
+    (Schema("S", scope=Name("x")), "not a scope: Name"),
+    (ds_ast.Assertion(False, Name("x")), "not a test head: Name"),
+    (BinOp(Name("a"), Add(), Slot("s", "Int", False)),
+     "not an expression: Slot"),
+    (Constant([1]), "a Constant cannot hold list"),
+    (Constant([1], "[1]"), "a Constant cannot hold list"),
+])
+def test_a_node_where_its_parent_takes_another_kind_is_refused(tree, message):
+    with pytest.raises(ValueError, match=message):
+        ds_ast.unparse(tree)
+
+
+def _step(name, binding, where=None):
+    return ds_ast.Then(False, ds_ast.PatternBody(ds_ast.TypeName(name), binding,
+                                                 where=where),
+                       ds_ast.Quantity("5", "_s", "5_s"))
+
+
+@pytest.mark.parametrize("tree, message", [
+    (ds_ast.Service(["a", "svc"], response=ds_ast.NoServiceResponse(),
+                    hydration=[ds_ast.Hydrates(["S"])]),
+     "`hydration` has no DS spelling"),
+    (ds_ast.Series("S", "v", options=[ds_ast.Persist(
+        ds_ast.Quantity("1", "_h", "1_h"))]),
+     "`persist` option has no DS spelling"),
+    (ds_ast.UnitSymbol("ft", "Length", ds_ast.Tier2(Name("a"), Name("b")),
+                       None, ["foot"]),
+     "a tier-2 unit takes no aliases"),
+    (ds_ast.ServiceCall(["lib"], ["svc", "op"]),
+     "named through library 'lib' has no DS spelling"),
+    (ds_ast.Let(), "a `let` with no bindings"),
+    (ds_ast.Cache(block=[ds_ast.keyword("k", Constant(1))]),
+     "`cache` takes no indented block"),
+    (ds_ast.Sequence(False, ds_ast.PatternBody(ds_ast.TypeName("A"), "a"),
+                     [_step("B", "b", where=Name("ok")), _step("C", "c")]),
+     "a step's own `where` needs the step on its own line"),
+])
+def test_a_tree_with_no_ds_spelling_is_refused(tree, message):
+    """Each is a tree `dsc` never writes, and the text for it would not
+    parse, or would parse as another tree."""
+    with pytest.raises(ValueError, match=message):
+        ds_ast.unparse(tree)
+
+
+# -- a docstring's or label's raw content --------------------------------------
+
+def _docstring_read(dsc, literal):
+    """The docstring `dsc` reads from `literal` on a schema, or None where it
+    refuses the program."""
+    try:
+        tree = ds_ast.parse(f"schema S:\n    {literal}\n    v: Int\n", dsc=dsc)
+    except DSSyntaxError:
+        return None
+    return tree.body[0].docstring
+
+
+def _documented(text):
+    return Schema("S", docstring=text, slots=[Slot("v", "Int", False)])
+
+
+@pytest.mark.parametrize("text", [
+    'ends in an escaped quote \\"',
+    'tab \\t, \\x41, \\u00e9 and \\U0001F600',
+    'a "quote" inside',
+    'a quote then a newline "\nand more',
+    # `dsc` reads no docstring's escapes, so these read back as written.
+    "an unknown escape \\q",
+    "a short one \\x4",
+    "no NUL \\x00",
+    "an escaped backslash, then a quote \\\\\" inside",
+])
+def test_raw_content_with_a_spelling_reads_back_as_itself(dsc, text):
+    """Escapes stay as written (the tree's raw content, rung A6): a `\\`
+    takes the character after it, as the lexer finds the closing quotes.
+    Only an unescaped quote or a newline needs the triple-quoted form."""
+    written = ds_ast.unparse(_documented(text))
+    assert ds_ast.parse(written, dsc=dsc).body[0].docstring == text, written
+
+
+@pytest.mark.parametrize("text, why", [
+    ('ends in a quote "', "an unescaped quote would close it"),
+    ('ends in two quotes ""', "an unescaped quote would close it"),
+    ('holds """ three', "an unescaped quote would close it"),
+    ('an escaped backslash, then a quote last \\\\"',
+     "an unescaped quote would close it"),
+    ("ends in a backslash \\", "would escape the closing quote"),
+])
+def test_raw_content_with_no_spelling_is_refused(dsc, text, why):
+    """Each is text no literal's content can be: `unparse` refuses it, and
+    the spelling it would otherwise write, the text between triple quotes,
+    is one `dsc` refuses or reads as other text."""
+    with pytest.raises(ValueError, match=why):
+        ds_ast.unparse(_documented(text))
+    with pytest.raises(ValueError, match=why):
+        ds_ast.unparse(ds_ast.UnitScalar("pct", "Float", text))
+    assert _docstring_read(dsc, f'"""{text}"""') != text
+
+
+def test_an_infinity_is_written_inf_and_a_nan_is_refused(dsc):
+    """[LEXP.4.1]: `inf` is infinity, which `dsc` reads as a name; `nan` is
+    not a usable value, so a NaN has no spelling."""
+    assert ds_ast.unparse(Constant(math.inf)) == "inf"
+    assert ds_ast.unparse(Constant(-math.inf)) == "-inf"
+    assert ds_ast.unparse(Constant(math.inf, "1e400")) == "inf", \
+        "Python reads 1e400 as infinity; DS refuses it ([LLEX.11.2.4])"
+    assert ds_ast.dump(_const(dsc, "inf")) == "Name(id='inf')"
+    assert ds_ast.dump(_const(dsc, "-inf")) == \
+        "UnaryOp(op=USub(), operand=Name(id='inf'))"
+    with pytest.raises(ValueError, match="`nan` is not a usable value"):
+        ds_ast.unparse(Constant(math.nan))

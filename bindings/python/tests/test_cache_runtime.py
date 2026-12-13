@@ -21,6 +21,7 @@ rule cache_value:
 """
 
 
+# @spec [NSTG.2.3]
 def test_cache_set_callback_receives_key_and_value():
     """A `cache key: ... value: ...` action invokes the cache_set callback.
 
@@ -51,6 +52,7 @@ rule cache_with_ttl:
 """
 
 
+# @spec [NSTG.2.3]
 def test_cache_set_callback_receives_ttl_when_specified():
     """`ttl: 5_min` threads a 5*60*1e9 ns ttl into the callback."""
     eng = pyds.from_source(_CACHE_TTL)

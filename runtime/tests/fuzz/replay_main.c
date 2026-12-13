@@ -13,6 +13,17 @@
  * files are run in name order, so one commit gives one order. At the end it
  * prints `replay: ran N input(s)` on stderr, which the gate reads: a replay
  * that ran nothing exits 0 as well. Any unreadable argument is exit 2.
+ *
+ * Built with DS_REPLAY_LAWFUL, against a libds.a built with DS_DEBUG, every
+ * engine the replay makes runs the step check (rete/lawful.h): the
+ * process-wide default is set before the first input. Each record the check
+ * hands over goes to stderr under a line naming the input being replayed:
+ *
+ *   replay-lawful: <failure|census> <path>
+ *
+ * followed by the record's own lines, each `lawful: ...`. A record handed over
+ * outside an input, by an engine LLVMFuzzerInitialize made and freed or one
+ * freed at exit, names `(no input)`.
  */
 
 #include <dirent.h>
@@ -22,10 +33,33 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#ifdef DS_REPLAY_LAWFUL
+#  ifndef DS_DEBUG
+#    error "DS_REPLAY_LAWFUL needs DS_DEBUG: the step check is compiled under it alone"
+#  endif
+#  include "rete/lawful.h"
+#endif
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerInitialize(int *argc, char ***argv) __attribute__((weak));
 
 static unsigned long ran;
+
+#ifdef DS_REPLAY_LAWFUL
+/* The input being replayed, or NULL between inputs. */
+static const char *replaying;
+
+static void lawful_to_stderr(void *ctx, ds_rete_lawful_record_t kind,
+                             const char *text, size_t len)
+{
+    (void) ctx;
+    fprintf(stderr, "replay-lawful: %s %s\n",
+            kind == DS_RETE_LAWFUL_RECORD_FAILURE ? "failure" : "census",
+            replaying != NULL ? replaying : "(no input)");
+    fwrite(text, 1, len, stderr);
+    fflush(stderr);
+}
+#endif
 
 static void die(const char *what, const char *path)
 {
@@ -44,7 +78,13 @@ static void run_file(const char *path)
     if (buf == NULL) die("out of memory reading", path);
     if (fread(buf, 1, (size_t) n, f) != (size_t) n) die("cannot read", path);
     fclose(f);
+#ifdef DS_REPLAY_LAWFUL
+    replaying = path;
+#endif
     LLVMFuzzerTestOneInput(buf, (size_t) n);
+#ifdef DS_REPLAY_LAWFUL
+    replaying = NULL;
+#endif
     free(buf);
     ran++;
 }
@@ -89,6 +129,9 @@ static void run_dir(const char *dir)
 
 int main(int argc, char **argv)
 {
+#ifdef DS_REPLAY_LAWFUL
+    ds_rete_lawful_set_default(true, lawful_to_stderr, NULL);
+#endif
     if (LLVMFuzzerInitialize != NULL && LLVMFuzzerInitialize(&argc, &argv) != 0) {
         fprintf(stderr, "replay: LLVMFuzzerInitialize failed\n");
         return 2;

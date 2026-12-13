@@ -187,7 +187,7 @@ ndlc_2_1_definition(Entries, Result) :-
     then
         Result = definition(dialect_def(name_text(Entries), Settings))
     else
-        Result = definition_refused("`settings` must be a mapping with a "
+        Result = definition_refused("settings must be a mapping, with a "
             ++ "`true` or `false` line for every capability ([NDLC.2.2])")
     ).
 

@@ -141,9 +141,9 @@ def _scan_text(path: str, text: str) -> tuple[list[str], list[str]]:
         for u in UNFILLED_RE.findall(code):
             escapes.append(f"{path}:{lineno}: `{u}` is an unfilled hole — the "
                            f"definition it stands in has no proof")
-    # Both floor checks read CODE, not the file: a `%default total` quoted in a
-    # comment satisfied the substring test this used to be, and a `%default
-    # partial` in a comment would have failed it.
+    # Both floor checks read CODE, not the file: a substring test over the file
+    # would pass on a `%default total` quoted in a comment, and fail on a
+    # `%default partial` in one.
     code_text = "\n".join(code_lines)
     if PARTIAL_RE.search(code_text):
         escapes.append(f"{path}: `%default partial` / `%default covering` / bare "
