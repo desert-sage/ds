@@ -297,13 +297,13 @@ def device_build(version: str, triple: str) -> int:
     """A device row's half in its image: the census, which only compiles, and
     each part built and not judged (`--build-only`), packed for `--device`.
     Every check made with the row's nm is made here, so a build that fails
-    one packs nothing."""
+    one packs nothing. It runs on a build host, which is not given the
+    device's alias, so it names no device."""
     row = DEVICE_BUILDS[triple]
     scratch = REPO / ".build" / "backend-scratch" / triple
     staged, lib = _staged(version, triple, scratch)
-    device = _device(triple)[0]
     print(f"=== [NDET.1.4] the double-backend check on the SHIPPED {triple} "
-          f"archive: built here for {device}, judged there ===", flush=True)
+          f"archive: built here, judged on its device ===", flush=True)
     censuses = _censuses(triple, scratch, lib, [row.nm])
     decision = _decide(triple, staged, [row.nm])
     run = [p for p in DEVICE_PARTS if p != "part 1, TestFloat" or decision.carry_from is None]
@@ -323,7 +323,7 @@ def device_build(version: str, triple: str) -> int:
             "census": "passed", "decision": decision.as_json()}
     pack_device(tar, scratch, plan)
     print(f"=== {triple}: the census passed, and {', '.join(run)} built for "
-          f"{device}: {tar.relative_to(REPO)} ===", flush=True)
+          f"its device: {tar.relative_to(REPO)} ===", flush=True)
     return 0
 
 
