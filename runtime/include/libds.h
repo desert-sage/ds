@@ -34,8 +34,8 @@
 /* -- The version, generated from VERSION by scripts/build/ds-version.py --write-header. Edit VERSION, never these lines. -- */
 #define DS_VERSION_MAJOR  1
 #define DS_VERSION_MINOR  1
-#define DS_VERSION_PATCH  1
-#define DS_VERSION_STRING "1.1.1"
+#define DS_VERSION_PATCH  2
+#define DS_VERSION_STRING "1.1.2"
 /* -- End of the generated version. -- */
 
 #ifdef __cplusplus
